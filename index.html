@@ -2047,7 +2047,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 130;
+const APP_BUILD = 131;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -6933,8 +6933,49 @@ function chooseLine(text, cb) {
   box.style.display = 'block'; box.style.bottom = ($('bar').offsetHeight + 8) + 'px';
   $('pickX').onclick = chooseEnd;
 }
-function chooseEnd() { lineChoose = null; if (!pickTool) $('pick').style.display = 'none'; }
-function chooseTap(line, ll) { const cb = lineChoose; chooseEnd(); if (cb) cb(line, ll); }
+// Итоги по выбранным линиям (как ведомость в GeoniCS, но касаниями): число, длина, площадь замкнутых — всего и по видам знаков
+function sumOf(lines, lenOf, areaOf, closedOf) {
+  const by = new Map(); let L0 = 0, S = 0, nS = 0;
+  for (const l of lines) {
+    const len = Number(lenOf(l)) || 0, cl = !!closedOf(l), a = cl ? Number(areaOf(l)) || 0 : 0;
+    L0 += len; if (cl) { S += a; nS++; }
+    const b = by.get(l.type) || { type: l.type, n: 0, L: 0, S: 0 }; b.n++; b.L += len; b.S += a; by.set(l.type, b);
+  }
+  return { n: lines.length, L: L0, S, nS, by: [...by.values()].sort((a, b) => b.L - a.L) };
+}
+let sumSel = null, sumLayer = null, sumLast = null;
+const sumClosed = l => !!(LINES[l.type] || {}).closed && l.latlngs.length >= 3;
+function sumStart() {
+  if (sketch) sketchEnd();
+  if (mode) setMode(null);                                              // в рисовании касание ставило бы точку
+  hideCard(); sumSel = new Set(); sumLast = null;
+  if (!sumLayer) sumLayer = L.layerGroup(); sumLayer.addTo(map);
+  sumArm(); sumDraw();
+}
+function sumDrop() { sumSel = null; sumLast = null; if (sumLayer) sumLayer.clearLayers(); }
+function sumArm() { lineChoose = Object.assign(line => { if (!sumSel) return; sumLast = line; if (sumSel.has(line.id)) sumSel.delete(line.id); else sumSel.add(line.id); sumDraw(); }, { sum: true }); }   // sum — метка: выбор идёт для итогов
+function sumLines() { return data.lines.filter(l => sumSel && sumSel.has(l.id) && Array.isArray(l.latlngs) && l.latlngs.length >= 2); }
+function sumDraw() {
+  if (!sumSel) return;
+  const ls = sumLines(), R = sumOf(ls, lineLength, polyArea, sumClosed), nm = t => String((LINES[t] || {}).name || t).replace(/\s*\(.*\)\s*$/, '');
+  sumLayer.clearLayers();
+  for (const l of ls) L.polyline(sumClosed(l) ? l.latlngs.concat([l.latlngs[0]]) : l.latlngs, { color: '#ff6f00', weight: 9, opacity: 0.45, interactive: false }).addTo(sumLayer);
+  const box = $('pick');
+  box.innerHTML = `<div class="row" style="justify-content:space-between;gap:8px"><b style="flex:1">${R.n ? `Σ ${R.n} ${plural(R.n, 'объект', 'объекта', 'объектов')}: L ${mText(R.L, 2)} м${R.nS ? ` · S ${mText(R.S, 1)} м²` : ''}` : 'Касайтесь линий и контуров — длина и площадь сложатся'}</b><button class="x" id="pickX" aria-label="Закрыть">×</button></div>
+    ${R.n ? `<div class="hint" style="margin:4px 0">${R.by.slice(0, 4).map(b => `${esc(nm(b.type))} — ${b.n} шт., ${mText(b.L, 2)} м${b.S ? ', ' + mText(b.S, 1) + ' м²' : ''}`).join('<br>')}${R.by.length > 4 ? '<br>…' : ''}<br><span style="color:var(--muted)">на плане, как в карточке; повторное касание — убрать</span></div>` : ''}
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${sumLast ? `<button class="btn" id="sumSame" style="min-height:44px">+ все «${esc(nm(sumLast.type))}»</button>` : ''}${R.n ? '<button class="btn" id="sumCopy" style="min-height:44px">Скопировать</button><button class="btn" id="sumClr" style="min-height:44px">Очистить</button>' : ''}</div>`;
+  box.style.display = 'block'; box.style.bottom = ($('bar').offsetHeight + 8) + 'px';
+  $('pickX').onclick = sumEnd;
+  if ($('sumSame')) $('sumSame').onclick = () => { for (const l of data.lines) if (l.type === sumLast.type) sumSel.add(l.id); sumDraw(); };
+  if ($('sumClr')) $('sumClr').onclick = () => { sumSel.clear(); sumLast = null; sumDraw(); };
+  if ($('sumCopy')) $('sumCopy').onclick = async () => {
+    const rows = ['Знак;Шт.;Длина, м;Площадь, м²', ...R.by.map(b => [nm(b.type), b.n, b.L.toFixed(2).replace('.', ','), b.S ? b.S.toFixed(1).replace('.', ',') : ''].join(';')), ['Итого', R.n, R.L.toFixed(2).replace('.', ','), R.nS ? R.S.toFixed(1).replace('.', ',') : ''].join(';')].join('\n');
+    try { await navigator.clipboard.writeText(rows); toast('Итоги скопированы — вставьте в Excel или мессенджер'); } catch (e) { toast('Не удалось скопировать'); }
+  };
+}
+function sumEnd() { sumDrop(); lineChoose = null; if (!pickTool) $('pick').style.display = 'none'; }
+function chooseEnd() { if (lineChoose && lineChoose.sum) sumDrop(); lineChoose = null; if (!pickTool) $('pick').style.display = 'none'; }
+function chooseTap(line, ll) { const cb = lineChoose; if (cb && cb.sum) { cb(line, ll); return; } chooseEnd(); if (cb) cb(line, ll); }   // в итогах касание не завершает выбор   // в итогах касание не завершает выбор
 // поворот знака: угол по ближайшей линии любого вида (дорога, ограда, стена) в пределах ROT_SNAP_M — вдоль неё
 const ROT_SNAP_M = 10;
 function lineAngleNear(ll, except) {
@@ -9361,6 +9402,7 @@ $('btnMenu').onclick = () => openList('Меню', [
   { id: 'project', icon: '▣', text: 'Объект: ' + (objectName() || ((projectList().find(p => p.id === projectId) || {}).name) || 'без названия') + ' — сменить, новый' },
   { id: 'passport', icon: '✎', text: objectName() ? 'Паспорт объекта (в выгрузки)' : 'Паспорт объекта: заполнить' },
   { id: 'check', icon: '✓', text: 'Проверка перед сдачей' },
+  { id: 'sums', icon: 'Σ', text: 'Длина и площадь выделенных: касайтесь линий и контуров' },
   { id: 'linepts', icon: '⋯', text: 'Линия по снятым точкам (по номерам: 12, 13, 15–18)' },
   { id: 'usyms', icon: '✚', text: 'Свои знаки: фигура и буква (нет в каталоге)' },
   { id: 'codes', icon: '⌁', text: 'Съёмка по кодам: линии и знаки строятся сами (бордюр, ограда, здание по 3 углам)' },
@@ -9448,10 +9490,12 @@ function settingsMenu() {
     { id: 'ykey', icon: '🔑', text: yandexKey() ? 'Ключ Яндекс Карт: введён — сменить или удалить' : 'Ключ Яндекс Карт — для «Схемы Яндекса» →' },
     { id: 'dxfframe', icon: '▭', text: 'В DXF — рамка листа и штамп', on: pref('dxfFrame', true), check: true },
     { id: 'dxfidx', icon: 'В', text: 'В DXF — буквы сетей (В, К, Г…) в разрывах линий — для печати; для КРЕДО и Civil не включать: линия режется', on: pref('dxfNetIdx', false), check: true },
+    { id: 'dxflegend', icon: '☷', text: 'В DXF — легенда: условные обозначения знаков плана (при рамке листа)', on: pref('dxfLegend', true), check: true },
+    { id: 'dxfprof', icon: '⌁', text: 'Профиль заказчика для DXF: блоки, слои, цвета (и коды знаков) →' },
     { id: 'dxfrel', icon: '⛰', text: 'В DXF — точки рельефа и ситуации на разных слоях (_РЕЛЬЕФ / _СИТ, для КРЕДО)', on: pref('dxfRelLayers', false), check: true },
     { header: 'Помощники' },
     { id: 'ai', icon: '✨', text: aiReady() ? 'Подсказка знака по фото: настроена' : 'Подсказка знака по фото: подключить' }
-  ], act => { MENU[act](); if (['sound', 'voice', 'volkeys', 'screen', 'netcolors', 'dxfframe', 'angkind', 'angunit', 'wgsfmt', 'crosssize'].includes(act)) settingsMenu(); });
+  ], act => { MENU[act](); if (['sound', 'voice', 'volkeys', 'screen', 'netcolors', 'dxfframe', 'dxflegend', 'angkind', 'angunit', 'wgsfmt', 'crosssize'].includes(act)) settingsMenu(); });
 }
 // смена настройки углов или формата WGS-84 — сразу перерисовать всё, где они видны
 function angApply(msg) {
@@ -9477,6 +9521,9 @@ const MENU = {
   project: () => projectsMenu(),
   passport: () => passportForm(),
   check: () => checkSheet(),
+  sums: () => sumStart(),
+  dxfprof: () => codesMenu(),
+  dxflegend: () => { const on = !pref('dxfLegend', true); setPref('dxfLegend', on); toast(on ? 'DXF: легенда «Условные обозначения» справа от плана (при рамке листа)' : 'DXF: без легенды'); },
   sound: () => { soundOn = !soundOn; setPref('sound', soundOn); if (soundOn) cue('ok'); toast(soundOn ? 'Звук включён: два высоких — в допуске, низкий — брак, три падающих — потерян FIX' : 'Звук выключен, осталась вибрация'); },
   voice: () => { voiceOn = !voiceOn; setPref('voice', voiceOn); if (voiceOn) say('В допуске, плюс-минус 2 сантиметра'); toast(voiceOn ? 'Результат измерения будет озвучен' : 'Без голоса'); },
   desk: () => { const next = deskOn() ? 'off' : 'on'; deskPref = (next === 'on') === deskAuto() ? 'auto' : next; setPref('desk', deskPref); if (next === 'off') deskCursorOff(); deskApply(); toast(deskOn() ? 'Режим «компьютер» включён: F1 — клавиши' : 'Режим «компьютер» выключен'); },
@@ -10150,6 +10197,33 @@ function dxfSheet(box, nh = FR.noteH) {                                 // ра�
   for (const [name, a, b] of SHEETS) for (const [W, H] of [[a, b], [b, a]]) { const u = usable(W, H); if (w <= u.w && h <= u.h) return { name, W, H }; }
   return { name: 'нестандартный', W: Math.ceil(w + FR.left + FR.other), H: Math.ceil(h + 2 * FR.other + FR.stampH + nh) };
 }
+// Легенда «Условные обозначения»: знаки, что есть на плане, — блок и название; линии — отрезок их слоя и типа линии. Столбцами справа от плана
+const DXF_LEG_MAX = 60, DXF_LEG_ROW_MM = 7, DXF_LEG_TXT_MM = 2.5;
+function legendItems(legP, legL) {
+  const nm = t => String((POINTS[t] || LINES[t] || {}).name || t).replace(/\s*\(.*\)\s*$/, '');
+  return [...[...legP].map(([t, blk]) => ({ k: 'p', t, blk, name: nm(t) })), ...[...legL].filter(([t]) => !isNote({ type: t })).map(([t, v]) => ({ k: 'l', t, ...v, name: nm(t) }))].slice(0, DXF_LEG_MAX);
+}
+function dxfLegend(ent, useLayer, box, legP, legL) {
+  const items = legendItems(legP, legL); if (!items.length) return;
+  const more = legP.size + [...legL.keys()].filter(t => !isNote({ type: t })).length - items.length;
+  const km = DXF_M_PER_MM, lay = useLayer('ЛЕГЕНДА'), th = DXF_LEG_TXT_MM * km, rowH = DXF_LEG_ROW_MM * km, sc = (1).toFixed(4);
+  const colW = (14 + Math.max(...items.map(i => i.name.length)) * DXF_LEG_TXT_MM * DXF_CHAR_W + 6) * km, top = box[3], bottom = Math.min(box[1], top - 12 * rowH);
+  const right = Math.max(box[2], ...dxfBoxes.map(b => b.x1).filter(isFinite)), xs = right + 15 * km;   // правее и подписей, что торчат за край плана
+  let x0 = xs, y = top - 8 * km, ymin = y;
+  ent(0, 'TEXT', 8, lay, 10, f3(x0), 20, f3(top), 30, 0, 40, f3(3.5 * km), 1, 'Условные обозначения', 7, DXF_STYLE);
+  for (const it of items) {
+    if (y < bottom) { x0 += colW; y = top - 8 * km; }                   // столбец кончился — следующий
+    if (it.k === 'p') ent(0, 'INSERT', 8, lay, 2, it.blk, 10, f3(x0 + 5 * km), 20, f3(y), 30, 0, 41, sc, 42, sc, 43, sc);
+    else if (it.closed) { ent(0, 'POLYLINE', 8, it.lay, ...(it.lt ? [6, it.lt] : []), 66, 1, 10, 0, 20, 0, 30, 0, 70, 1);
+      for (const [dx, dy] of [[0, -2], [10, -2], [10, 2], [0, 2]]) ent(0, 'VERTEX', 8, it.lay, 10, f3(x0 + dx * km), 20, f3(y + dy * km), 30, 0); ent(0, 'SEQEND', 8, it.lay); }
+    else { ent(0, 'POLYLINE', 8, it.lay, ...(it.lt ? [6, it.lt] : []), 66, 1, 10, 0, 20, 0, 30, 0, 70, 0);
+      for (const dx of [0, 10]) ent(0, 'VERTEX', 8, it.lay, 10, f3(x0 + dx * km), 20, f3(y), 30, 0); ent(0, 'SEQEND', 8, it.lay); }
+    ent(0, 'TEXT', 8, lay, 10, f3(x0 + 14 * km), 20, f3(y), 30, 0, 40, f3(th), 1, it.name, 7, DXF_STYLE, 72, 0, 11, f3(x0 + 14 * km), 21, f3(y), 31, 0, 73, 2);
+    ymin = Math.min(ymin, y); y -= rowH;
+  }
+  if (more > 0) { ent(0, 'TEXT', 8, lay, 10, f3(x0), 20, f3(y), 30, 0, 40, f3(th), 1, `… и ещё ${more}`, 7, DXF_STYLE); ymin = Math.min(ymin, y); }
+  dxfBoxes.push({ x0: xs, y0: ymin - rowH / 2, x1: x0 + colW, y1: top + 4 * km });   // лист — с легендой
+}
 function dxfFrame(box, ent, useLayer) {
   const m = meta(), cust = String(m.customer || '').trim(), g27 = cust ? FR.g27H : 0, nh = FR.noteH + g27;   // графа 27 «заказчик» — только если он указан (ГОСТ Р 21.101-2026: «при необходимости»)
   const sh = dxfSheet(box, nh), k = DXF_M_PER_MM;
@@ -10359,15 +10433,17 @@ function toDxf() {
   // сущности — сначала, чтобы знать слои и блоки
   const E = [], ent = (...kv) => { for (let i = 0; i < kv.length; i += 2) E.push(String(kv[i]), kv[i] === 1 ? dxfStr(kv[i + 1]) : String(kv[i + 1]).replace(/[\r\n]+/g, ' ')); dxfTxtBox(kv); };
   dxfBoxes = []; dxfVtxBuild(); dxfLbl = [];   // перевод строки в значении сломал бы файл
-  const blocks = new Set(), blkType = new Map(), ltypes = new Map();
+  const blocks = new Set(), blkType = new Map(), ltypes = new Map(), legP = new Map(), legL = new Map();   // legP/legL — что было на плане: для легенды
   const ATTRS = [['НОМЕР', 0], ['ОТМ_ПОДП', 0], ['ОТМ_НИЗ', 0], ['ПК', 0], ['ХАР', 0], ['ОТМ', 1], ['КОД', 1], ['ПРИМ', 1], ['ИСТОЧНИК_H', 1], ['СКО', 1], ['РЕЛЬЕФ', 1]];   // [тег, 1 — невидимый]; отметку видно подписью с запятой (ГОСТ Р 21.101 п. 5.4), а ОТМ — то же число с точкой для программ рельефа
   const okLL = a => a && isFinite(+a[0]) && isFinite(+a[1]);              // NaN/Infinity в одной точке испортили бы весь файл (AutoCAD не откроет)
   for (const p of data.points.filter(q => okLL([q.lat, q.lng]))) {
     // точки без отметки — в свой слой «…_БЕЗ_H», чтобы их нули не попали в поверхность рельефа
-    const H = pointH(p), lay = useLayer(dxfLayerOfPoint(p) + (H == null ? '_БЕЗ_H' : pref('dxfRelLayers', false) ? (reliefOf(p) ? '_РЕЛЬЕФ' : '_СИТ') : '') + (approxNote(p) ? '_ПРИБЛ' : ''), NET_KIND[p.type]), [x, y, z] = xyz([p.lat, p.lng], H);
+    const H = pointH(p), pf = dxfProf[p.type], lay = useLayer((pf && pf.layer ? pf.layer : dxfLayerOfPoint(p)) + (H == null ? '_БЕЗ_H' : pref('dxfRelLayers', false) ? (reliefOf(p) ? '_РЕЛЬЕФ' : '_СИТ') : '') + (approxNote(p) ? '_ПРИБЛ' : ''), NET_KIND[p.type]), [x, y, z] = xyz([p.lat, p.lng], H);
     const ps0 = POINTS[p.type], hs5 = t => '_' + [...t].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7).toString(36).slice(0, 5), vh = ps0 && ps0.svgFor ? hs5(ps0.svgFor(p)) : ps0 && ps0.user ? hs5(ps0.svg) : '';   // буква покрытия и т. п. — свой блок
-    const blk = (String(codeOf(p.type) || 'POINT').toUpperCase().replace(/[^A-ZА-ЯЁ0-9_$-]+/g, '_').slice(0, 31 - vh.length) || 'POINT') + vh.toUpperCase();   // без типа — не падаем
+    const blk = pf && pf.blk ? (pf.blk.slice(0, 31 - vh.length) + vh.toUpperCase()) : (String(codeOf(p.type) || 'POINT').toUpperCase().replace(/[^A-ZА-ЯЁ0-9_$-]+/g, '_').slice(0, 31 - vh.length) || 'POINT') + vh.toUpperCase();   // без типа — не падаем
     blocks.add(blk); if (!blkType.has(blk)) blkType.set(blk, p);   // по первой точке кода — её знак (тип и атрибуты)
+    if (pf && pf.layer && pf.color) layers.set(lay, pf.color);         // цвет — только слою заказчика, общий слой приложения не перекрашиваем
+    if (!legP.has(p.type)) legP.set(p.type, blk);
     ent(0, 'INSERT', 8, lay, 66, 1, 2, blk, 10, x, 20, y, 30, z, ...(p.rot && isFinite(+p.rot) ? [50, (-Number(p.rot)).toFixed(1)] : []));   // поворот: на экране — по часовой, в DXF — против
     const val = { НОМЕР: p.no || '', ОТМ_ПОДП: H == null ? '' : planNum(H, 2), ОТМ_НИЗ: /^w_/.test(p.type) && wellBottom(p) != null ? planNum(wellBottom(p), 2) : '', ОТМ: H == null ? '' : H.toFixed(2), КОД: codeOf(p.type), ПРИМ: [p.name, pointNote(p)].filter(Boolean).join(' '),
       ИСТОЧНИК_H: H == null ? '' : H_SRC[p.hSrc] || 'вручную', СКО: p.q && p.q.acc != null ? f3(p.q.acc) : !p.q && p.approx != null ? f3(p.approx) : '', РЕЛЬЕФ: H == null ? '' : reliefOf(p) ? '1' : '0', ПК: (p.attr || {}).pk ? ((pointPk(p) || {}).text || '') : '', ХАР: ps0 && ps0.tree && p.attr ? (c => [...c.names, c.metric, p.attr.hist ? 'историч.' : ''].filter(Boolean).join(' '))(treeChar(p.attr)) : '' };   // порода и размеры дерева — видимой строкой   // для поверхности в GeoniCS / КРЕДО — фильтр по атрибуту
@@ -10386,10 +10462,12 @@ function toDxf() {
   }
   for (const l of data.lines.filter(q => Array.isArray(q.latlngs) && q.latlngs.length >= 2 && q.latlngs.every(okLL))) {   // пустая или из одной вершины — не линия
     if (isNote(l)) { dxfNote(l, ent, useLayer, xyz); continue; }
-    const sp = LINES[l.type] || LINES.plain, lay = useLayer(dxfLayerOfLine(l), NET_KIND[l.type] || (sp.color === REL ? 'relief' : sp.color === VEG ? 'veg' : null));
+    const sp = LINES[l.type] || LINES.plain, lf = dxfProf[l.type], lay = lf && lf.layer ? useLayer(lf.layer, NET_KIND[l.type]) : useLayer(dxfLayerOfLine(l), NET_KIND[l.type] || (sp.color === REL ? 'relief' : sp.color === VEG ? 'veg' : null));
+    if (lf && lf.layer && lf.color) layers.set(lay, lf.color);
     // с отметками — 3D-полилиния (пропуски — по соседним вершинам), без отметок — плоская, чтобы не было ложных нулей
     const zs = lineZs(l), lt = dxfLtype(l, sp);
     if (lt) ltypes.set(lt.name, lt);
+    if (!legL.has(l.type) && sp.kind !== 'contour') legL.set(l.type, { lay, lt: lt ? lt.name : '', closed: !!sp.closed });
     const V3 = l.latlngs.map((ll, i) => { const [x, y, zz] = xyz(ll, zs && zs[i]); return { x: +x, y: +y, z: zs ? +zz : 0 }; });
     const idxTxt = sp.kind === 'indexed' && pref('dxfNetIdx', false) ? (l.state === 'reserve' ? 'тр' : sp.numberedIndex ? String(l.count || 1) : (l.count > 1 ? l.count : '') + (sp.index || '')) : '';
     const NL = idxTxt ? netIdxPlaces(V3, idxTxt, DXF_M_PER_MM, !!sp.closed) : null;   // буквы сети (В, К, Г…) — текстом в разрывах линии: видны в любом CAD без наших типов линий
@@ -10435,6 +10513,7 @@ function toDxf() {
     }
   }
   try { ctDxf(ent, useLayer, xyz); } catch (e) { console.warn('горизонтали в DXF', e); }   // горизонтали, если показаны; ошибка в них не роняет выгрузку
+  if (isFinite(box[0]) && pref('dxfFrame', true) && pref('dxfLegend', true)) try { dxfLegend(ent, useLayer, box, legP, legL); } catch (e) { console.warn('легенда DXF', e); }   // легенда — справа от плана, лист её охватит
   if (!isFinite(box[0]) || !isFinite(box[2])) box.splice(0, 4, 0, 0, 100, 100);
   else if (pref('dxfFrame', true)) { for (const b of dxfBoxes) { box[0] = Math.min(box[0], b.x0); box[1] = Math.min(box[1], b.y0); box[2] = Math.max(box[2], b.x1); box[3] = Math.max(box[3], b.y1); } dxfFrame(box, ent, useLayer); }   // лист — с учётом подписей                                   // рамка листа и штамп — на своих слоях
   const cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2, vh = Math.max(box[3] - box[1], (box[2] - box[0]) / 1.5, 20) * 1.1;
@@ -11294,6 +11373,43 @@ function toMifMid() {
 const field = (s, sep) => String(s == null ? '' : s).replace(sep === ',' ? /(\d),(\d)/g : /(?!)/g, '$1.$2').replace(sep === ',' ? /[,;]/g : /;/g, sep === ',' ? ' ' : ',').replace(/\s+/g, ' ').trim();   // в файле через запятую десятичная запятая подписей («глуб. 1,25») — снова точка, а не пробел
 // Коды знаков под классификатор пользователя (КРЕДО, Civil 3D): pref 'codes' { тип: код }; не задан — код приложения
 let codeMap = pref('codes', {}) || {};
+// Профиль заказчика для DXF (как классификатор GeoniCS / «Меню ГЕО»): знак → имя блока, слой, цвет слоя (ACI 1–255). Пусто — как у приложения
+let dxfProf = {};
+const profName = s => String(s == null ? '' : s).trim().toUpperCase().replace(/[^A-ZА-ЯЁ0-9_$-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 31);
+function profClean(o) {
+  o = o || {}; const out = {}, blk = profName(o.blk), layer = profName(o.layer), c = String(o.color == null ? '' : o.color).trim() === '' ? NaN : Number(String(o.color).replace(',', '.'));
+  if (blk) out.blk = blk; if (layer && layer !== '0') out.layer = layer; if (Number.isInteger(c) && c >= 1 && c <= 255) out.color = c;
+  return Object.keys(out).length ? out : null;
+}
+dxfProf = Object.fromEntries(Object.entries(pref('dxfProf', {}) || {}).map(([t, v]) => [t, profClean(v)]).filter(([, v]) => v));
+// таблица «тип;код;название;блок;слой;цвет» (из Excel — через ; или табуляцию) → коды и профиль; known(t) — есть ли такой знак в приложении
+function parseCodeTable(text, known) {
+  const codes = {}, prof = {}; let n = 0;
+  for (const row of String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const c = row.split(/[;\t]/).map(x => (x || '').trim().replace(/^"|"$/g, ''));
+    if (!known(c[0])) continue;
+    n++; codes[c[0]] = c[1] || '';
+    const p = profClean({ blk: c[3], layer: c[4], color: c[5] }); if (p) prof[c[0]] = p;
+  }
+  return { codes, prof, n };
+}
+function profEdit(t) {
+  const p = dxfProf[t] || {}, nm = (POINTS[t] || LINES[t] || {}).name || t;
+  openForm('DXF заказчика: ' + nm, [
+    ...(POINTS[t] ? [{ key: 'blk', label: 'Имя блока', value: p.blk || '', placeholder: profName(codeOf(t)) || 'POINT', hint: 'Если у заказчика есть такой блок в шаблоне, при вставке нашего DXF в его чертёж встанет его блок. У точек к слою добавляется _БЕЗ_H, если нет отметки, — чтобы нули не попали в поверхность.' }] : []),
+    { key: 'layer', label: 'Слой', value: p.layer || '', placeholder: POINTS[t] ? 'как у приложения' : dxfLayerOfLine({ type: t }), half: true },
+    { key: 'color', label: 'Цвет слоя, 1–255', type: 'number', value: p.color || '', placeholder: 'как у приложения', half: true,
+      hint: 'Цвет — только вместе со своим слоем. Номер цвета AutoCAD (ACI): 1 красный, 2 жёлтый, 3 зелёный, 4 голубой, 5 синий, 6 малиновый, 7 чёрный/белый. Пусто — как у приложения.' }], v => {
+    const c = v.color === '' ? '' : Number(v.color);
+    if (c !== '' && !(Number.isInteger(c) && c >= 1 && c <= 255)) { toast('Цвет — целое число от 1 до 255'); return false; }
+    const np = profClean({ blk: v.blk, layer: v.layer, color: c });
+    const twin = np && np.blk && Object.keys(dxfProf).find(k => k !== t && (dxfProf[k] || {}).blk === np.blk);
+    dxfProf = { ...dxfProf }; if (np) dxfProf[t] = np; else delete dxfProf[t]; setPref('dxfProf', dxfProf);
+    if (twin) setTimeout(() => toast(`Блок ${np.blk} уже у знака «${(POINTS[twin] || {}).name || twin}» — в DXF оба нарисуются одним знаком`), 1800);
+    toast(np ? 'Профиль заказчика: ' + [np.blk && 'блок ' + np.blk, np.layer && 'слой ' + np.layer, np.color && 'цвет ' + np.color].filter(Boolean).join(', ') : 'Как у приложения');
+    setTimeout(codesMenu, 0);
+  });
+}
 const codeOf = type => codeMap[type] || (POINTS[type] && POINTS[type].ucode) || type;   // свой знак — свой код
 const cleanCode = s => String(s || '').trim().replace(/[\s;,]+/g, '_').slice(0, 40);
 // Каталог для КРЕДО, GeoniCS, Панорамы: «№;X;Y;H;код;описание» — точки и все вершины линий (номер линии.номер вершины).
@@ -11406,31 +11522,32 @@ function usymEdit(d0) {
 function codesMenu() {
   const used = [...new Set([...data.points.map(p => p.type), ...data.lines.map(l => l.type)])];
   const nameOf = t => (POINTS[t] || LINES[t] || {}).name || t;
-  showSheet(`<div class="sh-head"><b>Коды знаков</b><button class="x" data-close>×</button></div>
-    <div class="hint" style="margin:4px 0 10px">Код идёт в каталог, файл для Civil 3D и имя блока в DXF, им же подписаны кнопки «Съёмки по кодам». Пусто — код приложения. «Рельеф» — идёт ли знак в горизонтали по умолчанию.</div>
-    <div id="codeRows" style="max-height:45vh;overflow:auto">${used.length ? used.map(t => `<div class="meas-row"><span style="flex:1;min-width:0">${esc(nameOf(t))}<br><small style="color:var(--muted)">${esc(t)}</small></span>
-      ${POINTS[t] ? `<label style="display:flex;flex-direction:column;align-items:center;font-size:11px;color:var(--muted);margin-right:6px"><input type="checkbox" data-rel="${esc(t)}"${reliefTypeDef(t) ? ' checked' : ''} style="width:24px;height:24px">рельеф</label>` : ''}<input data-t="${esc(t)}" value="${esc(codeMap[t] || '')}" placeholder="${esc(t)}" style="width:40%;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink)"></div>`).join('')
+  const profTxt = t => { const p = dxfProf[t]; return p ? ' · DXF: ' + [p.blk, p.layer, p.color && 'цв. ' + p.color].filter(Boolean).join(', ') : ''; };
+  showSheet(`<div class="sh-head"><b>Коды знаков и профиль DXF</b><button class="x" data-close>×</button></div>
+    <div class="hint" style="margin:4px 0 10px">Код идёт в каталог, файл для Civil 3D и имя блока в DXF, им же подписаны кнопки «Съёмки по кодам». Пусто — код приложения. «Рельеф» — идёт ли знак в горизонтали по умолчанию. «DXF» — блок, слой и цвет заказчика.</div>
+    <div id="codeRows" style="max-height:45vh;overflow:auto">${used.length ? used.map(t => `<div class="meas-row"><span style="flex:1;min-width:0">${esc(nameOf(t))}<br><small style="color:var(--muted)">${esc(t)}${esc(profTxt(t))}</small></span>
+      ${isNote({ type: t }) ? '' : `<button class="btn" data-prof="${esc(t)}" style="min-height:44px;padding:0 10px;margin-right:6px">DXF</button>`}${POINTS[t] ? `<label style="display:flex;flex-direction:column;align-items:center;font-size:11px;color:var(--muted);margin-right:6px"><input type="checkbox" data-rel="${esc(t)}"${reliefTypeDef(t) ? ' checked' : ''} style="width:24px;height:24px">рельеф</label>` : ''}<input data-t="${esc(t)}" value="${esc(codeMap[t] || '')}" placeholder="${esc(t)}" style="width:40%;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink)"></div>`).join('')
       : '<div class="hint">На плане пока нет знаков — коды для всех знаков можно задать файлом.</div>'}</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px">
       <button class="btn" id="codesOut">Выгрузить таблицу всех знаков</button><button class="btn" id="codesIn">Загрузить таблицу</button></div>
-    <div class="hint" style="margin-top:6px;color:var(--muted)">Таблица — CSV «тип;код;название»: заполните столбец «код» в Excel и загрузите обратно.</div>`);
+    <div class="hint" style="margin-top:6px;color:var(--muted)">Таблица — CSV «тип;код;название;блок;слой;цвет»: заполните в Excel нужные столбцы и загрузите обратно. Пустые — как у приложения.</div>`);
+  $('codeRows').onclick = e => { const b = e.target.closest && e.target.closest('[data-prof]'); if (b) profEdit(b.dataset.prof); };
   $('codeRows').onchange = e => { const rt = e.target.dataset && e.target.dataset.rel;
     if (rt) { reliefTypes = { ...reliefTypes }; if (e.target.checked === RELIEF_DEFAULT.has(rt)) delete reliefTypes[rt]; else reliefTypes[rt] = e.target.checked; setPref('reliefTypes', reliefTypes); if (ctOn) ctSoon(); toast(`«${(POINTS[rt] || {}).name || rt}»: ${e.target.checked ? 'в рельеф' : 'не в рельеф'} по умолчанию`); return; }
     const t = e.target.dataset && e.target.dataset.t; if (!t) return;
     const v = cleanCode(e.target.value); e.target.value = v;
     codeMap = { ...codeMap }; if (v) codeMap[t] = v; else delete codeMap[t]; setPref('codes', codeMap); toast(v ? `Код «${v}»` : 'Код приложения'); };
-  $('codesOut').onclick = () => download(`kody_znakov_${today()}.csv`, new Blob([cp1251(['тип;код;название', ...[...Object.values(POINTS), ...Object.values(LINES)]
-    .map(s => [s.id, codeMap[s.id] || '', field(s.name)].join(';'))].join('\r\n') + '\r\n')], { type: 'text/csv' }), 'text/csv');
+  $('codesOut').onclick = () => download(`kody_znakov_${today()}.csv`, new Blob([cp1251(['тип;код;название;блок;слой;цвет', ...[...Object.values(POINTS), ...Object.values(LINES)]
+    .map(s => { const p = dxfProf[s.id] || {}; return [s.id, codeMap[s.id] || '', field(s.name), p.blk || '', p.layer || '', p.color || ''].join(';'); })].join('\r\n') + '\r\n')], { type: 'text/csv' }), 'text/csv');
   $('codesIn').onclick = () => { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.csv,.txt,text/csv,text/plain';
     inp.onchange = async () => { const f = inp.files[0]; if (!f) return;
       const buf = new Uint8Array(await f.arrayBuffer());
       let text = new TextDecoder('utf-8').decode(buf); if (text.includes('�')) text = new TextDecoder('windows-1251').decode(buf);   // Excel сохраняет в 1251
-      const next = { ...codeMap }; let n = 0;
-      for (const row of text.replace(/^﻿/, '').split(/\r?\n/)) { const [t, c] = row.split(/[;\t]/).map(s => (s || '').trim().replace(/^"|"$/g, ''));
-        if (!POINTS[t] && !LINES[t]) continue;
-        const v = cleanCode(c); if (v) next[t] = v; else delete next[t]; n++; }
-      if (!n) { toast('В файле не нашлось знаков приложения — нужен столбец «тип» первым'); return; }
-      codeMap = next; setPref('codes', codeMap); toast(`Загружено кодов: ${Object.keys(codeMap).length}`); codesMenu(); };
+      const T = parseCodeTable(text, t => !!(POINTS[t] || LINES[t])), next = { ...codeMap }, np = { ...dxfProf };
+      if (!T.n) { toast('В файле не нашлось знаков приложения — нужен столбец «тип» первым'); return; }
+      for (const [t, c] of Object.entries(T.codes)) { const v = cleanCode(c); if (v) next[t] = v; else delete next[t]; if (T.prof[t]) np[t] = T.prof[t]; else delete np[t]; }   // строка есть — её профиль заменяет прежний
+      codeMap = next; setPref('codes', codeMap); dxfProf = np; setPref('dxfProf', dxfProf);
+      toast(`Загружено кодов: ${Object.keys(codeMap).length}, профиль DXF: ${Object.keys(dxfProf).length}`); codesMenu(); };
     inp.click(); };
 }
 // Точки для Civil 3D, формат PNEZD через запятую: номер — только число (вершины линий — номера после точек),
