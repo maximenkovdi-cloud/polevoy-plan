@@ -440,7 +440,7 @@
 
 <div id="sheet"><div class="panel" id="sheetPanel"></div></div>
 <div id="toast"></div>
-<input type="file" id="fileIn" accept=".kml,.kmz,.zip,.json,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz,application/zip,application/json,text/xml,application/octet-stream" style="display:none">
+<input type="file" id="fileIn" accept=".kml,.kmz,.zip,.json,.xml,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz,application/zip,application/json,text/xml,application/octet-stream" style="display:none">
 
 <script>
 'use strict';
@@ -2050,7 +2050,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 135;
+const APP_BUILD = 136;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -3010,6 +3010,18 @@ function linePxPerM(line) {
   const ll0 = L.latLng(line.latlngs[0]), c0 = map.latLngToContainerPoint(ll0);
   return 10 / Math.max(1e-6, ll0.distanceTo(map.containerPointToLatLng([c0.x + 10, c0.y])));
 }
+// воздушная связь на застроенной территории (ГКИНП, зн. 137, п. 214): отдельные звенья 8–10 мм, посередине — опора Ø 1 мм, линия сквозь опору; между звеньями — пусто
+const COMM_LINK_MM = 9;
+function commLinks(g, line, w, pts) {
+  const half = COMM_LINK_MM / 2 * MM, marks = pointMarkers.map(({ p }) => map.latLngToContainerPoint([p.lat, p.lng]));
+  pts.forEach((p, i) => {
+    for (const j of [i - 1, i + 1]) { const q = pts[j]; if (!q) continue; const d = Math.hypot(q.x - p.x, q.y - p.y); if (d < 1e-6) continue; const h = Math.min(half, d / 2);   // опоры чаще звена — звенья смыкаются в сплошную
+      el('line', { x1: p.x, y1: p.y, x2: p.x + (q.x - p.x) * h / d, y2: p.y + (q.y - p.y) * h / d, stroke: 'currentColor', 'stroke-width': w }, g); }
+    if (marks.concat(polesDrawn).some(m => Math.hypot(m.x - p.x, m.y - p.y) < 3)) return;   // опора — уже знак точки или соседней линии
+    polesDrawn.push(p);
+    el('circle', { cx: p.x, cy: p.y, r: POLE_R, fill: 'var(--symBg)', stroke: 'currentColor', 'stroke-width': w }, g);
+  });
+}
 function poleLine(g, spec, line, w, pts, pole, arrows) {
   const a = line.attr || {}, solid = arrows ? a.solid : true;
   for (let i = 1; solid && (typeof dxfCap === 'undefined' || !dxfCap) && i < pts.length; i++) el('line', { x1: pts[i - 1].x, y1: pts[i - 1].y, x2: pts[i].x, y2: pts[i].y, stroke: 'currentColor', 'stroke-width': w }, g);
@@ -3144,7 +3156,7 @@ const DRAW = {
   // В застроенной части — только стрелки у опор («с разрывом»), по выбору — сплошная линия между опорами
   power(g, path, spec, line, w, pts) { poleLine(g, spec, line, w, pts, spec.pole, true); },
   // Воздушная связь: опоры кружками на своих местах, тонкая линия между ними
-  air(g, path, spec, line, w, pts) { poleLine(g, spec, line, w, pts, 'circle', false); },
+  air(g, path, spec, line, w, pts) { if ((line.attr || {}).links) commLinks(g, line, w, pts); else poleLine(g, spec, line, w, pts, 'circle', false); },
   plain(g, path, spec, line, w) { segment(g, path, 0, path.getTotalLength(), w); },
   // подпись, выноска, размер, эскиз: текст ставится всегда (место выбрал человек), чужие надписи его обходят — см. frame()
   note(g, path, spec, line, w, pts) {
@@ -3729,6 +3741,7 @@ function showCard(kind, obj) {
     kv = [...(obj.no ? [['№', 'L' + esc(obj.no)]] : []), ['Длина', mText(lenP, 2) + ' м' + groundNote(lenP, obj.latlngs)], ['Вершин', obj.latlngs.length + (withH ? `, с отметками ${withH}` : ', без отметок')]];
     const ci = obj.attr && obj.attr.circle;
     if (BUILT_TXT[obj.built]) kv.push(['Построено', BUILT_TXT[obj.built]]);
+    { const e = (obj.attr || {}).egrn; if (e) kv.push(['ЕГРН', [e.kind + (e.cn ? ' ' + e.cn : ''), e.area != null ? 'S ' + mText(e.area, 0) + ' м²' : '', e.use, e.addr].filter(Boolean).map(esc).join('<br>')]); }   // из выписки Росреестра
     if (s.kind === 'note') {
       sub = esc(noteStr(obj)) || (s.style === 'dim' ? 'длина пишется сама' : s.style === 'sketch' ? 'от руки' : 'без текста');
       if (s.style === 'dim') kv.push(['Промеры', obj.latlngs.slice(1).map((ll, i) => mText(groundDist(obj.latlngs[i], ll), 2)).join(' · ') + ' м на местности']);
@@ -4378,6 +4391,8 @@ function editLine(line, isNew) {
     if (spec.kind === 'indexed' || spec.numbered)
       fields.push({ key: 'count', label: spec.numbered || spec.numberedIndex ? 'Число прокладок' : 'Прокладок в траншее', type: 'number', value: line.count || spec.defCount || 1, half: true });
     fields.push({ key: 'state', label: 'Состояние', type: 'select', value: line.state || '', options: STATES, half: true });
+    if (spec.kind === 'air') fields.push({ key: 'links', label: 'Рисовать', type: 'select', value: (line.attr || {}).links ? 1 : 0, half: true,
+      options: [[0, 'сплошной линией'], [1, 'звеньями через опору']], hint: 'Звеньями (8–10 мм, опора посередине) — на застроенной территории, по ГКИНП (зн. 137); сплошной — на незастроенной (зн. 136). Каждая точка линии — опора.' });
     if (spec.kind === 'power') fields.push({ key: 'solid', label: 'Между опорами', type: 'select', value: (line.attr || {}).solid ? 1 : 0, half: true,
       options: [[0, 'только стрелки у опор'], [1, 'сплошная линия']], hint: 'Каждая точка — опора; стрелки сами смотрят на соседние. Ответвление: начните новую ЛЭП с существующей опоры — точка привяжется. Застроенная территория — со стрелками, незастроенная — сплошной (ГКИНП, п. 175).' });
     if (NET_LINE_KINDS.has(spec.kind)) fields.push(...netFields(line, spec));
@@ -4398,7 +4413,8 @@ function editLine(line, isNew) {
     if ('count' in v) line.count = Math.max(1, parseInt(v.count, 10) || 1);
     if ('state' in v) line.state = v.state || '';
     if ('solid' in v) line.attr = { ...(line.attr || {}), solid: v.solid === '1' };
-    if (nx) { line.attr = { ...nx, solid: (line.attr || {}).solid }; if (nx.tDev) setPref('tracerDev', nx.tDev); }
+    if ('links' in v) { line.attr = { ...(line.attr || {}), links: v.links === '1' }; if (!line.attr.links) delete line.attr.links; }
+    if (nx) { line.attr = { ...nx, solid: (line.attr || {}).solid, ...((line.attr || {}).links ? { links: true } : {}) }; if (nx.tDev) setPref('tracerDev', nx.tDev); }
     line.caption = v.caption || '';
     if (isNew) data.lines.push(line);
     save(); showCard('line', line);
@@ -7193,7 +7209,7 @@ function buildMenu(kind, obj) {
   const sp0 = LINES[obj.type] || {}, isSlope = sp0.style === 'slope', isFence = sp0.kind === 'fence';
   const items = [{ id: 'seglen', text: (obj.attr || {}).segLen ? '📏 Убрать подписи длин участков' : '📏 Подписать длины участков (на плане и в DXF)' }, ...(isSlope ? [{ id: 'toe', text: slopeToe(obj.attr) ? '⟂ Подошва — по другой линии (заменить)' : '⟂ Подошва — по другой линии (откос по двум линиям)' }, ...(slopeToe(obj.attr) ? [{ id: 'toeflip', text: '⇅ Бровку и подошву — поменять местами' }, { id: 'toeoff', text: '✕ Убрать подошву (штрихи — по заложению)' }] : [])] : []),
     ...(isFence ? [{ id: 'fflip', text: '⇆ Знак ограды — на другую сторону' }] : []),
-    { id: 'par', text: '∥ Параллельная линия на расстоянии (и со сдвигом по высоте)' }, { id: 'vsign', text: '⊙ Знак в каждой вершине (столбы, опоры)' }, { id: 'pkpt', text: '📍 Точка на пикете и смещении (для выноса)' },
+    { id: 'par', text: '∥ Параллельная линия на расстоянии (и со сдвигом по высоте)' }, { id: 'vsign', text: '⊙ Знак в каждой вершине (столбы, опоры)' }, { id: 'pkpt', text: '📍 Точка на пикете и смещении (для выноса)' }, { id: 'band', text: '▤ Точки в полосе от линии — ведомость (профиль)' },
     ...(closed ? [] : [{ id: 'ext', text: '⟷ Продлить или обрезать до другой линии' }, { id: 'split', text: '✂ Разрезать в крестике' }, { id: 'join', text: '⊕ Соединить с другой линией' }]),
     { id: 'rev', text: '⇄ Развернуть направление' }, { id: 'move', text: '⇲ Сдвинуть или копировать' },
     { id: 'rot', text: '⟳ Повернуть на угол' }, { id: 'mir', text: '⇋ Зеркально отразить' },
@@ -7207,6 +7223,7 @@ function buildMenu(kind, obj) {
     if (a === 'par') parallelForm(obj);
     if (a === 'vsign') openPicker('point', id => vertexSigns(obj, id));
     if (a === 'pkpt') pkPointForm(obj);
+    if (a === 'band') bandForm(obj);
     if (a === 'ext') chooseLine('Коснитесь линии, до которой продлить или обрезать L' + (obj.no || ''), t => extendLine(obj, t));
     if (a === 'split') splitLine(obj);
     if (a === 'join') chooseLine('Коснитесь линии, которую присоединить к L' + (obj.no || ''), t => joinLines(obj, t));
@@ -7430,6 +7447,36 @@ function pointPkSet(p) {
   });
 }
 // точка на объекте: по пикету и смещению от линии (для выноса в натуру — дальше «Вынести»)
+// точки в полосе ±W м от линии: пикет (по пикетажу линии), смещение, отметка — по ходу линии; за концами — не берём (для профиля по трассе)
+function bandRows(line, W) {
+  const C = chainLine(line), out = [];
+  for (const p of data.points.concat(vertexPts())) {
+    if (p.vertexOf === line || !(isFinite(+p.lat) && isFinite(+p.lng))) continue;   // свои вершины — сама линия, а не точки возле неё
+    const r = chainProject(C.P, planeXY(L.latLng(p.lat, p.lng), C.zone), C.G, C.closed);
+    if (!r || r.out || r.d > W * gkScale(L.latLng(p.lat, p.lng))) continue;
+    out.push({ p, s: r.s, off: C.dir * r.off, pk: pkLabel(r.s, C.pk0, C.dir, C.fmt), h: p.vertexOf ? (hasH(p.h) ? Number(p.h) : null) : pointH(p) });
+  }
+  return out.sort((a, b) => C.dir * (a.s - b.s));
+}
+function bandForm(line) {
+  openForm('Точки в полосе от линии', [{ key: 'w', label: 'Ширина полосы в каждую сторону, м', type: 'number', value: pref('bandW', 10), hint: 'Точки и вершины съёмки по кодам ближе этого расстояния к линии — по порядку пикетов, со смещением и отметкой. За концами линии — не берутся.' }], v => {
+    const W = parseNum(v.w); if (!(W > 0 && W <= 1000)) { toast('Ширина — от 0,1 до 1000 м'); return false; }
+    setPref('bandW', W); setTimeout(() => bandSheet(line, W), 0);
+  }, 'Найти');
+}
+function bandSheet(line, W) {
+  const rows = bandRows(line, W), withH = rows.filter(r => r.h != null).length;
+  const name = r => r.p.vertexOf ? `в. L${r.p.vertexOf.no || ''}` : (POINTS[r.p.type] || POINTS.mark).name;
+  showSheet(`<div class="sh-head"><b>Полоса ±${esc(mText(W, 1))} м · L${esc(String(line.no || ''))}</b><button class="x" data-close>×</button></div><div class="form">
+    <div class="meas-verdict ${rows.length ? 'ok' : 'mid'}"><div>Точек в полосе: <b>${rows.length}</b>${rows.length ? `, с отметкой: <b>${withH}</b>` : ' — расширьте полосу'}.</div></div>
+    <div class="list" style="margin-top:8px">${rows.slice(0, 40).map(r => `<div class="item" style="min-height:40px"><span><b>№ ${esc(String(r.p.no || '—'))}</b> ${esc(r.pk)} · ${esc(offText(r.off))}${r.h != null ? ' · H ' + esc(mText(r.h, 2)) : ''}<br><span class="hint">${esc(name(r))}</span></span></div>`).join('')}${rows.length > 40 ? `<div class="hint">и ещё ${rows.length - 40} — в ведомости</div>` : ''}</div>
+    <div class="acts"><button class="btn" data-close>Закрыть</button><button class="btn primary" id="bandCsv"${rows.length ? '' : ' disabled'}>Ведомость CSV</button></div></div>`);
+  $('bandCsv').onclick = () => {
+    const t = [['№', 'Пикет', 'Расстояние от начала, м', 'Смещение, м (+ вправо)', 'H', 'X ' + planeName(), 'Y ' + planeName(), 'Знак', 'Подпись']];
+    for (const r of rows) { const c = sk42(r.p.lat, r.p.lng); t.push([r.p.no || '', r.pk, f2(r.s), f2(r.off), r.h == null ? '' : r.h.toFixed(2), f3(c.x), f3(c.y), name(r), r.p.name || '']); }
+    download(`polosa_L${line.no || ''}_${today()}.csv`, sheetJoin([[`Точки в полосе ±${mText(W, 1)} м от линии L${line.no || ''} (${(LINES[line.type] || {}).name || ''})`], ...t]), 'text/csv;charset=utf-8');
+  };
+}
 function pkPointForm(line) {
   const C0 = chainLine(line), len = C0.G.reduce((a, b) => a + b, 0), fm = C0.fmt, ex = fm === 'km' ? 'км 1038+345,20' : '3+45,20';
   openForm('Точка на пикете L' + (line.no || ''), [
@@ -9576,7 +9623,7 @@ function exportMenu() {
     { id: 'kmz', icon: '⇩', text: 'KMZ с фото (Google Earth)' },
     { id: 'kml', icon: '⇩', text: 'KML без фото' },
     { header: 'Загрузить' },
-    { id: 'import', icon: '⇧', text: 'Загрузить KML / KMZ с фото / копию плана' },
+    { id: 'import', icon: '⇧', text: 'Загрузить KML / KMZ с фото / копию плана / выписку ЕГРН (XML, ZIP)' },
     { id: 'transform', icon: '⤧', text: 'Пересчитать план по общим точкам (сдвиг, поворот, невязки)' },
     { id: 'survimport', icon: '⇧', text: 'Съёмка из файла «№ X Y H код» — знаки и линии по кодам, отчёт о неизвестных кодах' }
   ], act => MENU[act]());
@@ -12100,15 +12147,82 @@ $('fileIn').onchange = async e => {
       const files = await readZip(u8), dec = new TextDecoder();
       if (files['plan.json']) { await restoreBackup(JSON.parse(dec.decode(files['plan.json'])), zipPhotos(files)); return; }
       const kml = Object.keys(files).find(n => /\.kml$/i.test(n));
+      if (!kml) { const x = await egrnFromZip(files); if (x) { await egrnImport(x); return; } }
       if (!kml) throw new Error('в архиве нет KML');
       await importObjects(parseKml(dec.decode(files[kml])), zipPhotos(files), 'Загружено из KMZ');
       return;
     }
+    if (isEgrnXml(new TextDecoder().decode(u8.subarray(0, 200000)))) { await egrnImport(xmlText(u8)); return; }   // выписка Росреестра (КПТ, ЗУ, ОКС) — по началу файла, весь файл декодируется один раз
     const text = new TextDecoder().decode(u8).replace(/^﻿/, '');
     if (text.trimStart().startsWith('{')) { await restoreBackup(JSON.parse(text), null); return; }
     await importObjects(parseKml(text), null, 'Загружено из KML');
   } catch (err) { alert('Не удалось загрузить файл: ' + err.message); }
 };
+/* ───────────── Выписки Росреестра (ЕГРН): КПТ, выписка о ЗУ, об ОКС — XML или ZIP (как скачали, без распаковки) ─────────────
+   Новый формат (с 2021: extract_cadastral_plan_territory, extract_about_property_land/build…) и старый (KPT, KVZU: Parcel, Ordinate X= Y=).
+   Координаты — в МСК выписки: план должен быть в той же МСК. */
+const isEgrnXml = t => /^\s*(<\?[^>]*>\s*|<!--[\s\S]*?-->\s*)*<(\w+:)?(extract_|KPT|KVZU|KPZU|KVOKS|KPOKS|Region_Cadastr|CadastralBlocks)/i.test(String(t).slice(0, 3000)) || /<(land_record|build_record|construction_record)\b|<(\w+:)?(Parcel|Building)\b[^>]*\bCadastralNumber=/.test(String(t).slice(0, 200000));   // заголовок и стиль <?xml-stylesheet?> — сколько угодно
+// текст XML: кодировка — из заголовка (старые выписки — windows-1251)
+function xmlText(u8) {
+  const head = new TextDecoder('latin1').decode(u8.slice(0, 200)), enc = (/encoding=["']([\w-]+)["']/i.exec(head) || [])[1] || 'utf-8';
+  try { return new TextDecoder(/1251/.test(enc) ? 'windows-1251' : 'utf-8').decode(u8).replace(/^﻿/, ''); } catch (e) { return new TextDecoder().decode(u8); }
+}
+// в архиве Росреестра — XML (и подпись .sig), иногда ещё один ZIP внутри
+async function egrnFromZip(files, depth = 0) {
+  for (const [n, u8] of Object.entries(files)) {
+    if (/\.xml$/i.test(n)) { const t = xmlText(u8); if (isEgrnXml(t)) return t; }
+    if (/\.zip$/i.test(n) && depth < 1 && u8.length < 100e6 && u8[0] === 0x50 && u8[1] === 0x4b) { const t = await egrnFromZip(await readZip(u8), depth + 1); if (t) return t; }   // один вложенный архив и не больше 100 МБ — иначе «бомба» на телефоне
+  }
+  return null;
+}
+const xmlUnesc = s => String(s || '').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#x([0-9a-f]+);/gi, (m, d) => { try { return String.fromCodePoint(parseInt(d, 16)); } catch (e) { return ''; } }).replace(/&#(\d+);/g, (m, d) => { try { return String.fromCodePoint(+d); } catch (e) { return ''; } }).replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+// разбор без DOM (большие КПТ — десятки мегабайт): объекты с номером, видом, площадью, ВРИ, адресом и контурами [[{x, y}]]
+function parseEgrn(text) {
+  const out = [], T = String(text);
+  const recRe = /<((?:\w+:)?(?:land_record|build_record|construction_record|object_under_construction_record|Parcel|Building|Construction|Uncompleted))\b([^>]*?)(?<!\/)>([\s\S]*?)<\/\1>/g;   // самозакрытый тег записи (<Parcel …/>) — не запись: иначе склеит со следующей
+  const KIND = { land_record: 'ЗУ', parcel: 'ЗУ', build_record: 'ОКС', building: 'ОКС', construction_record: 'ОКС', construction: 'ОКС', object_under_construction_record: 'ОНС', uncompleted: 'ОНС' };
+  let m;
+  while ((m = recRe.exec(T))) {
+    const tag = m[1].replace(/^\w+:/, ''), attrs = m[2], body = m[3].replace(/<((?:\w+:)?(?:object_parts|SubParcels|parts))\b[\s\S]*?<\/\1>/g, '');   // части участка (обременения) — не граница участка
+    const cn = xmlUnesc((/<cad_number>([^<]+)<\/cad_number>/.exec(body) || [])[1] || (/CadastralNumber="([^"]+)"/.exec(attrs) || [])[1] || '');
+    const areaS = (/<area>\s*<value>([\d.,]+)<\/value>/.exec(body) || /<area>([\d.,]+)<\/area>/.exec(body) || /<(?:\w+:)?Area>\s*<(?:\w+:)?Area>([\d.,]+)</.exec(body) || /<(?:\w+:)?Area>([\d.,]+)<\/(?:\w+:)?Area>/.exec(body) || [])[1];   // у здания — <area>95.4</area> (старый формат — <Area>95.4</Area>)
+    const use = xmlUnesc((/<by_document>([^<]+)<\/by_document>/.exec(body) || /<permitted_use_text>([^<]+)</.exec(body) || /ByDoc="([^"]+)"/.exec(body) || [])[1] || '');
+    const addr = xmlUnesc((/<readable_address>([^<]+)<\/readable_address>/.exec(body) || /<(?:\w+:)?Note>([^<]+)<\/(?:\w+:)?Note>/.exec(body) || [])[1] || '');
+    const sk = xmlUnesc((/<sk_id>([^<]+)<\/sk_id>/.exec(body) || /EntSys="([^"]+)"/.exec(body) || [])[1] || '');
+    const rings = [];
+    const elRe = /<((?:\w+:)?(?:spatial_element|SpatialElement))\b[^>]*>([\s\S]*?)<\/\1>/g; let e;
+    while ((e = elRe.exec(body))) {
+      const ring = [], s = e[2]; let o;
+      const nRe = /<ordinate>([\s\S]*?)<\/ordinate>/g;
+      while ((o = nRe.exec(s))) { const x = parseFloat((/<x>([-\d.]+)<\/x>/.exec(o[1]) || [])[1]), y = parseFloat((/<y>([-\d.]+)<\/y>/.exec(o[1]) || [])[1]); if (isFinite(x) && isFinite(y)) ring.push({ x, y }); }
+      const oRe = /<(?:\w+:)?Ordinate\b([^>]*)\/?>/g;
+      while ((o = oRe.exec(s))) { const x = parseFloat((/\bX="([-\d.]+)"/.exec(o[1]) || [])[1]), y = parseFloat((/\bY="([-\d.]+)"/.exec(o[1]) || [])[1]); if (isFinite(x) && isFinite(y)) ring.push({ x, y }); }
+      if (ring.length >= 2) rings.push(ring);
+    }
+    if (!rings.length) continue;                                       // без координат (только сведения) — на план нечего ставить
+    out.push({ cn, kind: KIND[tag.toLowerCase()] || 'ЗУ', area: areaS && isFinite(parseFloat(areaS.replace(',', '.'))) ? parseFloat(areaS.replace(',', '.')) : null, use, addr, sk, rings });
+  }
+  return out;
+}
+// загрузить: каждый контур — граница «существующая» с номером; зона/система — текущая МСК плана; дальние — спросить
+async function egrnImport(text) {
+  if (text.length > 2e6) { toast('Читаю выписку…'); await new Promise(r => setTimeout(r, 50)); }   // большая КПТ — несколько секунд на телефоне
+  const objs = parseEgrn(text); if (!objs.length) { toast('В выписке нет участков или зданий с координатами'); return; }
+  const sk = [...new Set(objs.map(o => o.sk).filter(Boolean))].slice(0, 2).join(', ');
+  if (crsId !== 'msk' && !(await ask(`Координаты выписки — в МСК${sk ? ` (${esc(sk)})` : ''}, а план сейчас в «${esc(planeName())}». Загрузить как есть? Правильно — сначала выбрать МСК региона (Меню → система координат).`, 'Загрузить'))) return;
+  const lines = []; let bad = 0, l0 = nextNo(data.lines);
+  for (const o of objs) for (const ring of o.rings) {
+    const ll = ring.map(q => soPlace({ x: q.x, y: q.y })); if (ll.some(q => !q)) { bad++; continue; }
+    const V = ll.map(q => [q.lat, q.lng]); if (V.length > 2 && (V[0][0] !== V[V.length - 1][0] || V[0][1] !== V[V.length - 1][1])) V.push(V[0].slice());   // контур — замкнуть
+    lines.push({ id: uid(), no: l0++, type: 'cad_ex', latlngs: V, caption: o.cn, count: 1, attr: { egrn: { cn: o.cn, kind: o.kind, area: o.area, use: o.use.slice(0, 300), addr: o.addr.slice(0, 300) } } });
+  }
+  if (!lines.length) { toast(`Координаты выписки не пересчитались в «${planeName()}» — выберите МСК региона`); return; }
+  const c = map.getCenter(), far = lines.filter(l => L.latLng(l.latlngs[0]).distanceTo(c) > SO_FAR_KM * 1000).length;
+  if (far === lines.length && data.points.length + data.lines.length && !(await ask(`Все границы дальше ${SO_FAR_KM} км от карты — похоже, МСК не та (сейчас «${esc(planeName())}»). Загрузить всё равно?`, 'Загрузить'))) return;
+  const before = data.lines.length;
+  await importObjects({ points: [], lines, bad }, null, `Выписка ЕГРН (${objs.length} ${plural(objs.length, 'объект', 'объекта', 'объектов')})`);
+  if (data.lines.length > before) map.fitBounds(L.latLngBounds(lines.flatMap(l => l.latlngs)).pad(0.15));
+}
 
 /* ───────────── Слой: сетка СК-42 (кресты, как на планшете) ───────────── */
 
