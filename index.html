@@ -2050,7 +2050,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 133;
+const APP_BUILD = 134;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -3326,18 +3326,19 @@ const DRAW = {
     const lls = line.latlngs.map(a => L.latLng(a)), pxPer = dxfCap ? PICKET_STEP_M * DXF_CAP_K / DXF_M_PER_MM : PICKET_STEP_M / metersPerPx();
     const tickN = PK_STEPS.find(n => n * pxPer >= PK_TICK_MM * MM) || PK_STEPS[PK_STEPS.length - 1];
     const lblN = PK_STEPS.find(n => n % tickN === 0 && n * pxPer >= PK_LABEL_MM * MM) || PK_STEPS[PK_STEPS.length - 1];
-    const hasPk = line.pk0 != null && line.pk0 !== '';
+    const hasPk = line.pk0 != null && line.pk0 !== '', kmF = line.pkFmt === 'km', pdir = line.pkDir === -1 ? -1 : 1, base = hasPk ? Number(line.pk0) * PICKET_STEP_M : 0;
+    const first = !hasPk ? 0 : pdir > 0 ? Math.ceil(base / PICKET_STEP_M - 1e-9) * PICKET_STEP_M - base : base - Math.floor(base / PICKET_STEP_M + 1e-9) * PICKET_STEP_M;   // до первого круглого пикета
     let metersBefore = 0, pxBefore = 0, k = 0;
     for (let i = 1; i < lls.length; i++) {
       const m = groundDist(lls[i - 1], lls[i]), px = pts[i - 1].distanceTo(pts[i]);   // метры — по эллипсоиду (формула «по шару» ошибается до 0,4 %)
-      while ((k * PICKET_STEP_M) <= metersBefore + m + 1e-6) {
-        const sPx = pxBefore + (m ? (k * PICKET_STEP_M - metersBefore) / m : 0) * px, p = at(path, Math.min(sPx, total));
-        const num = hasPk ? Number(line.pk0) + k * (line.pkDir || 1) : k;   // номер пикета: прореживаем по круглым номерам
+      while ((first + k * PICKET_STEP_M) <= metersBefore + m + 1e-6) {
+        const sk = first + k * PICKET_STEP_M, sPx = pxBefore + (m ? (sk - metersBefore) / m : 0) * px, p = at(path, Math.min(sPx, total));
+        const num = hasPk ? Math.round((base + pdir * sk) / PICKET_STEP_M) : k;   // номер пикета: прореживаем по круглым номерам
         if (num % tickN !== 0) { k++; continue; }
         const big = num % lblN === 0, a = (p.a + 90) * Math.PI / 180, h = (big && tickN > 1 ? 2.2 : 1.6) * MM;
         el('line', { x1: p.x - Math.cos(a) * h, y1: p.y - Math.sin(a) * h, x2: p.x + Math.cos(a) * h, y2: p.y + Math.sin(a) * h, stroke: 'currentColor', 'stroke-width': w * 1.4 }, g);
         if (hasPk && big) {
-          const pk = 'ПК ' + num, at_ = Math.min(sPx, total);
+          const pk = kmF ? (num % 10 === 0 ? 'км ' + num / 10 : String(Math.abs(num) % 10)) : 'ПК ' + num, at_ = Math.min(sPx, total);   // у км: «км 1039», между — номер пикета 1…9
           placeText(g, path, at_, pk, { dy: 3.8 * MM, size: 2.8 * MM, italic: false }) || placeText(g, path, at_, pk, { dy: -3.8 * MM, size: 2.8 * MM, italic: false });
         }
         k++;
@@ -3741,7 +3742,7 @@ function showCard(kind, obj) {
     if (NET_LINE_KINDS.has(s.kind) && obj.attr) { const a = obj.attr;
       const parts = [[esc(netCaption({ attr: a, type: obj.type })), ''], [a.depth !== '' && a.depth != null ? 'глубина ' + mText(Number(a.depth), 2) + ' м' : '', ''], [a.year ? esc(a.year) + ' г.' : '', ''], [a.owner ? esc(a.owner) : '', '']].map(x => x[0]).filter(Boolean);
       if (parts.length) kv.push(['Сеть', parts.join(' · ')]); }
-    if (s.kind === 'route' && obj.pk0 != null && obj.pk0 !== '') kv.push(['Пикеты', `от ПК ${esc(obj.pk0)}, ${obj.pkDir === -1 ? 'по убыванию' : 'по возрастанию'}`]);
+    if (s.kind === 'route' && obj.pk0 != null && obj.pk0 !== '') kv.push(['Пикеты', `от ${esc(obj.pkFmt === 'km' ? pkFormat(Number(obj.pk0) * PICKET_STEP_M, 'km') : 'ПК ' + obj.pk0)}, ${obj.pkDir === -1 ? 'по убыванию' : 'по возрастанию'}`]);
   }
   kv.splice(obj.no ? 1 : 0, 0, ['От меня', '<span id="fromMe"></span>']);   // расстояние и азимут — сразу видно, далеко ли
   card.innerHTML = `<div class="t">${icon}<div><div class="name">${name}</div><div class="sub">${sub}</div></div><button class="x trash-h" data-act="del" aria-label="Удалить" title="Удалить"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></button><button class="x" data-act="close">×</button></div>
@@ -4355,7 +4356,10 @@ function editLine(line, isNew) {
   if (spec.kind === 'note') return editNote(line, isNew, spec);
   const fields = [];
   if (spec.kind === 'route') {
-    fields.push({ key: 'pk0', label: 'Начальный ПК', type: 'number', value: line.pk0, placeholder: 'например 39', half: true },
+    const kmF = line.pkFmt === 'km';
+    fields.push({ key: 'pkFmt', label: 'Пикетаж', type: 'select', value: kmF ? 'km' : 'pk', options: [['pk', 'ПК 39+45'], ['km', 'км 1038+345']], half: true },
+      { key: 'pk0', label: kmF ? 'Начало трассы, км' : 'Начальный ПК', type: 'number', value: line.pk0 == null || line.pk0 === '' ? '' : kmF ? +(Number(line.pk0) / 10).toFixed(4) : line.pk0, placeholder: kmF ? 'например 1038,345 (пусто — 0)' : 'например 39', half: true,
+        hint: 'Для «км»: километр начала трассы по трубопроводу, если знаете (1038,345); пусто — счёт от 0 в первой точке, поправите потом' },
       { key: 'pkDir', label: 'Нумерация по ходу', type: 'select', value: line.pkDir || 1, options: [[1, 'растёт: 39, 40…'], [-1, 'убывает: 39, 38…']], half: true },
       { key: 'caption', label: 'Подпись к трассе', value: line.caption, placeholder: 'марка кабеля, например ААБл 3×120', hint: 'Пикеты ставятся сами через каждые 100 м по местности.' });
   } else {
@@ -4370,12 +4374,15 @@ function editLine(line, isNew) {
       hint: spec.tag ? `«${spec.tag}» поставится само.` : '' });
   }
   openForm(spec.name, fields, v => {
-    const pk0 = 'pk0' in v && v.pk0 !== '' ? parseNum(v.pk0) : null;
+    const pk0 = 'pk0' in v && v.pk0 !== '' ? parseNum(v.pk0) : null, kmV = v.pkFmt === 'km';
     if (pk0 != null && isNaN(pk0)) { toast('ПК — это число'); return false; }
-    if (pk0 != null && !Number.isInteger(pk0) && pk0 !== Number(line.pk0)) { toast('Начальный ПК — целый номер пикета, например 39'); return false; }
+    if (!kmV && pk0 != null && !Number.isInteger(pk0) && pk0 !== Number(line.pk0) && !(line.pkFmt === 'km' && String(v.pk0).replace(',', '.') === String(+(Number(line.pk0) / 10).toFixed(4)))) { toast('Начальный ПК — целый номер пикета, например 39'); return false; }
+    if (kmV && pk0 != null && !(pk0 >= 0 && pk0 < 100000)) { toast('Начало трассы — километры, например 1038,345'); return false; }
     const nx = NET_LINE_KINDS.has(spec.kind) ? readNetFields(v, line.attr || {}) : null;
     if (NET_LINE_KINDS.has(spec.kind) && !nx) { toast('Диаметр, глубина, год и частота — числа'); return false; }   // при ошибке линия не меняется
-    if ('pk0' in v) { line.pk0 = pk0; line.pkDir = Number(v.pkDir) || 1; }
+    const pk0Shown = line.pk0 == null || line.pk0 === '' ? '' : String(line.pkFmt === 'km' ? +(Number(line.pk0) / 10).toFixed(4) : line.pk0), fmtChanged = (line.pkFmt === 'km') !== kmV;
+    if ('pk0' in v && fmtChanged && String(v.pk0).replace(',', '.') === pk0Shown) { line.pkFmt = kmV ? 'km' : 'pk'; line.pkDir = Number(v.pkDir) || 1; }   // число не трогали — меняется только запись пикетажа
+    else if ('pk0' in v) { line.pkFmt = kmV ? 'km' : 'pk'; line.pk0 = kmV ? (pk0 == null ? 0 : Math.round(pk0 * 1e4) / 1e3) : pk0; line.pkDir = Number(v.pkDir) || 1; }   // км хранится в пикетах (×10)
     if ('count' in v) line.count = Math.max(1, parseInt(v.count, 10) || 1);
     if ('state' in v) line.state = v.state || '';
     if ('solid' in v) line.attr = { ...(line.attr || {}), solid: v.solid === '1' };
@@ -5273,7 +5280,7 @@ function updateAxis() {
     const pk0 = line.pk0 != null ? line.pk0 * 100 : 0, here = Math.abs(w.off) <= Math.max(STAKE_OK_M, gps.acc);
     const H = w.h != null ? normalHeight(gps.lat, gps.lng, gps.alt) : null, dH = H != null ? H - w.h : null;
     body = `<div class="big ${here ? 'ok' : ''}">${here ? (Math.abs(w.off) <= STAKE_OK_M ? 'На оси' : 'На оси ±' + cmText(gps.acc)) : (w.off > 0 ? 'влево ' : 'вправо ') + cmText(Math.abs(w.off))}</div>
-      <div>${pkText(pk0 + (line.pkDir === -1 ? -w.s : w.s))} · до конца ${mText(Math.max(0, w.len - w.s), 2)} м${w.out ? ' · <b style="color:#c62828">за концом линии</b>' : ''}</div>
+      <div>${line.pkFmt === 'km' ? pkFormat(pk0 + (line.pkDir === -1 ? -w.s : w.s), 'km') : pkText(pk0 + (line.pkDir === -1 ? -w.s : w.s))} · до конца ${mText(Math.max(0, w.len - w.s), 2)} м${w.out ? ' · <b style="color:#c62828">за концом линии</b>' : ''}</div>
       ${dH != null ? `<div style="margin-top:2px"><b>${Math.abs(dH) <= soTol().h ? 'По высоте — в допуске' : dH > 0 ? 'Срезать ' + cmText(dH) : 'Подсыпать ' + cmText(-dH)}</b> <span style="color:var(--muted);font-size:.85em">проект ${mText(w.h, 2)}</span></div>` : ''}
       <div style="color:var(--muted);font-size:.85em">«влево/вправо» — куда шагнуть, глядя по ходу линии (от 1-й вершины) · GPS ±${cmText(gps.acc)}</div>`;
   }
@@ -7334,27 +7341,30 @@ function chainPoint(P, s, off, G, closed) {
   return { x: a.x + t * dx - dy / Ls * off * k, y: a.y + t * dy + dx / Ls * off * k, i: i - 1, out: t < -1e-9 || t > 1 + 1e-9 };
 }
 // «ПК 3+05,20»: pk0 — номер начального пикета трассы, dir — пикеты растут (1) или убывают (−1) по ходу рисования
-function pkLabel(s, pk0, dir) {
-  const v = (Number(pk0) || 0) * PICKET_STEP_M + (dir < 0 ? -1 : 1) * s, c = Math.round(Math.abs(v) * 100), n = Math.floor(c / (PICKET_STEP_M * 100)), r = c - n * PICKET_STEP_M * 100;
-  return `ПК ${v < 0 && c ? '−' : ''}${n}+${String(Math.floor(r / 100)).padStart(2, '0')},${String(r % 100).padStart(2, '0')}`;
+function pkLabel(s, pk0, dir, fmt) { return pkFormat((Number(pk0) || 0) * PICKET_STEP_M + (dir < 0 ? -1 : 1) * s, fmt); }
+// пикетаж v метров → «ПК 3+05,20» (пикеты по 100 м) или «км 1038+345,20» (как пишет Транснефть)
+function pkFormat(v, fmt) {
+  const km = fmt === 'km', U = km ? 1000 : PICKET_STEP_M, c = Math.round(Math.abs(v) * 100), n = Math.floor(c / (U * 100)), r = c - n * U * 100;
+  return `${km ? 'км' : 'ПК'} ${v < 0 && c ? '−' : ''}${n}+${String(Math.floor(r / 100)).padStart(km ? 3 : 2, '0')},${String(r % 100).padStart(2, '0')}`;
 }
 const offText = off => Math.abs(off) < 0.005 ? 'на оси' : (off > 0 ? 'прав. ' : 'лев. ') + mText(Math.abs(off), 2);   // «пр.» на чертеже читают как «проектный»
 // «3+45,20», «ПК3+45.2», «345,2» → 345.2 (метры пикетажа); не число — null
-function parsePk(t) {
-  const m = /^\s*(?:пк)?\s*([−–-])?\s*(\d+)\s*\+\s*(\d+(?:[.,]\d+)?)\s*$/i.exec(String(t || ''));
-  if (m) { const r = parseNum(m[3]); return r < PICKET_STEP_M ? (m[1] ? -1 : 1) * (Number(m[2]) * PICKET_STEP_M + r) : null; }
+function parsePk(t, fmt) {
+  const U = fmt === 'km' ? 1000 : PICKET_STEP_M, m = (fmt === 'km' ? /^\s*(?:км)?\s*([−–-])?\s*(\d+)\s*\+\s*(\d+(?:[.,]\d+)?)\s*$/i : /^\s*(?:пк)?\s*([−–-])?\s*(\d+)\s*\+\s*(\d+(?:[.,]\d+)?)\s*$/i).exec(String(t || ''));
+  if (m) { const r = parseNum(m[3]); return r < U ? (m[1] ? -1 : 1) * (Number(m[2]) * U + r) : null; }
+  if (fmt === 'km') { const r = String(t || '').replace(/^\s*км/i, '').trim(), v = parseNum(r); return /\d/.test(r) && isFinite(v) ? v * 1000 : null; }   // «1038,345» — километры
   const r = String(t || '').replace(/^\s*пк/i, '').trim(), v = parseNum(r); return /\d/.test(r) && isFinite(v) ? v : null;   // «ПК» без цифр — не ноль
 }
 // линия в плоскости и длины участков на местности (замкнутая — с возвратом в начало)
 const chainCache = new WeakMap();
 function chainLine(line) {
-  const key = [crsId, JSON.stringify(msk || null), line.type, line.pk0, line.pkDir, line.latlngs.length, line.latlngs.join(';')].join('|'), hit = chainCache.get(line);   // ключ помнит и систему координат: сменили — пересчёт
+  const key = [crsId, JSON.stringify(msk || null), line.type, line.pk0, line.pkDir, line.pkFmt, line.latlngs.length, line.latlngs.join(';')].join('|'), hit = chainCache.get(line);   // ключ помнит и систему координат: сменили — пересчёт
   if (hit && hit.key === key) return hit.C;
   const C = chainLine0(line); chainCache.set(line, { key, C }); return C;
 }
 function chainLine0(line) {
   const V = (LINES[line.type] || {}).closed && line.latlngs.length > 2 ? line.latlngs.concat([line.latlngs[0]]) : line.latlngs, { zone, P } = lineXY(V);
-  return { zone, P, G: V.slice(1).map((ll, i) => groundDist(V[i], ll)), dir: hasPk(line) && Number(line.pkDir) < 0 ? -1 : 1, pk0: hasPk(line) ? line.pk0 : 0, closed: V !== line.latlngs };   // направление — только вместе с начальным ПК, как у пикетов на экране
+  return { zone, P, G: V.slice(1).map((ll, i) => groundDist(V[i], ll)), dir: hasPk(line) && Number(line.pkDir) < 0 ? -1 : 1, pk0: hasPk(line) ? line.pk0 : 0, fmt: line.pkFmt === 'km' ? 'km' : 'pk', closed: V !== line.latlngs };   // направление — только вместе с начальным ПК, как у пикетов на экране
 }
 // подпись «пикет-смещение» у точки (attr.pk — id линии); линии нет — пусто
 function pointPk(p) {
@@ -7362,7 +7372,7 @@ function pointPk(p) {
   if (!line || !Array.isArray(line.latlngs) || line.latlngs.length < 2) return null;
   try {
     const C = chainLine(line), r = chainProject(C.P, planeXY(L.latLng(p.lat, p.lng), C.zone), C.G, C.closed);
-    return r && { ...r, line, text: pkLabel(r.s, C.pk0, C.dir) + ' ' + offText(C.dir * r.off) };
+    return r && { ...r, line, text: pkLabel(r.s, C.pk0, C.dir, C.fmt) + ' ' + offText(C.dir * r.off) };
   } catch (e) { return null; }
 }
 function pointPkSet(p) {
@@ -7374,18 +7384,18 @@ function pointPkSet(p) {
 }
 // точка на объекте: по пикету и смещению от линии (для выноса в натуру — дальше «Вынести»)
 function pkPointForm(line) {
-  const C0 = chainLine(line), len = C0.G.reduce((a, b) => a + b, 0);
+  const C0 = chainLine(line), len = C0.G.reduce((a, b) => a + b, 0), fm = C0.fmt, ex = fm === 'km' ? 'км 1038+345,20' : '3+45,20';
   openForm('Точка на пикете L' + (line.no || ''), [
-    { key: 'pk', label: 'Пикет', placeholder: hasPk(line) ? pkLabel(0, C0.pk0, C0.dir).replace('ПК ', '') : '3+45,20', half: true, hint: `Вида 3+45,20 или метры пикетажа (345,20 = ПК 3+45,20). Смещение «+» — вправо, глядя в сторону роста пикетов. Линия — от ${pkLabel(0, C0.pk0, C0.dir)} до ${pkLabel(len, C0.pk0, C0.dir)}` },
+    { key: 'pk', label: 'Пикет', placeholder: hasPk(line) ? pkLabel(0, C0.pk0, C0.dir, fm).replace(/^(ПК|км) /, '') : ex, half: true, hint: `Вида ${ex}${fm === 'km' ? ' или километры (1038,345)' : ' или метры пикетажа (345,20 = ПК 3+45,20)'}. Смещение «+» — вправо, глядя в сторону роста пикетов. Линия — от ${pkLabel(0, C0.pk0, C0.dir, fm)} до ${pkLabel(len, C0.pk0, C0.dir, fm)}` },
     { key: 'off', label: 'Смещение, м (+ вправо, − влево)', type: 'number', placeholder: '0', half: true }
   ], v => {
-    const pv = parsePk(v.pk), off = v.off === '' || v.off == null ? 0 : parseNum(v.off);
-    if (pv == null) { toast('Пикет — вида 3+45,20 или метры'); return false; }
+    const pv = parsePk(v.pk, fm), off = v.off === '' || v.off == null ? 0 : parseNum(v.off);
+    if (pv == null) { toast(fm === 'km' ? 'Пикет — вида км 1038+345,20 или километры' : 'Пикет — вида 3+45,20 или метры'); return false; }
     if (!isFinite(off) || Math.abs(off) > 1000) { toast('Смещение — число в метрах, вправо со знаком +, влево —'); return false; }
     const C = chainLine(line), s = C.dir * (pv - (Number(C.pk0) || 0) * PICKET_STEP_M);
     if (C.closed ? s < 0 || s > len : s < -100 || s > len + 100) { toast(C.closed ? 'Пикет вне контура' : 'Пикет дальше 100 м от концов линии'); return false; }
     const q = chainPoint(C.P, s, C.dir * off, C.G, C.closed); if (!q) { toast('Не получилось посчитать точку'); return false; }
-    placeFound(fromSk42(q.x, q.y, C.zone), 'pk', pkLabel(s, C.pk0, C.dir) + ' ' + offText(off) + (q.out ? ' (по продолжению линии)' : ''), { attr: { pk: line.id } });
+    placeFound(fromSk42(q.x, q.y, C.zone), 'pk', pkLabel(s, C.pk0, C.dir, C.fmt) + ' ' + offText(off) + (q.out ? ' (по продолжению линии)' : ''), { attr: { pk: line.id } });
   }, 'Поставить');
 }
 function reverseLine(line) {
@@ -9543,12 +9553,13 @@ function settingsMenu() {
     { id: 'dxfidx', icon: 'В', text: 'В DXF — буквы сетей (В, К, Г…) в разрывах линий — для печати; для КРЕДО и Civil не включать: линия режется', on: pref('dxfNetIdx', false), check: true },
     { id: 'dxflegend', icon: '☷', text: 'В DXF — легенда: условные обозначения знаков плана (при рамке листа)', on: pref('dxfLegend', true), check: true },
     { id: 'dxfprof', icon: '⌁', text: 'Профиль заказчика для DXF: блоки, слои, цвета (и коды знаков) →' },
+    { id: 'dxfsheets', icon: '▤', text: 'В DXF — длинная трасса по листам А3 (перекрытие 50 м, «Лист N · км … — км …»), масштаб — «Масштаб плана»', on: pref('dxfRouteSheets', false), check: true },
     { id: 'dxfsyms', icon: '⚡', text: 'В DXF — знаки линий как на плане (стрелки ЛЭП, засечки оград, штрихи обрывов, кружки леса) — слой …_ОФОРМ', on: pref('dxfSyms', true), check: true },
     { id: 'dxflinenoh', icon: '0', text: 'В DXF — линии без отметок в слой _БЕЗ_H (как точки; для КРЕДО и Civil)', on: pref('dxfLineNoH', false), check: true },
     { id: 'dxfrel', icon: '⛰', text: 'В DXF — точки рельефа и ситуации на разных слоях (_РЕЛЬЕФ / _СИТ, для КРЕДО)', on: pref('dxfRelLayers', false), check: true },
     { header: 'Помощники' },
     { id: 'ai', icon: '✨', text: aiReady() ? 'Подсказка знака по фото: настроена' : 'Подсказка знака по фото: подключить' }
-  ], act => { MENU[act](); if (['sound', 'voice', 'volkeys', 'screen', 'netcolors', 'dxfframe', 'dxflegend', 'dxflinenoh', 'dxfsyms', 'angkind', 'angunit', 'wgsfmt', 'crosssize'].includes(act)) settingsMenu(); });
+  ], act => { MENU[act](); if (['sound', 'voice', 'volkeys', 'screen', 'netcolors', 'dxfframe', 'dxflegend', 'dxflinenoh', 'dxfsyms', 'dxfsheets', 'angkind', 'angunit', 'wgsfmt', 'crosssize'].includes(act)) settingsMenu(); });
 }
 // смена настройки углов или формата WGS-84 — сразу перерисовать всё, где они видны
 function angApply(msg) {
@@ -9576,6 +9587,7 @@ const MENU = {
   check: () => checkSheet(),
   sums: () => sumStart(),
   dxfprof: () => codesMenu(),
+  dxfsheets: () => { const on = !pref('dxfRouteSheets', false); setPref('dxfRouteSheets', on); toast(on ? `DXF: трасса — листами А3 в масштабе 1:${planScale}, рамки на слое «ЛИСТЫ»` : 'DXF: одна рамка со штампом'); },
   dxfsyms: () => { const on = !pref('dxfSyms', true); setPref('dxfSyms', on); toast(on ? 'DXF: знаки линий — как на плане, на слоях …_ОФОРМ' : 'DXF: только геометрия линий (для КРЕДО и Civil)'); },
   dxflinenoh: () => { const on = !pref('dxfLineNoH', false); setPref('dxfLineNoH', on); toast(on ? 'DXF: линии без отметок — в слоях …_БЕЗ_H, отдельно от 3D-линий' : 'DXF: линии без отметок — в своих слоях, как раньше'); },
   dxflegend: () => { const on = !pref('dxfLegend', true); setPref('dxfLegend', on); toast(on ? 'DXF: легенда «Условные обозначения» справа от плана (при рамке листа)' : 'DXF: без легенды'); },
@@ -10344,6 +10356,47 @@ function dxfFromSvg(g, ent, lay, toM, u) {
   } };
   walk(g, [1, 0, 0, 1, 0, 0]);
 }
+// Листы вдоль трассы (планшеты): длинная трасса — цепочка прямоугольников листа uw×uh (м), каждый — по куску трассы, соседние перекрываются на overlap м.
+// V — вершины трассы в плане (м). Кусок растёт, пока его рамка с полями margin влезает в лист. Возвращает [{ s0, s1, box: [x0, y0, x1, y1] }] (s — по плану от начала)
+function routeSheets(V, uw, uh, overlap, margin) {
+  if (!Array.isArray(V) || V.length < 2 || !(uw > 0) || !(uh > 0)) return [];
+  const d = [0]; for (let i = 1; i < V.length; i++) d.push(d[i - 1] + Math.hypot(V[i].x - V[i - 1].x, V[i].y - V[i - 1].y));
+  const L = d[d.length - 1], step = Math.max(Math.min(uw, uh) / 50, 0.5);
+  if (L < 1e-9) return [];
+  const at = t => { let i = 1; while (i < d.length - 1 && d[i] < t) i++; const u = (t - d[i - 1]) / ((d[i] - d[i - 1]) || 1); return { x: V[i - 1].x + (V[i].x - V[i - 1].x) * u, y: V[i - 1].y + (V[i].y - V[i - 1].y) * u }; };
+  const bb = (a, b) => { const P = [at(a), at(b), ...V.filter((q, i) => d[i] > a && d[i] < b)]; return [Math.min(...P.map(p => p.x)), Math.min(...P.map(p => p.y)), Math.max(...P.map(p => p.x)), Math.max(...P.map(p => p.y))]; };
+  const fits = b => b[2] - b[0] + 2 * margin <= uw && b[3] - b[1] + 2 * margin <= uh;
+  const out = []; let s0 = 0;
+  while (out.length < 2000) {
+    let s1 = Math.min(L, s0 + step);
+    while (s1 < L && fits(bb(s0, Math.min(L, s1 + step)))) s1 = Math.min(L, s1 + step);
+    const b = bb(s0, s1), cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+    out.push({ s0, s1, box: [cx - uw / 2, cy - uh / 2, cx + uw / 2, cy + uh / 2] });
+    if (s1 >= L - 1e-9) break;
+    s0 = Math.max(s0 + step, s1 - overlap);                              // перекрытие с соседним листом
+  }
+  if (out.length >= 2000) console.warn('листы трассы: больше 2000 — хвост без листов');
+  return out;
+}
+// рамки листов трассы в DXF: слой «ЛИСТЫ», надпись «Лист N из M · км … — км …»; лист — А3 альбомом в масштабе плана
+const ROUTE_SHEET_MM = [380, 267], ROUTE_OVERLAP_M = 50;
+function dxfRouteSheets(ent, useLayer, xyz) {
+  const route = data.lines.filter(l => (LINES[l.type] || {}).kind === 'route' && Array.isArray(l.latlngs) && l.latlngs.length >= 2).sort((a, b) => lineLength(b) - lineLength(a))[0]; if (!route) return 0;   // несколько трасс — листы по самой длинной
+  const km = DXF_M_PER_MM, V = route.latlngs.map(ll => { const [x, y] = xyz(ll); return { x: +x, y: +y }; });
+  const sh = routeSheets(V, ROUTE_SHEET_MM[0] * km, ROUTE_SHEET_MM[1] * km, ROUTE_OVERLAP_M, 10 * km); if (sh.length < 2) return 0;   // один лист — обычная рамка со штампом
+  const C = chainLine(route), Lp = V.slice(1).reduce((a, q, i) => a + Math.hypot(q.x - V[i].x, q.y - V[i].y), 0), Lg = C.G.reduce((a, b) => a + b, 0), k = Lp > 0 ? Lg / Lp : 1;   // пикетаж — на местности
+  const lay = useLayer('ЛИСТЫ'), lt = useLayer('ЛИСТЫ_ПОДПИСИ'), th = 3.5 * km;
+  sh.forEach((q, i) => {
+    const [x0, y0, x1, y1] = q.box;
+    ent(0, 'POLYLINE', 8, lay, 66, 1, 10, 0, 20, 0, 30, 0, 70, 1, 40, f3(0.5 * km), 41, f3(0.5 * km));
+    for (const [x, y] of [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]) ent(0, 'VERTEX', 8, lay, 10, f3(x), 20, f3(y), 30, 0);
+    ent(0, 'SEQEND', 8, lay);
+    const t = `Лист ${i + 1} из ${sh.length} · ${pkLabel(q.s0 * k, C.pk0, C.dir, C.fmt)} — ${pkLabel(q.s1 * k, C.pk0, C.dir, C.fmt)}`;
+    ent(0, 'TEXT', 8, lt, 10, f3(x0 + 3 * km), 20, f3(y1 - 3 * km - th), 30, 0, 40, f3(th), 1, t, 7, DXF_STYLE);
+    dxfBoxes.push({ x0, y0, x1, y1 });
+  });
+  return sh.length;
+}
 // Легенда «Условные обозначения»: знаки, что есть на плане, — блок и название; линии — отрезок их слоя и типа линии. Столбцами справа от плана
 const DXF_LEG_MAX = 60, DXF_LEG_ROW_MM = 7, DXF_LEG_TXT_MM = 2.5;
 function legendItems(legP, legL) {
@@ -10678,9 +10731,10 @@ function toDxf() {
     }
   }
   try { ctDxf(ent, useLayer, xyz); } catch (e) { console.warn('горизонтали в DXF', e); }   // горизонтали, если показаны; ошибка в них не роняет выгрузку
-  if (isFinite(box[0]) && pref('dxfFrame', true) && pref('dxfLegend', true)) try { dxfLegend(ent, useLayer, box, legP, legL, blkCopy); } catch (e) { console.warn('легенда DXF', e); }   // легенда — справа от плана, лист её охватит
+  let nSheets = 0; if (isFinite(box[0]) && pref('dxfRouteSheets', false)) try { nSheets = dxfRouteSheets(ent, useLayer, xyz); } catch (e) { console.warn('листы трассы', e); }   // трасса по листам: рамки листов, а не одна огромная
+  if (!nSheets && isFinite(box[0]) && pref('dxfFrame', true) && pref('dxfLegend', true)) try { dxfLegend(ent, useLayer, box, legP, legL, blkCopy); } catch (e) { console.warn('легенда DXF', e); }   // легенда — справа от плана, лист её охватит
   if (!isFinite(box[0]) || !isFinite(box[2])) box.splice(0, 4, 0, 0, 100, 100);
-  else if (pref('dxfFrame', true)) { for (const b of dxfBoxes) { box[0] = Math.min(box[0], b.x0); box[1] = Math.min(box[1], b.y0); box[2] = Math.max(box[2], b.x1); box[3] = Math.max(box[3], b.y1); } dxfFrame(box, ent, useLayer); }   // лист — с учётом подписей                                   // рамка листа и штамп — на своих слоях
+  else if (pref('dxfFrame', true) || nSheets) { for (const b of dxfBoxes) { box[0] = Math.min(box[0], b.x0); box[1] = Math.min(box[1], b.y0); box[2] = Math.max(box[2], b.x1); box[3] = Math.max(box[3], b.y1); } if (!nSheets) dxfFrame(box, ent, useLayer); }   // лист — с учётом подписей                                   // рамка листа и штамп — на своих слоях
   const cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2, vh = Math.max(box[3] - box[1], (box[2] - box[0]) / 1.5, 20) * 1.1;
   put(0, 'SECTION', 2, 'HEADER', 9, '$ACADVER', 1, 'AC1009', 9, '$DWGCODEPAGE', 3, 'ANSI_1251', 9, '$INSUNITS', 70, 6,
     9, '$EXTMIN', 10, f3(box[0]), 20, f3(box[1]), 30, 0, 9, '$EXTMAX', 10, f3(box[2]), 20, f3(box[3]), 30, 0,
@@ -11120,7 +11174,7 @@ function toKml(photoDir) {
     const s = LINES[l.type] || LINES.plain;
     const hex = l.color || (netColors && NET_KIND[l.type] && NET_HEX[NET_KIND[l.type]]) || (s.color === REL ? REL_HEX : s.color === VEG ? VEG_HEX : s.color) || '#111111';
     const color = kmlHex(hex), kmlColor = 'ff' + color.slice(4, 6) + color.slice(2, 4) + color.slice(0, 2);
-    return `<Placemark><name>${xml(l.caption || s.name)}</name>${desc(l)}${ext({ tk_id: l.id, tk_photos: l.photos ? JSON.stringify(l.photos) : '', tk_no: l.no, tk_type: l.type, tk_caption: l.caption, tk_count: l.count, tk_pk0: l.pk0, tk_pkdir: l.pkDir, tk_state: l.state, tk_attr: l.attr ? JSON.stringify(l.attr) : '', tk_hs: l.hs ? JSON.stringify(l.hs) : '', tk_color: l.color })}` +
+    return `<Placemark><name>${xml(l.caption || s.name)}</name>${desc(l)}${ext({ tk_id: l.id, tk_photos: l.photos ? JSON.stringify(l.photos) : '', tk_no: l.no, tk_type: l.type, tk_caption: l.caption, tk_count: l.count, tk_pk0: l.pk0, tk_pkdir: l.pkDir, tk_pkfmt: l.pkFmt, tk_state: l.state, tk_attr: l.attr ? JSON.stringify(l.attr) : '', tk_hs: l.hs ? JSON.stringify(l.hs) : '', tk_color: l.color })}` +
       `<Style><LineStyle><color>${kmlColor}</color><width>3</width></LineStyle></Style>` +
       `<LineString><tessellate>1</tessellate>${l.hs && l.latlngs.every((_, i) => l.hs[i] && hasH(l.hs[i].h)) ? '<altitudeMode>absolute</altitudeMode>' : ''}<coordinates>${(s.closed ? l.latlngs.concat([l.latlngs[0]]) : l.latlngs).map((a, i) => { const z = l.hs && l.hs[s.closed ? i % l.latlngs.length : i]; return a[1] + ',' + a[0] + ',' + (z && hasH(z.h) ? Number(z.h) : 0); }).join(' ')}</coordinates></LineString></Placemark>`;
   });
@@ -11783,7 +11837,7 @@ function parseKml(text) {
       if (LINES[type].closed && latlngs.length > 3 && latlngs[0][0] === latlngs[latlngs.length - 1][0] && latlngs[0][1] === latlngs[latlngs.length - 1][1]) latlngs = latlngs.slice(0, -1);   // контур в KML замкнут повтором первой точки
       try { attr = ext.tk_attr ? JSON.parse(ext.tk_attr) : undefined; } catch (e) { attr = undefined; }   // повреждённые свойства — просто без них
       add.lines.push({ id: objId(ext.tk_id), type, latlngs, caption: ext.tk_type ? (ext.tk_caption || '') : name,
-        count: Number(ext.tk_count) || 1, pk0: ext.tk_pk0 != null && ext.tk_pk0 !== '' ? Number(ext.tk_pk0) : null, pkDir: Number(ext.tk_pkdir) || 1,
+        count: Number(ext.tk_count) || 1, pk0: ext.tk_pk0 != null && ext.tk_pk0 !== '' ? Number(ext.tk_pk0) : null, pkDir: Number(ext.tk_pkdir) || 1, ...(ext.tk_pkfmt === 'km' ? { pkFmt: 'km' } : {}),
         state: STATE_NAME[ext.tk_state] ? ext.tk_state : '', ...(attr && typeof attr === 'object' ? { attr } : {}), ...readJson(ext.tk_hs, 'hs', Array.isArray), ...readJson(ext.tk_photos, 'photos', Array.isArray), ...(Number(ext.tk_no) > 0 ? { no: Number(ext.tk_no) } : {}), ...(/^#[0-9a-f]{6}$/i.test(ext.tk_color || '') ? { color: ext.tk_color } : {}) });
     }
   } catch (e) { add.bad++; }                                          // повреждённый объект — пропускаем, остальные грузим
