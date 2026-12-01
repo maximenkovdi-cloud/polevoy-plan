@@ -547,7 +547,7 @@ const POINT_GROUPS = [
     { id: 'pole_line', name: 'Опора ЛЭП / связи с проводами (настраиваемая)', pole: true, svg: '<path d="M7.5 12H2.5M2.5 12l2.6-1.6M2.5 12l2.6 1.6M16.5 12h5M21.5 12l-2.6-1.6M21.5 12l-2.6 1.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="12" cy="12" r="4.2" fill="#fff" stroke="currentColor" stroke-width="1.6"/>', svgFor: p => poleSvg(p) }
   ]},
   { id: 'power', title: 'Электро', items: [
-    { id: 'tr_pole', name: 'Трансформатор на столбе', svg: '<rect x="8" y="9" width="8" height="6" fill="currentColor"/>', suffix: 'тр.' },
+    { id: 'tr_pole', name: 'Трансформатор на столбе', svg: '<rect x="5.3" y="7.55" width="13.4" height="8.9" fill="currentColor"/>', suffix: 'тр.' },   // зн. 113, п. 173: залитый прямоугольник 1,5 × 1,0 мм (знак 24 = 2,7 мм)
     { id: 'tr_base', name: 'Трансформатор на постаменте', svg: '<rect x="5" y="6" width="14" height="12" fill="#fff" stroke="currentColor" stroke-width="1.6"/>' + BOLT, suffix: 'тр.' },
     { id: 'tr_booth', name: 'Будка трансформаторная', svg: '<rect x="4" y="4" width="16" height="16" fill="#fff" stroke="currentColor" stroke-width="1.6"/>' + BOLT, suffix: 'б.тр.' },
     { id: 'substation', name: 'Подстанция электрическая', svg: '<rect x="3" y="3" width="18" height="18" fill="#fff" stroke="currentColor" stroke-width="2.2"/>' + BOLT, suffix: 'эл.подст.' }
@@ -1052,7 +1052,8 @@ function toast(msg) {
   t.textContent = String(msg).replace(/(\d) (см|мм|м|с|км)(?![а-яё])/g, '$1\u00a0$2').replace(/± /g, '±');
   t.style.display = 'block';
   if (t.getBoundingClientRect) { const r = t.getBoundingClientRect(), mc = $('map') ? $('map').getBoundingClientRect() : null, cy = mc ? mc.top + mc.height / 2 : innerHeight / 2;   // крестик — в центре карты
-    if (r.height && r.top < cy + 44 && r.bottom > cy - 44) { const tp = $('top') ? $('top').getBoundingClientRect().bottom : 0; t.style.bottom = 'auto'; t.style.top = Math.round(tp + 8) + 'px'; } }
+    if (r.height && r.top < cy + 44 && r.bottom > cy - 44) { const tp = $('top') ? $('top').getBoundingClientRect().bottom : 0; t.style.bottom = 'auto'; t.style.top = Math.round(tp + 8) + 'px'; }
+    const r2 = t.getBoundingClientRect(); if (r2.height && r2.top < 8) { t.style.bottom = 'auto'; t.style.top = '8px'; } }   // длинная подсказка над высоким окном — не выше края экрана
   clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', document.body.classList.contains('glove') ? 5000 : 3200);   // в перчатках — дольше
 }
 
@@ -2050,7 +2051,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 138;
+const APP_BUILD = 139;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -2802,11 +2803,20 @@ function pipeAngle(ll) {
   }
   return best && best.d * mpp <= PIPE_SNAP_M ? { rot: Math.round(best.ang * 180 / Math.PI * 10) / 10, line: best.line } : null;
 }
+// знак точки: разобранный однажды SVG копируется (cloneNode), а не разбирается заново для каждой точки; подпись (lblHtml) — своя у каждой
+const PT_MANY = 1000, PT_MANY_MARGIN = 0.45, iconTpl = new Map();
+const FastIcon = L.DivIcon.extend({ createIcon(old) {
+  const o = this.options; let t = iconTpl.get(o.html); if (!t) { if (iconTpl.size > 500) iconTpl.clear(); t = document.createElement('div'); t.innerHTML = o.html || ''; iconTpl.set(o.html, t); }
+  const div = old && old.tagName === 'DIV' ? old : document.createElement('div'); div.textContent = '';
+  for (const n of t.childNodes) div.appendChild(n.cloneNode(true));
+  if (o.lblHtml) div.insertAdjacentHTML('beforeend', o.lblHtml);
+  this._setIconStyles(div, 'icon'); return div;
+} });
 let pointMarkers = [], pointsAt = null;                               // pointsAt — где нарисованы знаки (для сдвига карты)
 function pointsReusable() {
   const d = pointsAt; if (!d || d.zoom !== map.getZoom()) return false;
   // по широте/долготе угла, а не по точке слоя: setView без анимации обнуляет начало слоя, и сдвиг по нему не виден
-  const sz = map.getSize(), o = map.latLngToContainerPoint(d.ll), P = Math.max(d.size.x, d.size.y);
+  const sz = map.getSize(), o = map.latLngToContainerPoint(d.ll), P = Math.max(d.size.x, d.size.y) * (d.m || 1);
   return sz.x === d.size.x && sz.y === d.size.y && Math.abs(o.x) < P * 0.6 && Math.abs(o.y) < P * 0.6;   // тот же порог, что у линий (netReusable)
 }
 // знаки только что нарисованы для этого же вида (redrawAll: drawPoints, затем frame) — второй раз не нужно
@@ -2843,15 +2853,15 @@ function drawPoints() {
   generalized = planDenom() > GEN_DENOM;
   // та же область, что у слоя линий: экран и запас P = большая сторона экрана со всех сторон; сдвиг в пределах запаса знаки не пересоздаёт
   let inArea = null;
-  try { const sz = map.getSize(), P = Math.max(sz.x, sz.y); pointsAt = { zoom: map.getZoom(), ll: map.containerPointToLatLng([0, 0]), size: sz };
+  try { const sz = map.getSize(), m = data.points.length > PT_MANY ? PT_MANY_MARGIN : 1, P = Math.max(sz.x, sz.y) * m; pointsAt = { zoom: map.getZoom(), ll: map.containerPointToLatLng([0, 0]), size: sz, m };   // много точек — запас за краем экрана меньше: знаков втрое меньше, перерисовка чаще, но быстрее
     inArea = p => { const c = map.latLngToContainerPoint([p.lat, p.lng]); return c.x >= -P && c.x <= sz.x + P && c.y >= -P && c.y <= sz.y + P; }; } catch (e) { pointsAt = null; }
   for (const p of data.points) {
     if (inArea && !inArea(p) && !(selected && selected.obj === p)) continue;
     if (generalized && MINOR_POINTS.has(p.type) && !(selected && selected.obj === p)) continue;
     if (SYM_PX < PLAN_HIDE_PX && !(selected && selected.obj === p)) continue;   // на мелком масштабе знак меньше точки — не виден, как на бумаге
     const s = POINTS[p.type] || POINTS.mark, lbl = LBL_PX < LBL_HIDE_PX ? '' : pointLabel(p), sel = selected && selected.obj === p, pk = LBL_PX < LBL_HIDE_PX || !(p.attr || {}).pk || s.frac ? '' : ((pointPk(p) || {}).text || '');   // пикет-смещение — второй строкой
-    const icon = L.divIcon({ className: 'sym' + (sel ? ' sel' : '') + (p.wait ? ' wait' : ''), iconSize: [TAP_PX, TAP_PX], iconAnchor: [TAP_PX / 2, TAP_PX / 2],
-      html: symbolSvg(pointSvg(p), SYM_PX, objColor(p, 'point'), true) + (lbl || pk ? `<span class="lbl${s.frac ? ' frac' : pk ? ' two' : ''}"${s.defect || s.cadNew ? ` style="color:${objColor(p, 'point')}"` : ''}>${s.frac ? fracHtml(p) : pk ? [lbl, pk].filter(Boolean).map(t => `<i>${esc(t)}</i>`).join('') : esc(lbl)}</span>` : '') });
+    const icon = new (typeof FastIcon !== 'undefined' ? FastIcon : L.DivIcon)({ className: 'sym' + (sel ? ' sel' : '') + (p.wait ? ' wait' : ''), iconSize: [TAP_PX, TAP_PX], iconAnchor: [TAP_PX / 2, TAP_PX / 2],
+      html: symbolSvg(pointSvg(p), SYM_PX, objColor(p, 'point'), true), lblHtml: (lbl || pk ? `<span class="lbl${s.frac ? ' frac' : pk ? ' two' : ''}"${s.defect || s.cadNew ? ` style="color:${objColor(p, 'point')}"` : ''}>${s.frac ? fracHtml(p) : pk ? [lbl, pk].filter(Boolean).map(t => `<i>${esc(t)}</i>`).join('') : esc(lbl)}</span>` : '') });   // знак — копия готового образца (разбор SVG на 3000 точках — секунда), подпись — своя
     const marker = L.marker([p.lat, p.lng], { icon }).on('click', e => { L.DomEvent.stop(e); if (mode && pickTool) { pickTap(L.latLng(p.lat, p.lng)); return; } if (mode) addAt(snapOn ? L.latLng(p.lat, p.lng) : e.latlng, null, 'tap'); else showCard('point', p); }).addTo(pointLayer);   // в рисовании касание точки — вершина ровно в ней
     pointMarkers.push({ p, marker, lbl, pk });
   }
@@ -2866,11 +2876,13 @@ function labelRank(p) { return p.type === 'spot' ? 5 : LABEL_RANK[GROUP_OF[p.typ
 const ALONG_NEAR_M = 0.3, ALONG_ROUND_M = 5;
 const isAlongLine = t => { const sp = LINES[t] || {}; return sp.kind === 'fence' || sp.kind === 'building' || /^(r_kerb|r_nokerb|r_shoulder|wall_)/.test(t); };
 function alongSides(points, lines, xy, alongType) {
-  const out = new Map(), P = points.map(p => ({ p, q: xy(p.lat, p.lng) })).filter(o => o.q && isFinite(o.q.x) && isFinite(o.q.y));
+  const out = new Map(), P = points.map(p => ({ p, q: xy(p.lat, p.lng) })).filter(o => o.q && isFinite(o.q.x) && isFinite(o.q.y)), G = 20, grid = new Map(), gk = (i, j) => i * 100003 + j;
+  for (const o of P) { const k = gk(Math.floor(o.q.x / G), Math.floor(o.q.y / G)); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(o); }   // точки по клеткам 20 м: линия смотрит только свои клетки
   for (const l of lines) {
     if (!alongType(l.type) || !Array.isArray(l.latlngs) || l.latlngs.length < 2) continue;
     const V0 = l.latlngs.map(a => xy(a[0], a[1])), isBld = (LINES[l.type] || {}).kind === 'building', V = isBld && V0.length > 2 && (V0[0].x !== V0[V0.length - 1].x || V0[0].y !== V0[V0.length - 1].y) ? V0.concat([V0[0]]) : V0, bb = V.reduce((b, v) => [Math.min(b[0], v.x), Math.min(b[1], v.y), Math.max(b[2], v.x), Math.max(b[3], v.y)], [Infinity, Infinity, -Infinity, -Infinity]);
-    const cand = P.filter(o => o.q.x > bb[0] - ALONG_ROUND_M && o.q.x < bb[2] + ALONG_ROUND_M && o.q.y > bb[1] - ALONG_ROUND_M && o.q.y < bb[3] + ALONG_ROUND_M);
+    const nCells = (Math.floor((bb[2] + ALONG_ROUND_M) / G) - Math.floor((bb[0] - ALONG_ROUND_M) / G) + 1) * (Math.floor((bb[3] + ALONG_ROUND_M) / G) - Math.floor((bb[1] - ALONG_ROUND_M) / G) + 1);
+    const cand = nCells > 4000 ? P.filter(o => o.q.x > bb[0] - ALONG_ROUND_M && o.q.x < bb[2] + ALONG_ROUND_M && o.q.y > bb[1] - ALONG_ROUND_M && o.q.y < bb[3] + ALONG_ROUND_M) : []; if (nCells <= 4000) for (let i = Math.floor((bb[0] - ALONG_ROUND_M) / G); i <= Math.floor((bb[2] + ALONG_ROUND_M) / G); i++) for (let j = Math.floor((bb[1] - ALONG_ROUND_M) / G); j <= Math.floor((bb[3] + ALONG_ROUND_M) / G); j++) for (const o of grid.get(gk(i, j)) || []) cand.push(o);
     const seg = q => { let best = null; for (let i = 1; i < V.length; i++) { const a = V[i - 1], b = V[i], dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / L2)), d = Math.hypot(a.x + dx * t - q.x, a.y + dy * t - q.y); if (!best || d < best.d) best = { d, dx, dy, side: Math.sign(dx * (q.y - a.y) - dy * (q.x - a.x)) }; } return best; };   // side > 0 — справа по ходу (x — север, y — восток)
     const on = [], off = [];
     for (const o of cand) { const r = seg(o.q); if (!r) continue; if (r.d <= ALONG_NEAR_M) on.push({ o, r }); else if (r.d <= ALONG_ROUND_M) off.push(r.side); }
@@ -2934,7 +2946,7 @@ function frame(mayReuse) {                                            // mayReus
     }
   }
   for (const line of data.lines) if (isNote(line)) for (const t of noteLabels(line, screenPts(line))) reserve(t.box, 'note:' + line.id);   // подписи, поставленные человеком, — раньше автоматических
-  if (typeof alongSides === 'function') try { const k = (typeof lastSaved === 'string' ? lastSaved.length + ':' + lastSaved.slice(-64) : '') + '|' + pointMarkers.length; if (!alongMap || alongMap._k !== k) { alongMap = alongSides(pointMarkers.map(q => q.p), data.lines, (a, b) => sk42(a, b), isAlongLine); alongMap._k = k; } } catch (e) { alongMap = null; }   // зависит от плана, а не от вида — пересчёт после правки
+  if (typeof alongSides === 'function') try { const k = typeof lastSaved === 'string' ? lastSaved : null; if (!alongMap || k == null || alongMap._k !== k) { alongMap = alongSides(data.points, data.lines, (a, b) => sk42(a, b), isAlongLine); alongMap._k = k; } } catch (e) { alongMap = null; }   // по всему плану (как в DXF), а не по точкам на экране; пересчёт — после любой правки (lastSaved — новый текст плана)
   placePointLabels();
   if (reuse) {                              // линии не перерисованы — их подписи всё равно занимают место (для сетки)
     const o = map.containerPointToLayerPoint([0, 0]), dx = drawnAt.origin.x - o.x, dy = drawnAt.origin.y - o.y;
@@ -3105,6 +3117,7 @@ function sagForm(line) {
   if (line.latlngs.length < 2) { toast('У линии нет пролётов'); return; }
   const k = sagSpanAtCross(line); if (k < 0) { toast(`Наведите крестик на нужный пролёт (ближе ${SAG_CROSS_M} м к линии)`); return; }
   const d = ((line.attr || {}).sag || {})[k] || {}, Lg = groundDist(line.latlngs[k], line.latlngs[k + 1]);
+  try { const hl = L.polyline([line.latlngs[k], line.latlngs[k + 1]], { color: '#ff6d00', weight: 10, opacity: 0.55, interactive: false }).addTo(map); setTimeout(() => hl.remove(), 7000); } catch (e) { /* подсветка — не обязательна */ }   // какой пролёт взят у крестика — видно, даже если крестик под окном
   openForm(`Провис · пролёт ${k + 1}–${k + 2} (${mText(Lg, 1)} м)`, [
     { key: 'kind', label: 'Высоты — это', type: 'select', value: d.kind || 'ag', options: [['ag', 'над землёй, м'], ['abs', 'отметки (абсолютные)']] },
     { key: 'h1', label: `Подвес на опоре ${k + 1}`, type: 'number', value: d.h1 ?? '', placeholder: '8.50', half: true },
@@ -3217,7 +3230,7 @@ function textBox(p, deg, dy, w, h) {
 }
 // Ставит надпись вдоль линии, только если место свободно; возвращает, поставлена ли она
 // подпись площади и длины объекта (по желанию): контур — «S 123,4 м²», линия — «L 45,67 м»; считается заново при каждой правке
-function sumLblText(line) { const sp = LINES[line.type] || {}; return sp.closed && line.latlngs.length >= 3 ? `S ${mText(polyArea(line), 1)} м²` : `L ${mText(lineLength(line), 2)} м`; }
+function sumLblText(line) { const sp = LINES[line.type] || {}, rg = typeof lineRing === 'function' && lineRing(line).closed; return (sp.closed || rg) && line.latlngs.length >= 3 ? `S ${mText(polyArea(line), 1)} м²` : `L ${mText(lineLength(line), 2)} м`; }
 // место подписи в плоских координатах pts ({x, y}): контур — центр площади, линия — середина самого длинного участка; dir — угол участка (для линии)
 function sumLblAt(pts, closed) {
   if (closed && pts.length >= 3) return { ...areaCentroid(pts), dir: null };
@@ -3582,7 +3595,7 @@ function drawLines() {
         const sp2 = el('path', { d: `M${A.x} ${A.y}L${B.x} ${B.y}`, fill: 'none', stroke: 'none' }, g), t = mText(groundDist(LL[i - 1], LL[i % nL]), 2);
         placeText(g, sp2, ds / 2, t, { dy: -2.2 * MM, size: 2.2 * MM }) || placeText(g, sp2, ds / 2, t, { dy: 2.2 * MM, size: 2.2 * MM }); } }
     if ((line.attr || {}).sumLbl && pts.length >= 2) {               // площадь / длина — по желанию; внутри контура или над серединой самого длинного участка
-      const P2 = line.latlngs.map(a => map.latLngToContainerPoint(a)), at = sumLblAt(P2, !!spec.closed), str = sumLblText(line), size = 2.5 * MM;
+      const RG2 = lineRing(line), P2 = RG2.V.map(a => map.latLngToContainerPoint(a)), at = sumLblAt(P2, RG2.closed), str = sumLblText(line), size = 2.5 * MM;
       if (at.dir == null) { const hh = size * TEXT_K + 3, q = [0, 1.2, -1.2].map(k => ({ x: at.x, y: at.y + k * hh })).find(c => labelsAll || !hits(textBox(c, 0, 0, tw(str, size, true) + 4, hh), line.id)); if (q) { reserve(textBox(q, 0, 0, tw(str, size, true) + 4, hh), line.id); el('text', { x: q.x.toFixed(1), y: q.y.toFixed(1), 'font-size': size * TEXT_K, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-style': 'italic', fill: 'currentColor' }, g).textContent = str; } }
       else { const i0 = P2.findIndex((q, i) => i && Math.abs((q.x + P2[i - 1].x) / 2 - at.x) < 0.01 && Math.abs((q.y + P2[i - 1].y) / 2 - at.y) < 0.01), A = P2[i0 - 1], B = P2[i0], ds = Math.hypot(B.x - A.x, B.y - A.y);
         if (i0 > 0 && ds > 20 * MM) { const sp2 = polyMeasure([A, B]); placeText(g, sp2, ds / 2, str, { dy: -2.4 * MM, size }) || placeText(g, sp2, ds / 2, str, { dy: 2.4 * MM, size }); } }
@@ -3919,7 +3932,7 @@ function showCard(kind, obj) {
     ${obj.photos && obj.photos.length ? `<div class="photos" id="cardPhotos">${obj.photos.map(id => `<button data-photo="${esc(id)}"></button>`).join('')}</div>
       <button class="btn ai-btn${obj.ai ? ' primary' : ''}" data-act="ai">${obj.ai ? '✨ Подсказка готова — посмотреть' : pref('aiQueue', []).some(x => x.id === obj.id) ? '✨ Подсказка ждёт интернета' : '✨ Подсказать знак по фото'}</button>` : ''}
     <details class="sw-wrap"><summary>Цвет: ${esc((COLORS.find(c => c[0] === (obj.color || '')) || COLORS[0])[1])} ▾</summary><div class="swatches">${COLORS.map(([c, t]) => `<button data-color="${c}" title="${t}" class="${(obj.color || '') === c ? 'on' : ''}" style="${c ? 'background:' + c : ''}">${c ? '' : 'ГКИНП'}</button>`).join('')}</div></details>
-    <div class="acts"><button class="btn primary" data-act="stake" style="grid-column:span 2">◎ Вынести в натуру</button>${kind === 'point' ? '<button class="btn primary" data-act="ctrl" style="grid-column:span 2" title="Встать на точку ещё раз и сравнить">✓ Контроль</button>' : '<button class="btn primary" data-act="verts">Вершины</button><button class="btn primary" data-act="reshape" title="Сдвинуть, вписать или удалить вершины">✎ Править</button>'}<button class="btn" data-act="type">Знак…</button><button class="btn" data-act="edit">Изменить</button><button class="btn" data-act="photo">📷 Фото</button><button class="btn" data-act="copy">Коорд.</button><button class="btn" data-act="go" style="grid-column:1/-1">➤ Отправить координаты (куда ехать)</button><button class="btn" data-act="build" style="grid-column:1/-1">${kind === 'line' ? '⚒ Построения: параллельная, продлить, разрезать…' : '↻ Повернуть, ⇲ сдвинуть или копировать'}</button>${kind === 'line' && (LINES[obj.type] || {}).closed && obj.latlngs.length >= 3 ? '<button class="btn" data-act="vol" style="grid-column:1/-1">▲ Объём внутри контура (отвал, котлован)</button>' : ''}${kind === 'line' && obj.latlngs.length >= 2 ? '<button class="btn" data-act="axis" style="grid-column:span 2">⟂ Ось: пикет и смещение</button><button class="btn" data-act="soline" style="grid-column:span 2">+ Точки разбивки</button>' : ''}${kind === 'point' && obj.wait ? '<button class="btn primary" data-act="redo" style="grid-column:1/-1">📡 Доснять по GPS</button>' : ''}${outageFrom(kind, obj) ? '<button class="btn" data-act="outage" style="grid-column:1/-1">⊘ Отключить здесь: какие задвижки закрыть</button>' : ''}</div>`;
+    <div class="acts"><button class="btn primary" data-act="stake" style="grid-column:span 2">◎ Вынести в натуру</button>${kind === 'point' ? '<button class="btn primary" data-act="ctrl" style="grid-column:span 2" title="Встать на точку ещё раз и сравнить">✓ Контроль</button>' : '<button class="btn primary" data-act="verts">Вершины</button><button class="btn primary" data-act="reshape" title="Сдвинуть, вписать или удалить вершины">✎ Править</button>'}<button class="btn" data-act="type">Знак…</button><button class="btn" data-act="edit">Изменить</button><button class="btn" data-act="photo">📷 Фото</button><button class="btn" data-act="copy">Коорд.</button><button class="btn" data-act="go" style="grid-column:1/-1">➤ Отправить координаты (куда ехать)</button><button class="btn" data-act="build" style="grid-column:1/-1">${kind === 'line' ? '⚒ Построения и подписи: параллельная, провис, площадь…' : '↻ Повернуть, сдвинуть, выноска X/Y, пикет…'}</button>${kind === 'line' && (LINES[obj.type] || {}).closed && obj.latlngs.length >= 3 ? '<button class="btn" data-act="vol" style="grid-column:1/-1">▲ Объём внутри контура (отвал, котлован)</button>' : ''}${kind === 'line' && obj.latlngs.length >= 2 ? '<button class="btn" data-act="axis" style="grid-column:span 2">⟂ Ось: пикет и смещение</button><button class="btn" data-act="soline" style="grid-column:span 2">+ Точки разбивки</button>' : ''}${kind === 'point' && obj.wait ? '<button class="btn primary" data-act="redo" style="grid-column:1/-1">📡 Доснять по GPS</button>' : ''}${outageFrom(kind, obj) ? '<button class="btn" data-act="outage" style="grid-column:1/-1">⊘ Отключить здесь: какие задвижки закрыть</button>' : ''}</div>`;
   card.style.display = 'block';
   fillThumbs(kind, obj);
   card.onclick = e => {
@@ -6166,14 +6179,14 @@ function ctMarks(R) {
     const pts = L.pts, d = [0]; for (let i = 1; i < pts.length; i++) d.push(d[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
     const len = d[d.length - 1], txt = ctText(L.h, R.step), tw = txt.length * lh * DXF_CHAR_W + lh * 0.6;
     const at = s => { let i = 1; while (i < d.length - 1 && d[i] < s) i++; const a = pts[i - 1], b = pts[i], u = (s - d[i - 1]) / ((d[i] - d[i - 1]) || 1); return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, ang: Math.atan2(b.x - a.x, b.y - a.y) }; };   // ang: от оси Y (восток) к X (север)
-    if ((L.thick || !anyThick) && len > tw * 3) {
+    if (len > tw * 3) {                                                // кандидаты — у всех; основные (thin) — запасные: если утолщённым места не нашлось
       for (let s = Math.min(len / 2, every / 2); s < len - tw; s += every) {
         const c = at(s), s0 = s - tw / 2, s1 = s + tw / 2, a0 = at(Math.max(0, s0)), a1 = at(Math.min(len, s1));
         if (Math.abs(((a1.ang - a0.ang + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) > CT_BEND) continue;   // крутой изгиб под цифрами — не здесь
         if (obst.some(o => Math.hypot(o.x - c.x, o.y - c.y) < tw / 2 + 2 * km)) continue;                          // рядом знак — не здесь
         const nx = Math.cos(c.ang), ny = -Math.sin(c.ang), h1 = ctHeightAt({ x: c.x + nx * lh, y: c.y + ny * lh }, R), h2 = ctHeightAt({ x: c.x - nx * lh, y: c.y - ny * lh }, R);
         const upLeft = h1 != null && h2 != null ? h1 > h2 : true;          // слева по ходу линии — выше
-        lbl.push({ x: c.x, y: c.y, ang: c.ang, up: upLeft, txt, s0, s1, line: L, w: tw });
+        lbl.push({ x: c.x, y: c.y, ang: c.ang, up: upLeft, txt, s0, s1, line: L, w: tw, thin: anyThick && !L.thick });
       }
     }
     if (L.closed && len < 60 * km * 10) {                               // вершина или котловина: бергштрих наружу или внутрь — вниз по скату
@@ -6199,9 +6212,11 @@ function ctSlide(m, ok) {
 }
 // подписи горизонталей по очереди: занято — ищем свободное место вдоль той же линии (ctSlide); поставленная занимает место для следующих; не нашлось — без подписи
 function ctPlaceLbl(marks, free, take) {
-  const out = [];
-  for (const m0 of marks) { const m = free(m0) ? m0 : ctSlide(m0, free); if (!m) continue; out.push(m); take(m); }
-  return out;
+  const one = list => { const out = []; for (const m0 of list) { const m = free(m0) ? m0 : ctSlide(m0, free); if (!m) continue; out.push(m); take(m); } return out; };
+  const main = one(marks.filter(m => !m.thin)), far = typeof CT_LBL_EVERY_MM !== 'undefined' && typeof DXF_M_PER_MM !== 'undefined' ? CT_LBL_EVERY_MM * DXF_M_PER_MM : Infinity;
+  const placed = main.slice();
+  for (const m0 of marks) { if (!m0.thin || placed.some(q => Math.hypot(q.x - m0.x, q.y - m0.y) < far)) continue; const m = free(m0) ? m0 : ctSlide(m0, free); if (!m || placed.some(q => q !== m && Math.hypot(q.x - m.x, q.y - m.y) < far)) continue; placed.push(m); take(m); }   // основные — только там, где поблизости (≈15 см плана) нет другой подписи
+  return placed;
 }
 // разрыв горизонтали под подписью: часть линии от s0 до s1 (с зазором) убирается
 function ctCut(L, cuts, gap) {
@@ -7352,7 +7367,7 @@ function buildMenu(kind, obj) {
   const closed = !!(LINES[obj.type] || {}).closed;
   if (obj.latlngs.length < (closed ? 3 : 2)) { toast('У линии слишком мало вершин'); return; }
   const sp0 = LINES[obj.type] || {}, isSlope = sp0.style === 'slope', isFence = sp0.kind === 'fence', isWire = sp0.kind === 'power' || sp0.kind === 'air';
-  const items = [{ id: 'seglen', text: (obj.attr || {}).segLen ? '📏 Убрать подписи длин участков' : '📏 Подписать длины участков (на плане и в DXF)' }, { id: 'sumlbl', text: (obj.attr || {}).sumLbl ? '✕ Убрать подпись площади / длины' : (closed ? '▱ Подписать площадь контура (на плане и в DXF)' : '⟷ Подписать длину линии (на плане и в DXF)') }, ...(isSlope ? [{ id: 'toe', text: slopeToe(obj.attr) ? '⟂ Подошва — по другой линии (заменить)' : '⟂ Подошва — по другой линии (откос по двум линиям)' }, ...(slopeToe(obj.attr) ? [{ id: 'toeflip', text: '⇅ Бровку и подошву — поменять местами' }, { id: 'toeoff', text: '✕ Убрать подошву (штрихи — по заложению)' }] : [])] : []),
+  const items = [{ id: 'seglen', text: (obj.attr || {}).segLen ? '📏 Убрать подписи длин участков' : '📏 Подписать длины участков (на плане и в DXF)' }, { id: 'sumlbl', text: (obj.attr || {}).sumLbl ? '✕ Убрать подпись площади / длины' : (closed || (typeof divRing === 'function' && divRing(obj)) ? '▱ Подписать площадь контура (на плане и в DXF)' : '⟷ Подписать длину линии (на плане и в DXF)') }, ...(isSlope ? [{ id: 'toe', text: slopeToe(obj.attr) ? '⟂ Подошва — по другой линии (заменить)' : '⟂ Подошва — по другой линии (откос по двум линиям)' }, ...(slopeToe(obj.attr) ? [{ id: 'toeflip', text: '⇅ Бровку и подошву — поменять местами' }, { id: 'toeoff', text: '✕ Убрать подошву (штрихи — по заложению)' }] : [])] : []),
     ...(isFence ? [{ id: 'fflip', text: '⇆ Знак ограды — на другую сторону' }] : []),
     ...(isWire ? [{ id: 'sag', text: '⌒ Провис и габарит провода в пролёте (где крестик)' }] : []),
     { id: 'par', text: '∥ Параллельная линия на расстоянии (и со сдвигом по высоте)' }, { id: 'vsign', text: '⊙ Знак в каждой вершине (столбы, опоры)' }, { id: 'pkpt', text: '📍 Точка на пикете и смещении (для выноса)' }, { id: 'band', text: '▤ Точки в полосе от линии — ведомость (профиль)' },
@@ -8104,6 +8119,7 @@ function remember(kind, id) {
 
 function showSheet(html) {
   $('sheetPanel').innerHTML = '<div class="grab"></div>' + html;
+  $('sheetPanel').scrollTop = 0;                                       // новое окно — с заголовка и крестика, а не с прокрутки прежнего меню
   $('sheet').style.display = 'block';
   $('sheet').onclick = e => { if (e.target === $('sheet') || e.target.closest('[data-close]')) closeSheet(); };
   syncVolKeys();
@@ -9598,7 +9614,7 @@ function dxfSurveyPts(cand, ftx) {
     const why = []; let no = null, h = null, hFrom = '';
     const hasAttrs = Object.keys(c.attrs || {}).length > 0, tagNo = Object.keys(c.attrs || {}).find(t => DXF_NO_TAG.test(t) && c.attrs[t]), tagH = Object.keys(c.attrs || {}).find(t => DXF_HV_TAG.test(t) && dxfHNum(c.attrs[t]) != null);
     if (tagNo) no = c.attrs[tagNo];
-    if (tagH) { h = dxfHNum(c.attrs[tagH]); hFrom = 'атрибут ' + tagH; if (h === 0) { h = null; why.push(`в атрибуте ${tagH} — 0: похоже на пустую отметку`); } }   // ноль в атрибуте — скорее заглушка: не пишем молча
+    if (tagH) { h = dxfHNum(c.attrs[tagH]); hFrom = 'атрибут ' + tagH; if (h === 0) { h = null; hFrom = ''; why.push(`в атрибуте ${tagH} — 0: похоже на пустую отметку`); } }   // ноль в атрибуте — скорее заглушка: не пишем молча
     const zOk = c.z != null && c.z !== 0 && isFinite(c.z);              // Z = 0 — «нет отметки», а не ноль
     if (h == null && zOk) { h = c.z; hFrom = 'Z'; } else if (h != null && zOk && Math.abs(h - c.z) > DXF_H_DIFF_M) why.push(`отметка: в атрибуте ${planNum(h, 2)}, в Z ${planNum(c.z, 2)}`);
     if (no == null || h == null) {
@@ -9933,7 +9949,7 @@ function settingsMenu() {
     { id: 'dxfrel', icon: '⛰', text: 'В DXF — точки рельефа и ситуации на разных слоях (_РЕЛЬЕФ / _СИТ, для КРЕДО)', on: pref('dxfRelLayers', false), check: true },
     { header: 'Помощники' },
     { id: 'ai', icon: '✨', text: aiReady() ? 'Подсказка знака по фото: настроена' : 'Подсказка знака по фото: подключить' }
-  ], act => { MENU[act](); if (['sound', 'voice', 'volkeys', 'screen', 'netcolors', 'dxfframe', 'dxflegend', 'dxflinenoh', 'dxfsyms', 'dxfsheets', 'angkind', 'angunit', 'wgsfmt', 'crosssize'].includes(act)) settingsMenu(); });
+  ], act => { MENU[act](); if (['sound', 'voice', 'volkeys', 'screen', 'netcolors', 'dxfframe', 'dxflegend', 'dxflinenoh', 'dxfidx', 'dxfrel', 'saglbl', 'dxfsyms', 'dxfsheets', 'angkind', 'angunit', 'wgsfmt', 'crosssize'].includes(act)) { const sc = $('sheetPanel').scrollTop; settingsMenu(); $('sheetPanel').scrollTop = sc; } });   // переключили — окно на том же месте, а не наверху
 }
 // смена настройки углов или формата WGS-84 — сразу перерисовать всё, где они видны
 function angApply(msg) {
@@ -10563,9 +10579,9 @@ const NET_GROUPS = new Set(['water', 'sewer', 'gas', 'heat', 'cables', 'comm', '
 const DXF_COLOR = { water: 5, sewer: 34, gas: 30, heat: 6, el: 1, own: 6, relief: 34, veg: 3, comm: 3 };
 const LINE_GROUP_OF = Object.fromEntries(LINE_GROUPS.flatMap(g => g.items.map(i => [i.id, g])));
 const layerName = (prefix, title) => (prefix + title).toUpperCase().replace(/[^A-ZА-ЯЁ0-9_]+/g, '_').replace(/_+$/, '');
-function dxfLayerOfLine(l) { const g = LINE_GROUP_OF[l.type] || { id: 'own', title: 'Прочее' }; return layerName(NET_GROUPS.has(g.id) ? 'СЕТИ_' : 'ТОПО_', g.title); }
+function dxfLayerOfLine(l) { const g = LINE_GROUP_OF[l.type] || { id: 'own', title: 'Прочее' }, n = layerName(NET_GROUPS.has(g.id) ? 'СЕТИ_' : 'ТОПО_', g.title); return /^cad_new/.test(l.type) ? n + '_НОВ' : n; }   // вновь образованные границы — отдельно от существующих (КРЕДО, межевой план)
 function dxfLayerOfPoint(p) { const g = POINT_GROUPS.find(x => x.items.some(i => i.id === p.type)) || { title: 'Прочее' }; return layerName('ТОЧКИ_', g.title); }
-function dxfColorOfLayer(name, kind) { if (kind && DXF_COLOR[kind]) return DXF_COLOR[kind]; return /ДЕФЕКТ/i.test(name) ? 1 : /РЕЛЬЕФ|RELIEF/.test(name) ? 34 : /РАСТИТ|ДЕРЕВ/.test(name) ? 3 : 7; }
+function dxfColorOfLayer(name, kind) { if (kind && DXF_COLOR[kind]) return DXF_COLOR[kind]; return /ДЕФЕКТ|КАДАСТР_НОВ/i.test(name) ? 1 : /РЕЛЬЕФ|RELIEF/.test(name) ? 34 : /РАСТИТ|ДЕРЕВ/.test(name) ? 3 : 7; }
 // кодировка Windows-1251 для кириллицы в DXF R12, каталоге и MIF; dxf — символы вне 1251 кодом \U+XXXX (AutoCAD его понимает), иначе «?»
 function cp1251(str, dxf) {
   const extra = { 0x401: 0xA8, 0x451: 0xB8, 0x2116: 0xB9, 0x2013: 0x96, 0x2014: 0x97, 0x2026: 0x85, 0xAB: 0xAB, 0xBB: 0xBB, 0xB0: 0xB0, 0xB1: 0xB1,
@@ -11048,9 +11064,10 @@ function toDxf() {
     if (isNote(l)) { dxfNote(l, ent, useLayer, xyz); continue; }
     let sp = LINES[l.type] || LINES.plain, lf = dxfProf[l.type], lay = lf && lf.layer ? useLayer(lf.layer, NET_KIND[l.type]) : useLayer(dxfLayerOfLine(l), NET_KIND[l.type] || (sp.color === REL ? 'relief' : sp.color === VEG ? 'veg' : null));
     if (lf && lf.layer && lf.color) layers.set(lay, lf.color);
-    const lay0 = lay; if (pref('dxfLineNoH', false) && !lineZs(l)) lay = useLayer(laySfx(lay0, ['noh']), NET_KIND[l.type]);   // по настройке: плоская линия — не к 3D-линиям, нули не в поверхность
+    const zsH = lineZs(l) || (sp.style === 'contour' && hasH((l.attr || {}).h) ? l.latlngs.map(() => Number(l.attr.h)) : null);   // горизонталь, нарисованная рукой: её высота — у всех вершин
+    const lay0 = lay; if (pref('dxfLineNoH', false) && !zsH) lay = useLayer(laySfx(lay0, ['noh']), NET_KIND[l.type]);   // по настройке: плоская линия — не к 3D-линиям, нули не в поверхность
     // с отметками — 3D-полилиния (пропуски — по соседним вершинам), без отметок — плоская, чтобы не было ложных нулей
-    const zs = lineZs(l), lt = dxfLtype(l, sp);
+    const zs = zsH, lt = dxfLtype(l, sp);
     if (lt) ltypes.set(lt.name, lt);
     if (!legL.has(l.type) && sp.kind !== 'contour') legL.set(l.type, { lay, lt: lt ? lt.name : '', closed: !!sp.closed });
     const V3 = l.latlngs.map((ll, i) => { const [x, y, zz] = xyz(ll, zs && zs[i]); return { x: +x, y: +y, z: zs ? +zz : 0 }; });
@@ -11077,8 +11094,12 @@ function toDxf() {
       const r = deg * Math.PI / 180, off = -3.4 * DXF_M_PER_MM, mx = (a.x + b.x) / 2 - Math.sin(r) * off, my = (a.y + b.y) / 2 + Math.cos(r) * off;   // под линией: над ней — подпись сети
       ent(0, 'TEXT', 8, lay, 10, f3(mx), 20, f3(my), 30, 0, 40, f3(2.2 * DXF_M_PER_MM), 1, dxfStr(mText(groundDist(l.latlngs[i - 1], l.latlngs[i % l.latlngs.length]), 2)), 50, deg.toFixed(1), 7, DXF_STYLE, 72, 1, 11, f3(mx), 21, f3(my), 31, 0);
     }
+    if (sp.style === 'contour' && hasH((l.attr || {}).h) && V3.length >= 2) {   // подпись высоты горизонтали — как у построенных: текстом вдоль, на слое подписей
+      const at = sumLblAt(V3, false); let deg = at.dir * 180 / Math.PI; if (deg > 90.001) deg -= 180; else if (deg <= -90) deg += 180;
+      ent(0, 'TEXT', 8, useLayer('ГОРИЗОНТАЛИ_ПОДПИСИ', 'relief'), 10, f3(at.x), 20, f3(at.y), 30, 0, 40, f3(CT_LBL_MM * DXF_M_PER_MM), 1, dxfStr(planNum(Number(l.attr.h), Number.isInteger(+l.attr.h) ? 0 : 2)), 50, deg.toFixed(1), 7, DXF_STYLE, 72, 1, 11, f3(at.x), 21, f3(at.y), 31, 0, 73, 2);
+    }
     if ((l.attr || {}).sumLbl && V3.length >= 2) {                    // площадь / длина — текстом: внутри контура или под серединой самого длинного участка
-      const at = sumLblAt(V3, !!sp.closed && V3.length >= 3), str = sumLblText(l);
+      const RG3 = lineRing(l), at = sumLblAt(RG3.closed && V3.length > RG3.V.length ? V3.slice(0, RG3.V.length) : V3, RG3.closed && V3.length >= 3), str = sumLblText(l).replace('м²', 'кв.м');   // «²» нет в Windows-1251 — КРЕДО показал бы U+00B2
       let deg = at.dir == null ? 0 : at.dir * 180 / Math.PI; if (deg > 90.001) deg -= 180; else if (deg <= -90) deg += 180;
       const r = deg * Math.PI / 180, off = at.dir == null ? 0 : 3.4 * DXF_M_PER_MM, mx = at.x - Math.sin(r) * off, my = at.y + Math.cos(r) * off - (at.dir == null && sp.kind === 'building' ? 3.5 * DXF_M_PER_MM : 0);   // над серединой: под ней — длины участков; у здания — под надписью «КН» в центре
       ent(0, 'TEXT', 8, lay, 10, f3(mx), 20, f3(my), 30, 0, 40, f3(2.5 * DXF_M_PER_MM), 1, dxfStr(str), 50, deg.toFixed(1), 7, DXF_STYLE, 72, 1, 11, f3(mx), 21, f3(my), 31, 0, 73, 2);
@@ -11431,7 +11452,7 @@ function checkSheet(onGo) {
     ${items.length ? `<div class="hint" style="margin:4px 0 8px">Нажмите строку — список объектов; объект — показать на карте.</div>` : '<div class="meas-verdict ok" style="margin:6px 0 10px"><div class="meas-big">Замечаний нет</div>Паспорт, отметки, колодцы и сети заполнены</div>'}
     <div class="list">${items.map((it, i) => `<div class="item" data-chk="${i}"><span class="i" style="color:${LEVEL[it.level][1]};font-weight:700">${LEVEL[it.level][0]}</span>
       <span>${esc(it.text)}${it.objs.length ? ` — <b>${it.objs.length}</b>` : ''}${it.hint ? `<br><span class="hint">${esc(it.hint)}</span>` : ''}</span></div><div id="chkList${i}" style="display:none"></div>`).join('')}</div>
-    ${onGo ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px"><button class="btn" data-close>Исправить</button><button class="btn ${bad ? '' : 'primary'}" id="chkGo">Выгрузить${items.length ? ' всё равно' : ''}</button></div>` : ''}`);
+    ${onGo ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px;position:sticky;bottom:0;background:var(--panel);padding:8px 0"><button class="btn" data-close>Исправить</button><button class="btn ${bad ? '' : 'primary'}" id="chkGo">Выгрузить${items.length ? ' всё равно' : ''}</button></div>` : ''}`);
   if (onGo) $('chkGo').onclick = () => { checkedPlan = lastSaved; closeSheet(); onGo(); };
   $('sheetPanel').querySelectorAll('[data-chk]').forEach(row => row.onclick = () => {
     const it = items[row.dataset.chk], box = $('chkList' + row.dataset.chk);
@@ -11623,9 +11644,9 @@ function toCsv() {
 function toVertexCsv(start) {
   const rows = [['№', 'X ' + planeName(), 'Y ' + planeName(), 'H', 'Код', 'Линия', 'Вершина', 'Знак']]; let no = start;
   for (const l of data.lines) { const sp = LINES[l.type] || LINES.plain; if (sp.kind === 'note' || !Array.isArray(l.latlngs)) continue;
-    const V = sp.closed && l.latlngs.length > 2 && +l.latlngs[0][0] === +l.latlngs[l.latlngs.length - 1][0] && +l.latlngs[0][1] === +l.latlngs[l.latlngs.length - 1][1] ? l.latlngs.slice(0, -1) : l.latlngs;
+    const V = lineRing(l).V;   // кольцо — без повтора первой вершины (и у границы из ЕГРН)
     V.forEach((a, i) => { if (!(isFinite(+a[0]) && isFinite(+a[1]))) return; const c = sk42(a[0], a[1]), z = l.hs && l.hs[i];
-      rows.push([no++, f3(c.x), f3(c.y), z && hasH(z.h) ? Number(z.h).toFixed(3) : '', codeOf(l.type), 'L' + (l.no || ''), i + 1, sp.name || l.type]); }); }
+      rows.push([no++, f3(c.x), f3(c.y), z && hasH(z.h) ? Number(z.h).toFixed(3) : sp.style === 'contour' && hasH((l.attr || {}).h) ? Number(l.attr.h).toFixed(3) : '', codeOf(l.type), 'L' + (l.no || ''), i + 1, sp.name || l.type]); }); }
   return { text: csvJoin(rows, new Set([4, 5, 7])), n: no - start };
 }
 function vertexCsvForm() {
@@ -12069,16 +12090,18 @@ const cleanCode = s => String(s || '').trim().replace(/[\s;,]+/g, '_').slice(0, 
 // Каталог для КРЕДО, GeoniCS, Панорамы: «№;X;Y;H;код;описание» — точки и все вершины линий (номер линии.номер вершины).
 // coded — полевое кодирование КРЕДО: у вершин линии «код-номер» и команда p (начать), e (закончить), o (замкнуть) —
 // КРЕДО сам соберёт линии. Кодировка Windows-1251, шапка — строкой комментария «//» (в шаблоне КРЕДО — «Символы комментария: //»)
+// вершины линии для каталогов: у кольца (последняя = первая, как граница из ЕГРН) — без повтора, и оно считается замкнутым
+function lineRing(l) { const sp = LINES[l.type] || {}, V = l.latlngs || [], ring = V.length > 3 && +V[0][0] === +V[V.length - 1][0] && +V[0][1] === +V[V.length - 1][1]; return { V: ring ? V.slice(0, -1) : V, closed: !!sp.closed || ring }; }
 function toCatalog(coded) {
   const out = [...passportLines().map(l => '// ' + l), `// №;X;Y;H;${coded ? 'Кодовая строка' : 'Код'};Описание — ${planeName()}`];
   for (const p of (typeof sortPts === 'function' ? sortPts(data.points, pref('catSort', 'as'), (a, b) => sk42(a, b)) : data.points)) { const c = sk42(p.lat, p.lng), H = pointH(p);   // порядок — как выбран в окне каталога
     out.push([p.no || '', f3(c.x), f3(c.y), H == null ? '' : H.toFixed(3), codeOf(p.type), field([(POINTS[p.type] || POINTS.mark).name, p.name, pointNote(p)].filter(Boolean).join(' '))].join(';')); }
-  for (const l of data.lines) { const sp = LINES[l.type] || LINES.plain, n = l.latlngs.length;
+  for (const l of data.lines) { const sp = LINES[l.type] || LINES.plain, RG = typeof lineRing === 'function' ? lineRing(l) : { V: l.latlngs, closed: !!sp.closed }, n = RG.V.length;
     if (sp.kind === 'note') continue;                                  // подписи и эскиз — не точки съёмки
-    const cmd = i => !coded || n < 2 ? '' : i === 0 ? ' p' : i === n - 1 ? (sp.closed ? ' o' : ' e') : '';
-    l.latlngs.forEach((ll, i) => { const c = sk42(ll[0], ll[1]), z = l.hs && l.hs[i];
+    const cmd = i => !coded || n < 2 ? '' : i === 0 ? ' p' : i === n - 1 ? (RG.closed ? ' o' : ' e') : '';
+    RG.V.forEach((ll, i) => { const c = sk42(ll[0], ll[1]), z = l.hs && l.hs[i] && hasH(l.hs[i].h) ? l.hs[i] : sp.style === 'contour' && hasH((l.attr || {}).h) ? { h: l.attr.h } : null;   // ручная горизонталь — её высота
       out.push([`L${l.no || ''}.${i + 1}`, f3(c.x), f3(c.y), z && hasH(z.h) ? Number(z.h).toFixed(3) : '', codeOf(l.type) + (coded ? '-' + (l.no || 0) : '') + cmd(i),
-        i ? '' : field([sp.name, NET_LINE_KINDS.has(sp.kind) ? netCaption(l) : l.caption, coded || !sp.closed ? '' : 'замкнут'].filter(Boolean).join(' '))].join(';')); }); }
+        i ? '' : field([sp.name, NET_LINE_KINDS.has(sp.kind) ? netCaption(l) : l.caption, coded || !RG.closed ? '' : 'замкнут'].filter(Boolean).join(' '))].join(';')); }); }
   return cp1251(out.join('\r\n') + '\r\n');
 }
 // порядок точек в каталоге: как сняты, по номеру, по часовой стрелке от севера вокруг центра, от центра наружу (радиально)
@@ -12102,8 +12125,10 @@ function catalogMenu() {
     <div class="hint" style="margin:4px 0 10px;color:var(--muted)">У вершин: «код-номер линии» и команда p — начать, e — закончить, o — замкнуть (как в полевом кодировании КРЕДО).</div>
     <button class="btn" id="catPlain" style="width:100%">Простой — точки и вершины, без сборки линий</button>
     <button class="btn" id="catCodes" style="width:100%;margin-top:12px">Коды знаков под ваш классификатор${own ? ` (своих: ${own})` : ''}</button>`);
-  $('catCoded').onclick = () => { closeSheet(); download(`catalog_kody_${today()}.txt`, new Blob([toCatalog(true)], { type: 'text/plain' }), 'text/plain'); };
-  $('catPlain').onclick = () => { closeSheet(); download(`catalog_${today()}.txt`, new Blob([toCatalog()], { type: 'text/plain' }), 'text/plain'); };
+  const warn = () => { const seen = new Map(); let empty = 0; for (const p of data.points) { const n = String(p.no == null ? '' : p.no).trim(); if (!n) { empty++; continue; } seen.set(n, (seen.get(n) || 0) + 1); } const dup = [...seen.values()].filter(v => v > 1).length;
+    if (dup || empty) setTimeout(() => toast(`В каталоге ${dup ? `повторяются номера: ${dup}` : ''}${dup && empty ? ', ' : ''}${empty ? `точек без номера: ${empty}` : ''} — КРЕДО возьмёт первую. «Проверка перед сдачей» покажет какие`), 600); };   // каталог номера не меняет — предупредить
+  $('catCoded').onclick = () => { closeSheet(); download(`catalog_kody_${today()}.txt`, new Blob([toCatalog(true)], { type: 'text/plain' }), 'text/plain'); warn(); };
+  $('catPlain').onclick = () => { closeSheet(); download(`catalog_${today()}.txt`, new Blob([toCatalog()], { type: 'text/plain' }), 'text/plain'); warn(); };
   $('catCodes').onclick = () => codesMenu();
   if ($('catSort')) $('catSort').onchange = () => setPref('catSort', $('catSort').value);   // и для «Точек» CSV — тот же порядок
 }
@@ -12226,10 +12251,10 @@ function toPnezd() {
   const num = n => { if (n > 0 && Number.isInteger(n) && !used.has(-n)) { used.add(-n); return n; } if (n !== 0) toPnezd.changed++; while (used.has(next)) next++; used.add(next); return next++; };   // 0 — вершина линии: номер ей даём всегда, это не «изменён»
   const row = (n, c, H, d) => out.push([n, f3(c.x), f3(c.y), H == null ? '' : Number(H).toFixed(3), field(d, ',')].join(','));
   for (const p of data.points) { const n = num(Number(p.no)); row(n, sk42(p.lat, p.lng), pointH(p), [codeOf(p.type), p.name, String(n) !== String(p.no) && p.no != null && p.no !== '' && Number(p.no) !== 0 ? 'был № ' + p.no : '', pointNote(p)].filter(Boolean).join(' ')); }   // номер заменён — прежний в описании
-  for (const l of data.lines) { const sp = LINES[l.type] || LINES.plain, n = l.latlngs.length;
+  for (const l of data.lines) { const sp = LINES[l.type] || LINES.plain, RG = typeof lineRing === 'function' ? lineRing(l) : { V: l.latlngs, closed: !!sp.closed }, n = RG.V.length;
     if (sp.kind === 'note') continue;                                  // подписи и эскиз — не точки съёмки
-    const fig = i => n < 2 ? '' : i === 0 ? 'B' : i === n - 1 ? (sp.closed ? 'CLS' : 'E') : '';
-    l.latlngs.forEach((ll, i) => { const z = l.hs && l.hs[i];
+    const fig = i => n < 2 ? '' : i === 0 ? 'B' : i === n - 1 ? (RG.closed ? 'CLS' : 'E') : '';
+    RG.V.forEach((ll, i) => { const z = l.hs && l.hs[i] && hasH(l.hs[i].h) ? l.hs[i] : sp.style === 'contour' && hasH((l.attr || {}).h) ? { h: l.attr.h } : null;
       row(num(0), sk42(ll[0], ll[1]), z && hasH(z.h) ? z.h : null, [codeOf(l.type), fig(i)].filter(Boolean).join(' ')); }); }
   return cp1251(out.join('\r\n') + '\r\n');
 }
