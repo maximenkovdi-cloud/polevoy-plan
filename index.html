@@ -2050,7 +2050,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 136;
+const APP_BUILD = 137;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -3010,6 +3010,108 @@ function linePxPerM(line) {
   const ll0 = L.latLng(line.latlngs[0]), c0 = map.latLngToContainerPoint(ll0);
   return 10 / Math.max(1e-6, ll0.distanceTo(map.containerPointToLatLng([c0.x + 10, c0.y])));
 }
+/* ── Провис и габарит провода в пролёте: парабола через два подвеса и одну снятую точку на проводе; земля — по рельефу (треугольники горизонталей),
+   где его нет — по прямой между отметками земли у опор. Оценка по трём точкам, а не расчёт по ПУЭ (температура, гололёд, ветер не учтены). ── */
+const SAG_STEP_M = 0.2, SAG_MAX_N = 3000, sagCache = new WeakMap();   // шаг по пролёту; ответ — до смены линии, ввода или рельефа
+// z(s) = A·s² + B·s + z1 через (0, z1), (L, z2), (sw, zw); низшая точка провода; наименьший габарит над землёй ground(s) (null — земли нет)
+function sagCalc(L, z1, z2, sw, zw, ground, step) {
+  if (!(L > 0) || !(sw > 0 && sw < L) || ![z1, z2, zw].every(isFinite)) return null;
+  const det = L * sw * (L - sw), A = ((z2 - z1) * sw - (zw - z1) * L) / det, B = ((zw - z1) * L * L - (z2 - z1) * sw * sw) / det, z = t => A * t * t + B * t + z1;
+  let low = z1 <= z2 ? { s: 0, z: z1 } : { s: L, z: z2 };
+  if (A > 0) { const t = -B / (2 * A); if (t > 0 && t < L) low = { s: t, z: z(t) }; }
+  let minC = null; const st = step || SAG_STEP_M, n = Math.min(SAG_MAX_N, Math.max(2, Math.ceil(L / st)));
+  for (let i = 0; i <= n; i++) { const t = L * i / n, g = ground ? ground(t) : null; if (g == null || !isFinite(g)) continue; const c = z(t) - g; if (!minC || c < minC.c) minC = { s: t, c, g }; }
+  if (minC) { const s0 = minC.s, h = L / n; for (let i = -20; i <= 20; i++) { const t = Math.max(0, Math.min(L, s0 + h * i / 20)), g = ground(t); if (g == null || !isFinite(g)) continue; const c = z(t) - g; if (c < minC.c) minC = { s: t, c, g }; } }   // уточнить у найденного места: вершина бугра между шагами
+  return { A, B, z, low, minC, up: A <= 0 };                          // up — точка на проводе не ниже прямой между подвесами: провиса нет, проверьте ввод
+}
+// земля в точке: треугольники рельефа (как у горизонталей), иначе — null
+function sagGroundAt(R, lat, lng) { return R && R.T && R.T.length && R.xy ? ctHeightAt(R.xy(lat, lng), R) : null; }
+// пролёт k линии: ввод из attr.sag[k], земля у опор — отметка вершины, точка у опоры или рельеф
+// пролёт ищется по своим опорам (a, b): вставили или удалили вершину, развернули линию — расчёт остаётся у тех же опор; опоры сдвинуты — посчитать заново
+const sagSame = (p, q) => p && q && Math.abs(p[0] - q[0]) < 1e-7 && Math.abs(p[1] - q[1]) < 1e-7;
+function sagSpan(line, k0) {
+  let d = ((line.attr || {}).sag || {})[k0], k = k0; const V = line.latlngs; if (!d) return null;
+  if (d.a && d.b && !(sagSame(V[k], d.a) && sagSame(V[k + 1], d.b))) {
+    k = -1; for (let j = 0; j + 1 < V.length; j++) { if (sagSame(V[j], d.a) && sagSame(V[j + 1], d.b)) { k = j; break; } if (sagSame(V[j], d.b) && sagSame(V[j + 1], d.a)) { k = j; d = { ...d, h1: d.h2, h2: d.h1, sw: groundDist(V[j], V[j + 1]) - d.sw }; break; } }   // развёрнута — подвесы местами, точка — от другой опоры
+    if (k < 0) return V.some(p => sagSame(p, d.a) || sagSame(p, d.b)) ? { k: k0, err: 'опоры пролёта сдвинуты или удалены — посчитайте провис заново' } : null;   // ни одной опоры нет — пролёт ушёл в другую часть разрезанной линии
+  }
+  if (!V[k] || !V[k + 1]) return null;
+  const R = sagSurface(), near = i => { const ll = L.latLng(V[i][0], V[i][1]), p = data.points.find(q => isFinite(+q.lat) && isFinite(+q.lng) && pointH(q) != null && L.latLng(q.lat, q.lng).distanceTo(ll) < 0.3); return p ? pointH(p) : null; };
+  const pg = [near(k), near(k + 1)], key = JSON.stringify([V[k], V[k + 1], line.hs && line.hs[k], line.hs && line.hs[k + 1], d, pg]), hit = (sagCache.get(line) || {})[k];   // отметка точки у опоры — тоже в ключе
+  if (hit && hit.key === key && hit.R === R) return hit.res;
+  const res = sagSpan0(line, k, d, V, R, pg); sagCache.set(line, { ...(sagCache.get(line) || {}), [k]: { key, R, res } }); return res;
+}
+// поверхность земли: готовые треугольники горизонталей (пересчёт — их же отложенным путём), без горизонталей — не чаще раза в 2 с
+let sagSurf = null;
+function sagSurface() {
+  if (ctOn && ctCache) return ctCache.R;
+  if (sagSurf && Date.now() - sagSurf.t < 2000) return sagSurf.R;
+  let R = null; try { R = ctResult(); } catch (e) { R = null; }
+  sagSurf = { t: Date.now(), R }; return R;
+}
+function sagSpan0(line, k, d, V, R, pg) {
+  const poleG = i => { const z = line.hs && line.hs[i]; if (z && hasH(z.h)) return Number(z.h); const p = pg[i - k]; if (p != null) return p; return sagGroundAt(R, V[i][0], V[i][1]); };
+  const g1 = poleG(k), g2 = poleG(k + 1), Lg = groundDist(V[k], V[k + 1]), ag = d.kind !== 'abs';
+  if (ag && (g1 == null || g2 == null)) return { k, err: 'нет отметки земли у опоры — снимите отметку опоры или точки рельефа рядом' };
+  let lin = false;
+  const ground = t => { const u = t / Lg, la = V[k][0] + (V[k + 1][0] - V[k][0]) * u, ln = V[k][1] + (V[k + 1][1] - V[k][1]) * u, h = sagGroundAt(R, la, ln); if (h != null) return h; if (g1 != null && g2 != null) { lin = true; return g1 + (g2 - g1) * u; } return null; };
+  const z1 = ag ? g1 + Number(d.h1) : Number(d.h1), z2 = ag ? g2 + Number(d.h2) : Number(d.h2), gw = ag ? ground(Number(d.sw)) : null;
+  if (ag && gw == null) return { k, err: 'нет земли под точкой провода' };
+  const r = sagCalc(Lg, z1, z2, Number(d.sw), ag ? gw + Number(d.zw) : Number(d.zw), ground);
+  return r ? { ...r, k, L: Lg, lin } : { k, err: 'точка на проводе должна быть между опорами' };
+}
+function sagText(r) {
+  if (r.err) return `<span style="color:#c62828">${esc(r.err)}</span>`;
+  const from = `от опоры ${r.k + 1}`;
+  return `низ провода H <b>${mText(r.low.z, 2)}</b> в ${mText(r.low.s, 1)} м ${from}` + (r.minC ? `<br>наименьший габарит <b>${mText(r.minC.c, 2)} м</b> в ${mText(r.minC.s, 1)} м ${from}${r.lin ? ' (земля — по прямой между опорами)' : ''}` : '<br>габарит не посчитан: под пролётом нет отметок земли') +
+    (r.up ? '<br><b style="color:#c62828">Точка на проводе не ниже прямой между подвесами — проверьте ввод</b>' : '') + `<br><span style="color:var(--muted)">Оценка по трём точкам, не расчёт по ПУЭ: температура, гололёд и ветер не учтены</span>`;
+}
+// пролёт у крестика: ближний к центру карты отрезок линии
+const SAG_CROSS_M = 30;
+function sagSpanAtCross(line) {
+  const V = line.latlngs, zone = zoneOf(V[0][1]), P = V.map(a => planeXY(L.latLng(a), zone)), c = planeXY(map.getCenter(), zone); let best = 0, bd = Infinity;
+  for (let i = 0; i + 1 < P.length; i++) { const q = closestOnSeg(P[i], P[i + 1], c), d = Math.hypot(q.x - c.x, q.y - c.y); if (d < bd) { bd = d; best = i; } }
+  return bd <= SAG_CROSS_M * gkScale(map.getCenter()) ? best : -1;   // крестик далеко от линии — не гадать, какой пролёт
+}
+function sagForm(line) {
+  if (line.latlngs.length < 2) { toast('У линии нет пролётов'); return; }
+  const k = sagSpanAtCross(line); if (k < 0) { toast(`Наведите крестик на нужный пролёт (ближе ${SAG_CROSS_M} м к линии)`); return; }
+  const d = ((line.attr || {}).sag || {})[k] || {}, Lg = groundDist(line.latlngs[k], line.latlngs[k + 1]);
+  openForm(`Провис · пролёт ${k + 1}–${k + 2} (${mText(Lg, 1)} м)`, [
+    { key: 'kind', label: 'Высоты — это', type: 'select', value: d.kind || 'ag', options: [['ag', 'над землёй, м'], ['abs', 'отметки (абсолютные)']] },
+    { key: 'h1', label: `Подвес на опоре ${k + 1}`, type: 'number', value: d.h1 ?? '', placeholder: '8.50', half: true },
+    { key: 'h2', label: `Подвес на опоре ${k + 2}`, type: 'number', value: d.h2 ?? '', placeholder: '8.40', half: true },
+    { key: 'sw', label: `Точка на проводе: от опоры ${k + 1}, м`, type: 'number', value: d.sw ?? '', placeholder: mText(Lg / 2, 1), half: true },
+    { key: 'zw', label: 'Высота провода в этой точке', type: 'number', value: d.zw ?? '', placeholder: '6.90', half: true, hint: 'Пролёт — тот, что ближе к крестику. Высоты провода — дальномером или отметкой; провод проводится параболой через три точки. Пустой подвес — убрать расчёт пролёта. Это оценка, не расчёт по ПУЭ.' }
+  ], v => {
+    const sag = { ...((line.attr || {}).sag || {}) };
+    for (const key of Object.keys(sag)) { const r = sagSpan(line, +key); if (r && r.k === k) delete sag[key]; }   // старый расчёт этого же пролёта (после разворота — под другим номером)
+    if (String(v.h1).trim() === '') { delete sag[k]; }
+    else {
+      const n = ['h1', 'h2', 'sw', 'zw'].map(x => parseNum(v[x]));
+      if (!n.every(isFinite) || ['h1', 'h2', 'sw', 'zw'].some(x => String(v[x]).trim() === '')) { toast('Нужны оба подвеса, расстояние и высота провода — числа в метрах'); return false; }
+      if (!(n[2] > 0 && n[2] < Lg)) { toast(`Точка на проводе — между опорами: от 0 до ${mText(Lg, 1)} м`); return false; }
+      sag[k] = { kind: v.kind === 'abs' ? 'abs' : 'ag', h1: n[0], h2: n[1], sw: n[2], zw: n[3], a: line.latlngs[k].slice(0, 2), b: line.latlngs[k + 1].slice(0, 2) };   // опоры пролёта — чтобы найти его после правки вершин
+    }
+    line.attr = { ...(line.attr || {}), sag }; if (!Object.keys(sag).length) delete line.attr.sag;
+    save(); redrawAll(); showCard('line', line);
+    const r = sag[k] ? sagSpan(line, k) : null; toast(r ? (r.err ? r.err : r.minC ? `Наименьший габарит ${mText(r.minC.c, 2)} м в ${mText(r.minC.s, 1)} м от опоры ${k + 1} — оценка, не ПУЭ` : `Низ провода H ${mText(r.low.z, 2)}; под пролётом нет отметок земли`) : 'Расчёт пролёта убран');
+  }, 'Посчитать');
+}
+// подпись габарита на плане — настройкой (по умолчанию выкл.): «габ. 6,20» у места наименьшего габарита, только где свободно
+function sagLabels(g, line, pts) {
+  if (!pref('sagLbl', false) || !(line.attr || {}).sag || (typeof dxfCap !== 'undefined' && dxfCap)) return;
+  for (const k of Object.keys(line.attr.sag).map(Number)) {
+    let r; try { r = sagSpan(line, k); } catch (e) { r = null; }
+    if (!r || r.err || !r.minC) continue;
+    const a = pts[r.k], b = pts[r.k + 1]; if (!a || !b) continue;
+    const u = r.minC.s / r.L, x = a.x + (b.x - a.x) * u, y = a.y + (b.y - a.y) * u, deg = upright(Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI), str = 'габ. ' + mText(r.minC.c, 2), size = 2.5 * MM;
+    const box = textBox({ x, y }, deg, size * 1.1, tw(str, size, true) + 4, size * TEXT_K + 3);
+    if (!labelsAll && hits(box, line.id)) continue;
+    reserve(box, line.id);
+    el('text', { 'font-size': size * TEXT_K, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-style': 'italic', fill: 'currentColor', transform: `translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${deg.toFixed(1)}) translate(0 ${(size * 1.1).toFixed(1)})` }, g).textContent = str;
+  }
+}
 // воздушная связь на застроенной территории (ГКИНП, зн. 137, п. 214): отдельные звенья 8–10 мм, посередине — опора Ø 1 мм, линия сквозь опору; между звеньями — пусто
 const COMM_LINK_MM = 9;
 function commLinks(g, line, w, pts) {
@@ -3154,9 +3256,9 @@ const DRAW = {
   },
   // ЛЭП (ГКИНП, зн. 115, п. 175–178): каждая точка линии — опора на своём месте; от опоры стрелки смотрят на соседние опоры.
   // В застроенной части — только стрелки у опор («с разрывом»), по выбору — сплошная линия между опорами
-  power(g, path, spec, line, w, pts) { poleLine(g, spec, line, w, pts, spec.pole, true); },
+  power(g, path, spec, line, w, pts) { poleLine(g, spec, line, w, pts, spec.pole, true); sagLabels(g, line, pts); },
   // Воздушная связь: опоры кружками на своих местах, тонкая линия между ними
-  air(g, path, spec, line, w, pts) { if ((line.attr || {}).links) commLinks(g, line, w, pts); else poleLine(g, spec, line, w, pts, 'circle', false); },
+  air(g, path, spec, line, w, pts) { if ((line.attr || {}).links) commLinks(g, line, w, pts); else poleLine(g, spec, line, w, pts, 'circle', false); sagLabels(g, line, pts); },
   plain(g, path, spec, line, w) { segment(g, path, 0, path.getTotalLength(), w); },
   // подпись, выноска, размер, эскиз: текст ставится всегда (место выбрал человек), чужие надписи его обходят — см. frame()
   note(g, path, spec, line, w, pts) {
@@ -3766,6 +3868,7 @@ function showCard(kind, obj) {
     if (NET_LINE_KINDS.has(s.kind) && obj.attr) { const a = obj.attr;
       const parts = [[esc(netCaption({ attr: a, type: obj.type })), ''], [a.depth !== '' && a.depth != null ? 'глубина ' + mText(Number(a.depth), 2) + ' м' : '', ''], [a.year ? esc(a.year) + ' г.' : '', ''], [a.owner ? esc(a.owner) : '', '']].map(x => x[0]).filter(Boolean);
       if (parts.length) kv.push(['Сеть', parts.join(' · ')]); }
+    if ((s.kind === 'power' || s.kind === 'air') && (obj.attr || {}).sag) for (const k of Object.keys(obj.attr.sag).map(Number).sort((x, y) => x - y)) { let r = null; try { r = sagSpan(obj, k); } catch (e) { r = null; } if (r) kv.push([`Пролёт ${r.k + 1}–${r.k + 2}`, sagText(r)]); }
     if (s.kind === 'route' && obj.pk0 != null && obj.pk0 !== '') kv.push(['Пикеты', `от ${esc(obj.pkFmt === 'km' ? pkFormat(Number(obj.pk0) * PICKET_STEP_M, 'km') : 'ПК ' + obj.pk0)}, ${obj.pkDir === -1 ? 'по убыванию' : 'по возрастанию'}`]);
   }
   kv.splice(obj.no ? 1 : 0, 0, ['От меня', '<span id="fromMe"></span>']);   // расстояние и азимут — сразу видно, далеко ли
@@ -7206,9 +7309,10 @@ function buildMenu(kind, obj) {
   if (kind === 'point') { openList('Построения · знак', [{ id: 'rot', text: '↻ Повернуть знак (пальцем или по линии рядом)' }, { id: 'move', text: '⇲ Сдвинуть или копировать' }, ...((POINTS[obj.type] || {}).frac ? [] : [{ id: 'pk', text: (obj.attr || {}).pk ? '✕ Убрать подпись пикет-смещения' : 'ПК Подпись «пикет-смещение» от трассы' }]), { id: 'xy', text: '↗ Выноска с координатами X / Y' }, { id: 'promer', text: '📏 Ограда или дом по промерам от этой точки' }], a => a === 'promer' ? pointPromer(obj) : a === 'xy' ? xyLeader(obj) : a === 'pk' ? pointPkToggle(obj) : a === 'rot' ? rotateSheet(obj) : moveForm('point', obj)); return; }
   const closed = !!(LINES[obj.type] || {}).closed;
   if (obj.latlngs.length < (closed ? 3 : 2)) { toast('У линии слишком мало вершин'); return; }
-  const sp0 = LINES[obj.type] || {}, isSlope = sp0.style === 'slope', isFence = sp0.kind === 'fence';
+  const sp0 = LINES[obj.type] || {}, isSlope = sp0.style === 'slope', isFence = sp0.kind === 'fence', isWire = sp0.kind === 'power' || sp0.kind === 'air';
   const items = [{ id: 'seglen', text: (obj.attr || {}).segLen ? '📏 Убрать подписи длин участков' : '📏 Подписать длины участков (на плане и в DXF)' }, ...(isSlope ? [{ id: 'toe', text: slopeToe(obj.attr) ? '⟂ Подошва — по другой линии (заменить)' : '⟂ Подошва — по другой линии (откос по двум линиям)' }, ...(slopeToe(obj.attr) ? [{ id: 'toeflip', text: '⇅ Бровку и подошву — поменять местами' }, { id: 'toeoff', text: '✕ Убрать подошву (штрихи — по заложению)' }] : [])] : []),
     ...(isFence ? [{ id: 'fflip', text: '⇆ Знак ограды — на другую сторону' }] : []),
+    ...(isWire ? [{ id: 'sag', text: '⌒ Провис и габарит провода в пролёте (где крестик)' }] : []),
     { id: 'par', text: '∥ Параллельная линия на расстоянии (и со сдвигом по высоте)' }, { id: 'vsign', text: '⊙ Знак в каждой вершине (столбы, опоры)' }, { id: 'pkpt', text: '📍 Точка на пикете и смещении (для выноса)' }, { id: 'band', text: '▤ Точки в полосе от линии — ведомость (профиль)' },
     ...(closed ? [] : [{ id: 'ext', text: '⟷ Продлить или обрезать до другой линии' }, { id: 'split', text: '✂ Разрезать в крестике' }, { id: 'join', text: '⊕ Соединить с другой линией' }]),
     { id: 'rev', text: '⇄ Развернуть направление' }, { id: 'move', text: '⇲ Сдвинуть или копировать' },
@@ -7221,6 +7325,7 @@ function buildMenu(kind, obj) {
     if (a === 'toeoff') { const { toe, ...rest } = obj.attr || {}; obj.attr = rest; save(); redrawAll(); showCard('line', obj); }
     if (a === 'fflip') { obj.attr = { ...(obj.attr || {}), flip: !(obj.attr || {}).flip }; save(); redrawAll(); showCard('line', obj); toast('Засечки и столбики — на другой стороне'); }
     if (a === 'par') parallelForm(obj);
+    if (a === 'sag') sagForm(obj);
     if (a === 'vsign') openPicker('point', id => vertexSigns(obj, id));
     if (a === 'pkpt') pkPointForm(obj);
     if (a === 'band') bandForm(obj);
@@ -9648,6 +9753,7 @@ function settingsMenu() {
     { id: 'theme', icon: '☀', text: 'Тема: ' + THEMES[theme] },
     { id: 'crosssize', icon: '✛', text: 'Крестик в центре: ' + CROSS_SIZES[crossSize][0] + ' (нажмите — сменить)' },
     { id: 'netcolors', icon: '◍', text: 'Цвета сетей (выкл. — чёрные, по «Правилам»)', on: netColors, check: true },
+    { id: 'saglbl', icon: '⌒', text: 'Подпись габарита провода на плане (где посчитан провис)', on: pref('sagLbl', false), check: true },
     { id: 'cal', icon: '⟷', text: PX_MM === PX_MM_DEFAULT ? 'Размер знаков: откалибровать по линейке' : 'Размер знаков: по линейке — повторить' },
     { header: 'Выгрузки' },
     { id: 'sat', icon: '🛰', text: 'Спутник Google и Яндекс: адреса снимков →' },
@@ -9694,6 +9800,7 @@ const MENU = {
   dxfprof: () => codesMenu(),
   dxfsheets: () => { const on = !pref('dxfRouteSheets', false); setPref('dxfRouteSheets', on); toast(on ? `DXF: трасса — листами А3 в масштабе 1:${planScale}, рамки на слое «ЛИСТЫ»` : 'DXF: одна рамка со штампом'); },
   dxfsyms: () => { const on = !pref('dxfSyms', true); setPref('dxfSyms', on); toast(on ? 'DXF: знаки линий — как на плане, на слоях …_ОФОРМ' : 'DXF: только геометрия линий (для КРЕДО и Civil)'); },
+  saglbl: () => { const on = !pref('sagLbl', false); setPref('sagLbl', on); redrawAll(); toast(on ? 'Габарит провода подписан у пролётов, где посчитан провис (только на экране и в печати)' : 'Подпись габарита убрана'); },
   dxflinenoh: () => { const on = !pref('dxfLineNoH', false); setPref('dxfLineNoH', on); toast(on ? 'DXF: линии без отметок — в слоях …_БЕЗ_H, отдельно от 3D-линий' : 'DXF: линии без отметок — в своих слоях, как раньше'); },
   dxflegend: () => { const on = !pref('dxfLegend', true); setPref('dxfLegend', on); toast(on ? 'DXF: легенда «Условные обозначения» справа от плана (при рамке листа)' : 'DXF: без легенды'); },
   sound: () => { soundOn = !soundOn; setPref('sound', soundOn); if (soundOn) cue('ok'); toast(soundOn ? 'Звук включён: два высоких — в допуске, низкий — брак, три падающих — потерян FIX' : 'Звук выключен, осталась вибрация'); },
