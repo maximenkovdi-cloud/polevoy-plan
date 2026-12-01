@@ -77,6 +77,8 @@
     background:color-mix(in srgb, var(--accent) 14%, transparent); font-size:13px; }
   #updLine .btn { min-height:44px; padding:6px 14px; }
   body.glove #updLine .btn { min-height:56px; }
+  body.glove #card button, body.glove #card select { min-height:56px; min-width:56px; }   /* в перчатках: «включить» GPS, цвет, «по ГКИНП» — тоже крупные */
+  body.glove .form input:not([type=checkbox]):not([type=radio]), body.glove .form select { min-height:56px; }
   #spoofLine { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:6px; padding:6px 8px; border-radius:10px; background:#c62828; color:#fff; font-size:13px; font-weight:600; }
   #spoofLine .btn { min-height:34px; padding:6px 12px; flex:none; }
   #spoofLine { display:none !important; }                           /* подмена — красной плашкой GPS, подробности по касанию */
@@ -2051,7 +2053,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 139;
+const APP_BUILD = 140;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -3147,10 +3149,10 @@ function sagLabels(g, line, pts) {
     if (!r || r.err || !r.minC) continue;
     const a = pts[r.k], b = pts[r.k + 1]; if (!a || !b) continue;
     const u = r.minC.s / r.L, x = a.x + (b.x - a.x) * u, y = a.y + (b.y - a.y) * u, deg = upright(Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI), str = 'габ. ' + mText(r.minC.c, 2), size = 2.5 * MM;
-    const box = textBox({ x, y }, deg, size * 1.1, tw(str, size, true) + 4, size * TEXT_K + 3);
-    if (!labelsAll && hits(box, line.id)) continue;
-    reserve(box, line.id);
-    el('text', { 'font-size': size * TEXT_K, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-style': 'italic', fill: 'currentColor', transform: `translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${deg.toFixed(1)}) translate(0 ${(size * 1.1).toFixed(1)})` }, g).textContent = str;
+    const dOff = 1.5 * MM + size * TEXT_K / 2, wT = tw(str, size, true) + 4, hT = size * TEXT_K + 3;   // 1,5 мм от оси пролёта (у ЛЭП «стрелками» самой линии нет); занято — с другой стороны
+    const dy = [dOff, -dOff].find(d => labelsAll || !hits(textBox({ x, y }, deg, d, wT, hT), line.id)); if (dy == null) continue;
+    reserve(textBox({ x, y }, deg, dy, wT, hT), line.id);
+    el('text', { 'font-size': size * TEXT_K, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-style': 'italic', fill: 'currentColor', transform: `translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${deg.toFixed(1)}) translate(0 ${dy.toFixed(1)})` }, g).textContent = str;
   }
 }
 // воздушная связь на застроенной территории (ГКИНП, зн. 137, п. 214): отдельные звенья 8–10 мм, посередине — опора Ø 1 мм, линия сквозь опору; между звеньями — пусто
@@ -3229,6 +3231,15 @@ function textBox(p, deg, dy, w, h) {
   return { x: cx - hw, y: cy - hh, w: 2 * hw, h: 2 * hh };
 }
 // Ставит надпись вдоль линии, только если место свободно; возвращает, поставлена ли она
+const NEAR_SPOTS = [[0, 0], [0, 1.2], [0, -1.2], [-0.65, 0], [0.65, 0], [-0.65, 1.2], [0.65, 1.2], [-0.65, -1.2], [0.65, -1.2], [0, 2.4], [0, -2.4]];
+// пересекает ли отрезок прямоугольник {x0, y0, x1, y1} (для подписей DXF — не на линии разреза)
+function segHitsBox(a, b, r) {
+  if (Math.max(a.x, b.x) < r.x0 || Math.min(a.x, b.x) > r.x1 || Math.max(a.y, b.y) < r.y0 || Math.min(a.y, b.y) > r.y1) return false;
+  if ((a.x >= r.x0 && a.x <= r.x1 && a.y >= r.y0 && a.y <= r.y1) || (b.x >= r.x0 && b.x <= r.x1 && b.y >= r.y0 && b.y <= r.y1)) return true;
+  const cr = (p, q, u, v) => { const o = (P, Q, R) => Math.sign((Q.x - P.x) * (R.y - P.y) - (Q.y - P.y) * (R.x - P.x)); return o(p, q, u) !== o(p, q, v) && o(u, v, p) !== o(u, v, q); };
+  const c = [{ x: r.x0, y: r.y0 }, { x: r.x1, y: r.y0 }, { x: r.x1, y: r.y1 }, { x: r.x0, y: r.y1 }];
+  return [0, 1, 2, 3].some(i => cr(a, b, c[i], c[(i + 1) % 4]));
+}
 // подпись площади и длины объекта (по желанию): контур — «S 123,4 м²», линия — «L 45,67 м»; считается заново при каждой правке
 function sumLblText(line) { const sp = LINES[line.type] || {}, rg = typeof lineRing === 'function' && lineRing(line).closed; return (sp.closed || rg) && line.latlngs.length >= 3 ? `S ${mText(polyArea(line), 1)} м²` : `L ${mText(lineLength(line), 2)} м`; }
 // место подписи в плоских координатах pts ({x, y}): контур — центр площади, линия — середина самого длинного участка; dir — угол участка (для линии)
@@ -3564,6 +3575,7 @@ function drawLines() {
   const netRoot = el('g', { transform: `translate(${P} ${P})` }, netSvg);
   const fillRoot = el('g', {}, netRoot);                                // заливки площадей — под всеми линиями и знаками
   polesDrawn = [];
+  const lblOnce = new Set();                                            // номер участка и площадь — один раз, даже если линия порезана краем экрана
   const clipBox = L.bounds([-P, -P], [size.x + P, size.y + P]);
   for (const line of data.lines) {
     const spec = LINES[line.type] || LINES.plain;
@@ -3594,9 +3606,14 @@ function drawLines() {
       for (let i = 1; i <= segN; i++) { const A = map.latLngToContainerPoint(LL[i - 1]), B = map.latLngToContainerPoint(LL[i % nL]), ds = Math.hypot(B.x - A.x, B.y - A.y); if (ds <= 14 * MM) continue;
         const sp2 = el('path', { d: `M${A.x} ${A.y}L${B.x} ${B.y}`, fill: 'none', stroke: 'none' }, g), t = mText(groundDist(LL[i - 1], LL[i % nL]), 2);
         placeText(g, sp2, ds / 2, t, { dy: -2.2 * MM, size: 2.2 * MM }) || placeText(g, sp2, ds / 2, t, { dy: 2.2 * MM, size: 2.2 * MM }); } }
-    if ((line.attr || {}).sumLbl && pts.length >= 2) {               // площадь / длина — по желанию; внутри контура или над серединой самого длинного участка
+    if (spec.kind === 'cad' && line.caption && line.latlngs.length >= 4 && !lblOnce.has('c' + line.id) && lineRing(line).closed) { lblOnce.add('c' + line.id);   // кадастровый номер — внутри участка, в центре площади (площадь встанет под ним)
+      const P3 = lineRing(line).V.map(a => map.latLngToContainerPoint(a)), c0 = areaCentroid(P3), size = 2.5 * MM, hh = size * TEXT_K + 3, ww = tw(line.caption, size, false) + 4;
+      const c3 = NEAR_SPOTS.map(([u, v]) => ({ x: c0.x + u * ww, y: c0.y + v * hh })).find(q => labelsAll || !hits(textBox(q, 0, 0, ww, hh), line.id));   // через центр идёт разрез — рядом
+      if (c3) { reserve(textBox(c3, 0, 0, ww, hh), 'cadno:' + line.id); el('text', { x: c3.x.toFixed(1), y: c3.y.toFixed(1), 'font-size': size * TEXT_K, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: 'currentColor' }, g).textContent = line.caption; }
+    }
+    if ((line.attr || {}).sumLbl && pts.length >= 2 && !lblOnce.has('s' + line.id)) { lblOnce.add('s' + line.id);   // площадь / длина — по желанию; внутри контура или над серединой самого длинного участка
       const RG2 = lineRing(line), P2 = RG2.V.map(a => map.latLngToContainerPoint(a)), at = sumLblAt(P2, RG2.closed), str = sumLblText(line), size = 2.5 * MM;
-      if (at.dir == null) { const hh = size * TEXT_K + 3, q = [0, 1.2, -1.2].map(k => ({ x: at.x, y: at.y + k * hh })).find(c => labelsAll || !hits(textBox(c, 0, 0, tw(str, size, true) + 4, hh), line.id)); if (q) { reserve(textBox(q, 0, 0, tw(str, size, true) + 4, hh), line.id); el('text', { x: q.x.toFixed(1), y: q.y.toFixed(1), 'font-size': size * TEXT_K, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-style': 'italic', fill: 'currentColor' }, g).textContent = str; } }
+      if (at.dir == null) { const hh = size * TEXT_K + 3, ww = tw(str, size, true) + 4, q = NEAR_SPOTS.map(([u, v]) => ({ x: at.x + u * ww, y: at.y + v * hh })).find(c => labelsAll || !hits(textBox(c, 0, 0, ww, hh), line.id)); if (q) { reserve(textBox(q, 0, 0, tw(str, size, true) + 4, hh), line.id); el('text', { x: q.x.toFixed(1), y: q.y.toFixed(1), 'font-size': size * TEXT_K, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-style': 'italic', fill: 'currentColor' }, g).textContent = str; } }
       else { const i0 = P2.findIndex((q, i) => i && Math.abs((q.x + P2[i - 1].x) / 2 - at.x) < 0.01 && Math.abs((q.y + P2[i - 1].y) / 2 - at.y) < 0.01), A = P2[i0 - 1], B = P2[i0], ds = Math.hypot(B.x - A.x, B.y - A.y);
         if (i0 > 0 && ds > 20 * MM) { const sp2 = polyMeasure([A, B]); placeText(g, sp2, ds / 2, str, { dy: -2.4 * MM, size }) || placeText(g, sp2, ds / 2, str, { dy: 2.4 * MM, size }); } }
     }
@@ -11031,6 +11048,7 @@ function toDxf() {
   // сущности — сначала, чтобы знать слои и блоки
   const E = [], ent = (...kv) => { for (let i = 0; i < kv.length; i += 2) E.push(String(kv[i]), kv[i] === 1 ? dxfStr(kv[i + 1]) : String(kv[i + 1]).replace(/[\r\n]+/g, ' ')); dxfTxtBox(kv); };
   dxfBoxes = []; dxfVtxBuild(); dxfLbl = []; if (typeof alongSides === 'function') try { alongMap = alongSides(data.points, data.lines, (a, b) => sk42(a, b), isAlongLine); } catch (e) { alongMap = null; }   // перевод строки в значении сломал бы файл
+  let cadSegs = null;                                                   // отрезки кадастровых линий в координатах DXF — для места номера участка
   const blocks = new Set(), blkType = new Map(), ltypes = new Map(), legP = new Map(), legL = new Map();
   let symO = null; const symPoles = [];                                 // начало мм-листа для знаков линий; опоры, уже нарисованные (ответвления — одна опора)
   const blkCopy = (pre, blk) => { const nb = (pre + blk).length <= 31 ? pre + blk : pre + blk.slice(0, 31 - pre.length - 6) + '_' + [...blk].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7).toString(36).slice(0, 5).toUpperCase(); blocks.add(nb); if (!blkType.has(nb)) blkType.set(nb, blkType.get(blk)); return nb; };   // тот же рисунок под другим именем: легенда, значок в надписи леса   // legP/legL — что было на плане: для легенды
@@ -11098,11 +11116,17 @@ function toDxf() {
       const at = sumLblAt(V3, false); let deg = at.dir * 180 / Math.PI; if (deg > 90.001) deg -= 180; else if (deg <= -90) deg += 180;
       ent(0, 'TEXT', 8, useLayer('ГОРИЗОНТАЛИ_ПОДПИСИ', 'relief'), 10, f3(at.x), 20, f3(at.y), 30, 0, 40, f3(CT_LBL_MM * DXF_M_PER_MM), 1, dxfStr(planNum(Number(l.attr.h), Number.isInteger(+l.attr.h) ? 0 : 2)), 50, deg.toFixed(1), 7, DXF_STYLE, 72, 1, 11, f3(at.x), 21, f3(at.y), 31, 0, 73, 2);
     }
+    const cadSpot = sp.kind === 'cad' && l.caption && l.latlngs.length >= 4 && lineRing(l).closed ? (() => {   // место кадастрового номера: у центра участка, не на линиях кадастра (разрез через центр — рядом)
+      const V = lineRing(l).V.map(ll => { const [x, y] = xyz(ll); return { x: +x, y: +y }; }), c0 = areaCentroid(V), full = [l.caption, (l.attr && l.attr.caption) || ''].filter(Boolean).join(' '), tw2 = full.length * DXF_TEXT_M * DXF_CHAR_W, th2 = DXF_TEXT_M * 1.3;
+      if (!cadSegs) { cadSegs = []; for (const q of data.lines) if ((LINES[q.type] || {}).kind === 'cad' && Array.isArray(q.latlngs)) { const P = q.latlngs.map(ll => { const [x, y] = xyz(ll); return { x: +x, y: +y, l: q }; }); for (let i = 1; i < P.length; i++) cadSegs.push([P[i - 1], P[i]]); } }   // один раз на выгрузку, а не на каждый участок
+      const segs = cadSegs.filter(([a]) => a.l !== l);
+      return NEAR_SPOTS.map(([u, v]) => ({ x: c0.x + u * tw2, y: c0.y - v * th2 })).find(q => !segs.some(([a, b]) => segHitsBox(a, b, { x0: q.x - tw2 / 2, y0: q.y - th2 / 2 - (l.attr && l.attr.sumLbl ? 3.5 * DXF_M_PER_MM : 0), x1: q.x + tw2 / 2, y1: q.y + th2 / 2 }))) || c0; })() : null;
     if ((l.attr || {}).sumLbl && V3.length >= 2) {                    // площадь / длина — текстом: внутри контура или под серединой самого длинного участка
       const RG3 = lineRing(l), at = sumLblAt(RG3.closed && V3.length > RG3.V.length ? V3.slice(0, RG3.V.length) : V3, RG3.closed && V3.length >= 3), str = sumLblText(l).replace('м²', 'кв.м');   // «²» нет в Windows-1251 — КРЕДО показал бы U+00B2
       let deg = at.dir == null ? 0 : at.dir * 180 / Math.PI; if (deg > 90.001) deg -= 180; else if (deg <= -90) deg += 180;
-      const r = deg * Math.PI / 180, off = at.dir == null ? 0 : 3.4 * DXF_M_PER_MM, mx = at.x - Math.sin(r) * off, my = at.y + Math.cos(r) * off - (at.dir == null && sp.kind === 'building' ? 3.5 * DXF_M_PER_MM : 0);   // над серединой: под ней — длины участков; у здания — под надписью «КН» в центре
-      ent(0, 'TEXT', 8, lay, 10, f3(mx), 20, f3(my), 30, 0, 40, f3(2.5 * DXF_M_PER_MM), 1, dxfStr(str), 50, deg.toFixed(1), 7, DXF_STYLE, 72, 1, 11, f3(mx), 21, f3(my), 31, 0, 73, 2);
+      const r = deg * Math.PI / 180, off = at.dir == null ? 0 : 3.4 * DXF_M_PER_MM, mx = at.x - Math.sin(r) * off, my = at.y + Math.cos(r) * off - (at.dir == null && sp.kind === 'building' ? 3.5 * DXF_M_PER_MM : 0);
+      const [mx2, my2] = cadSpot ? [cadSpot.x, cadSpot.y - 3.5 * DXF_M_PER_MM] : [mx, my];   // у участка — под кадастровым номером   // над серединой: под ней — длины участков; у здания — под надписью «КН» в центре
+      ent(0, 'TEXT', 8, lay, 10, f3(mx2), 20, f3(my2), 30, 0, 40, f3(2.5 * DXF_M_PER_MM), 1, dxfStr(str), 50, deg.toFixed(1), 7, DXF_STYLE, 72, 1, 11, f3(mx2), 21, f3(my2), 31, 0, 73, 2);
     }
     if (NL) for (const t of NL.labels) ent(0, 'TEXT', 8, lay, 10, f3(t.x), 20, f3(t.y), 30, 0, 40, f3(t.h), 1, dxfStr(idxTxt), 50, t.deg.toFixed(1), 7, DXF_STYLE, 72, 1, 11, f3(t.x), 21, f3(t.y), 31, 0, 73, 2);
     if (sp.style === 'slope' && slopeToe(l.attr)) {                     // откос по двум линиям: подошва и штрихи — линиями (тот же расчёт, что на экране, в метрах)
@@ -11127,7 +11151,9 @@ function toDxf() {
         } } }
     if (sp.area && l.latlngs.length >= 3) { const V = l.latlngs.map(ll => { const [x, y] = xyz(ll); return { x: +x, y: +y }; }), c = areaCentroid(V); ent(0, 'TEXT', 8, useLayer('ТОПО_ПОДПИСИ'), 10, c.x.toFixed(3), 20, c.y.toFixed(3), 30, 0, 40, DXF_TEXT_M, 1, coverOf(l), 7, DXF_STYLE, 72, 4, 11, c.x.toFixed(3), 21, c.y.toFixed(3), 31, 0); }   // буква покрытия — в середине
     const label = [sp.kind === 'building' ? buildingLabel(sp, l) : '', NET_LINE_KINDS.has(sp.kind) ? netCaption(l) : l.caption, (l.attr && l.attr.caption) || ''].filter(Boolean).join(' ');
-    if (label) {                                                         // подпись — у середины самого длинного участка, вдоль него и чуть в стороне: не в точке колодца
+    const cadIn = sp.kind === 'cad' && label && lineRing(l).closed && l.latlngs.length >= 4;   // кадастровый номер участка — внутри контура, а не на стороне (там его режут разрезы деления)
+    if (cadIn && cadSpot) { const c = cadSpot; ent(0, 'TEXT', 8, useLayer('ТОПО_ПОДПИСИ'), 10, f3(c.x), 20, f3(c.y), 30, 0, 40, DXF_TEXT_M, 1, label, 50, 0, 7, DXF_STYLE, 72, 1, 11, f3(c.x), 21, f3(c.y), 31, 0, 73, 2); }
+    else if (label) {                                                    // подпись — у середины самого длинного участка, вдоль него и чуть в стороне: не в точке колодца
       const lay2 = useLayer('ТОПО_ПОДПИСИ'), P2 = l.latlngs.map(a => xyz(a, null).map(Number));
       let k = 1, best = -1; for (let i = 1; i < P2.length; i++) { const d = Math.hypot(P2[i][0] - P2[i - 1][0], P2[i][1] - P2[i - 1][1]); if (d > best) { best = d; k = i; } }
       const a = P2[k - 1], b = P2[k]; let deg = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI; if (deg > 90.001) deg -= 180; else if (deg <= -90) deg += 180;   // читается снизу или справа
@@ -11152,6 +11178,7 @@ function toDxf() {
   for (const { name, d } of ltypes.values())
     put(0, 'LTYPE', 2, name, 70, 0, 3, `Штрих ${d[0]} мм, пробел ${d[1]} мм на плане 1:${planScale}`, 72, 65, 73, 2, 40, f3((d[0] + d[1]) * DXF_M_PER_MM), 49, f3(d[0] * DXF_M_PER_MM), 49, f3(-d[1] * DXF_M_PER_MM));
   put(0, 'ENDTAB');
+  { const used = new Set(); for (let i = 0; i + 1 < E.length; i += 2) if (E[i] === '8') used.add(E[i + 1]); for (const n of [...layers.keys()]) if (!used.has(n)) layers.delete(n); }   // пустые слои (…_ОФОРМ без знаков) — не в таблицу: камеральщику меньше мусора
   put(0, 'TABLE', 2, 'LAYER', 70, layers.size + 1, 0, 'LAYER', 2, '0', 70, 0, 62, 7, 6, 'CONTINUOUS');
   for (const [name, color] of layers) put(0, 'LAYER', 2, name, 70, 0, 62, color, 6, 'CONTINUOUS');
   put(0, 'ENDTAB');
@@ -11736,7 +11763,7 @@ function toArmSheet() {
 const OUT_COLOR = '#e65100';
 const netKindOf = l => NET_KIND[l.type] || l.type;
 const isShutValve = p => { const s = POINTS[p.type] || {}; return !!(s.arm && s.shut); };
-const graphLine = l => isNetLine(l) && l.type !== 'sleeve' && l.latlngs.length >= 2;
+const graphLine = l => isNetLine(l) && l.type !== 'sleeve' && l.latlngs.length >= 2 && !['power', 'air', 'cable'].includes((LINES[l.type] || {}).kind) && (typeof LINE_GROUP_OF === 'undefined' || (LINE_GROUP_OF[l.type] || {}).id !== 'comm');   // задвижки — только у трубопроводов: у ЛЭП и связи «что закрыть» не бывает
 // ближайшее место на ломаной: номер отрезка, доля, расстояние, точка
 function projOn(c, v) {
   let best = null;
@@ -11751,7 +11778,8 @@ function outageFrom(kind, obj) {
     const v = obj.latlngs.map(a => sk42(a[0], a[1])), at = lineTap && lineTap.line === obj ? sk42(lineTap.ll.lat, lineTap.ll.lng) : null, q = at && projOn(at, v);
     return { line: obj, s: q && q.d < Math.max(30, metersPerPx() * 40) ? q.s : (v.length - 1) / 2 }; }
   if (isShutValve(obj) || /^w_/.test(obj.type)) return null;
-  const l = pipeLine(obj); if (!l || !graphLine(l)) return null;
+  if (!(POINTS[obj.type] || {}).arm && !(POINTS[obj.type] || {}).pipe && !(POINTS[obj.type] || {}).defect) return null;   // отметка или опора возле трубы — не место отключения (арматура и утечка — место)
+  const l = pipeLine(obj, graphLine); if (!l || !graphLine(l)) return null;
   return { line: l, s: projOn(sk42(obj.lat, obj.lng), l.latlngs.map(a => sk42(a[0], a[1]))).s, from: obj };
 }
 const atChain = (l, s) => { const i = Math.min(Math.floor(s), l.latlngs.length - 2), t = s - i, a = l.latlngs[i], b = l.latlngs[i + 1]; return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; };
@@ -11870,10 +11898,10 @@ function toDefectSheet() {
   return sheetJoin(rows);
 }
 // сеть, на которой стоит знак (в метрах, без экрана — годится и для выгрузки)
-function pipeLine(p) {
+function pipeLine(p, only) {                                            // only — какие линии подходят (для отключения — только трубопроводы: кабель рядом не мешает)
   const c = sk42(p.lat, p.lng);
   let best = null, bd = PIPE_SNAP_M;
-  for (const l of data.lines) { if (!isNetLine(l) || l.type === 'sleeve') continue;   // футляр совпадает с трубой — задвижка стоит на трубе
+  for (const l of data.lines) { if (!isNetLine(l) || l.type === 'sleeve' || (only && !only(l))) continue;   // футляр совпадает с трубой — задвижка стоит на трубе
     const v = l.latlngs.map(a => sk42(a[0], a[1]));
     for (let i = 1; i < v.length; i++) { const a = v[i - 1], b = v[i], dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((c.x - a.x) * dx + (c.y - a.y) * dy) / L2));
       const d = Math.hypot(a.x + t * dx - c.x, a.y + t * dy - c.y); if (d < bd) { bd = d; best = l; } } }
