@@ -2050,7 +2050,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 134;
+const APP_BUILD = 135;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -2912,6 +2912,7 @@ function frame(mayReuse) {                                            // mayReus
     const o = map.containerPointToLayerPoint([0, 0]), dx = drawnAt.origin.x - o.x, dy = drawnAt.origin.y - o.y;
     for (const b of drawnAt.txt || []) reserve({ x: b.x + dx, y: b.y + dy, w: b.w, h: b.h }, b.owner);
   } else { netTxt = []; try { drawLines(); } finally { if (drawnAt) drawnAt.txt = netTxt; netTxt = null; } }
+  if (typeof ctOn !== 'undefined' && ctOn && !reuse) { drawContours.inFrame = true; try { drawContours(); } catch (e) { console.warn('горизонтали', e); } finally { drawContours.inFrame = false; } }                                // горизонтали — после подписей: цифры на свободном месте, под подписями точек — разрыв
   if (typeof gridLayer !== 'undefined' && map.hasLayer(gridLayer)) gridLayer._draw();   // сетка — последней
 }
 
@@ -3358,7 +3359,17 @@ const NO_STATE = new Set(['building', 'fence', 'road', 'relief', 'veg', 'cad', '
 const NOTE_MM = 2.5;                                                   // высота букв подписи на плане, мм
 const isNote = l => (LINES[l.type] || {}).kind === 'note';
 function noteSize(line) { const v = Number((line.attr || {}).size); return v >= 1 && v <= 10 ? v : NOTE_MM; }
-function noteStr(line) { return String((line.attr || {}).text || line.caption || '').replace(/[\r\n]+/g, ' ').trim(); }
+function noteStr(line) { const a = line.attr || {}, xp = a.xyOf ? data.points.find(p => p.id === a.xyOf) : null; if (xp) return xyNoteText(xp); return String(a.text || line.caption || '').replace(/[\r\n]+/g, ' ').trim(); }   // выноска координат — по точке: сдвинули точку — цифры следом
+// текст выноски координат: «X 6181590,47 Y 7413346,04» (система плана, до сантиметра)
+function xyNoteText(p) { const c = sk42(p.lat, p.lng); return `X ${f2(c.x)} Y ${f2(c.y)}`; }
+// выноска X/Y от точки: линия-выноска на 8 мм плана к северо-востоку, текст — координаты точки (правится как любая выноска)
+const XY_LEADER_MM = 8;
+function xyLeader(p) {
+  const c = L.latLng(p.lat, p.lng), q = planeForward(c, XY_LEADER_MM * DXF_M_PER_MM, 45);   // по сетке плана — вверх-вправо
+  const line = { id: uid(), no: nextNo(data.lines), type: 'note_leader', latlngs: [[p.lat, p.lng], [q.lat, q.lng]], caption: '', count: 1, attr: { xyOf: p.id, text: xyNoteText(p) } };
+  data.lines.push(line); save(); redrawAll(); showCard('point', p);
+  toast(`Выноска координат у точки ${p.no || ''}: ${xyNoteText(p)} — сдвинуть надпись: «✎ Править» у выноски`);
+}
 // где и как стоит текст подписи (экранные точки pts): [{ x, y, deg, dy, str, anchor, w, size, italic, empty, box }]
 function noteLabels(line, pts) {
   const sp = LINES[line.type] || {}, out = [], str = noteStr(line), size = noteSize(line) * MM, hpx = size * TEXT_K;
@@ -3886,7 +3897,7 @@ function updateToObj() {
     html: `<svg viewBox="0 0 22 22" width="22" height="22" style="transform:rotate(${ang}deg)"><path d="M7 4l8 7-8 7" fill="none" stroke="#fff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 4l8 7-8 7" fill="none" stroke="${col}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>` }) }).addTo(toObjLayer);
 }
 map.on('zoomend', () => { if (selected) updateToObj(); });
-map.on('zoomend', () => { if (ctOn) drawContours(); });                  // толщины и цифры — в мм плана
+// горизонтали перерисовываются в frame() — после подписей точек и линий: их места заняты (толщины и цифры — в мм плана)
 async function shareGo(kind, obj) {
   const t = objTarget(kind, obj), s = coordText(t).s;
   const name = kind === 'point' ? pointLabel(obj) || (POINTS[obj.type] || POINTS.mark).name : (LINES[obj.type] || LINES.plain).name + (obj.no ? ' L' + obj.no : '');
@@ -4341,6 +4352,7 @@ function editNote(line, isNew, spec) {
     const t = String(v.text || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
     if (spec.style !== 'dim' && !t) { toast('Впишите текст'); return false; }
     line.attr = { ...a, text: t, size: noteSize({ attr: { size: v.size } }) }; line.caption = '';
+    if (a.xyOf && t !== noteStr({ attr: { xyOf: a.xyOf } })) delete line.attr.xyOf;   // выноска координат с ручным текстом — дальше просто подпись
     if (isNew) data.lines.push(line);
     save(); redrawAll(); showCard('line', line);
   }, isNew ? 'Готово' : 'Сохранить');
@@ -5099,8 +5111,8 @@ function helmertFit(pairs, withScale) {
 }
 let tfRows = [];                                                         // [{ no, X, Y }] — пока окно открыто
 function transformSheet() {
-  const zone0 = (() => { const p = data.points.find(q => isFinite(+q.lat)); return p ? sk42(p.lat, p.lng).zone : null; })();
-  if (zone0 == null) { toast('В плане нет точек'); return; }
+  const zone0 = (() => { const p = data.points.find(q => isFinite(+q.lat)); if (p) return sk42(p.lat, p.lng).zone; const l = data.lines.find(q => Array.isArray(q.latlngs) && q.latlngs.some(a => isFinite(+a[0]) && isFinite(+a[1]))); if (!l) return null; const a = l.latlngs.find(a => isFinite(+a[0]) && isFinite(+a[1])); return sk42(a[0], a[1]).zone; })();   // план из одних линий по кодам — зона по вершине
+  if (zone0 == null) { toast('В плане нет ни точек, ни линий'); return; }
   const def = gkDef(zone0), xy = (lat, lng) => { const [y, x] = proj4('WGS84', def, [lng, lat]); return { x, y }; };
   const withScale = !!pref('tfScale', false);
   const all = data.points.concat(vertexPts()), tol = 0.1 * planScale / 1000;   // допуск невязки — 0,1 мм на плане (5 см на 1:500)
@@ -5109,7 +5121,7 @@ function transformSheet() {
   const fit = pairs.length ? helmertFit(pairs, withScale) : null;
   const spread = pairs.length >= 2 ? Math.max(...pairs.flatMap(a => pairs.map(b => Math.hypot(a.X - b.X, a.Y - b.Y)))) : 0;   // общие точки рядом — поворот ненадёжен
   showSheet(`<div class="sh-head"><b>Пересчёт по общим точкам</b><button class="x" data-close>×</button></div><div class="form">
-    <div class="hint" style="margin:2px 0 8px">Для каждой общей точки — номер точки плана и её координаты из каталога (${esc(planeName())}). Одна точка — только сдвиг, две и больше — сдвиг и поворот; невязки видны до применения. Отметки не меняются.</div>
+    <div class="hint" style="margin:2px 0 8px">Для каждой общей точки — номер точки плана (или вершины линии из съёмки по кодам) и её координаты из каталога (${esc(planeName())}). Одна точка — только сдвиг, две и больше — сдвиг и поворот; невязки видны до применения. Отметки не меняются.</div>
     <div class="row2"><div><label for="tfNo">№ точки плана</label><input id="tfNo" inputmode="numeric" autocomplete="off" placeholder="12"></div><div><label>&nbsp;</label><button type="button" class="btn" id="tfAdd" style="width:100%">＋ Добавить</button></div></div>
     <div class="row2"><div><label for="tfX">X каталога</label><input id="tfX" inputmode="decimal" autocomplete="off" placeholder="6181590,47"></div><div><label for="tfY">Y каталога</label><input id="tfY" inputmode="decimal" autocomplete="off" placeholder="7413346,04"></div></div>
     <div class="list" style="margin-top:8px">${tfRows.map((r, i) => { const pr = pairs.find(q => q.r === r), rr = pr && fit ? fit.res[pairs.indexOf(pr)] : null;
@@ -5877,7 +5889,8 @@ const CT_STRUCT = new Set(['sl_low', 'sl_high', 'sl_strong', 'wall_v', 'wall_inc
 const CT_BREAK = new Set(['cliff', 'wall_v', 'wall_inc', 'wall_wood']), CT_BREAK_MM = 2.7;   // через обрыв и стенку горизонталь не проводят — обрывается у знака
 const CT_BEND = 0.5, CT_SMOOTH_M = 0.5, CT_W_MM = 0.13, CT_WT_MM = 0.23, CT_LBL_MM = 2.0, CT_TICK_MM = 1.0, CT_LBL_EVERY_MM = 150;   // толщины по ГКИНП (0,12–0,15 и 0,2–0,25), цифры, бергштрих, подписи — через ~15 см плана
 let ctOn = !!pref('ctOn', false), ctCache = null, ctLayer = null, ctTimer = 0;
-const ctSoon = () => { clearTimeout(ctTimer); ctTimer = setTimeout(drawContours, 2000); };   // после правки плана — перестроить, но не на каждое касание
+const ctSoon = () => { clearTimeout(ctTimer); ctTimer = setTimeout(() => { ctWant = true; drawContours(); }, 2000); };   // ctWant — в следующем кадре пересчитать (иначе кадр берёт готовые)
+let ctWant = true;   // после правки плана — перестроить, но не на каждое касание
 const ctStep = () => { const v = Number(pref('ctStep', 0.5)); return CT_STEPS.includes(v) ? v : 0.5; };
 const ctThickN = () => { const v = Number(pref('ctThick', 0)); return Number.isInteger(v) && v >= 2 && v <= 10 ? v : CT_THICK_DEF[ctStep()]; };
 const ctMaxEdge = () => { const v = Number(pref('ctMaxEdge', 25)); return v >= 5 && v <= 500 ? v : 25; };   // пикеты на 1:500 — через 15–20 м; длиннее — «белое пятно»
@@ -6023,6 +6036,12 @@ function ctSlide(m, ok) {
   }
   return null;
 }
+// подписи горизонталей по очереди: занято — ищем свободное место вдоль той же линии (ctSlide); поставленная занимает место для следующих; не нашлось — без подписи
+function ctPlaceLbl(marks, free, take) {
+  const out = [];
+  for (const m0 of marks) { const m = free(m0) ? m0 : ctSlide(m0, free); if (!m) continue; out.push(m); take(m); }
+  return out;
+}
 // разрыв горизонтали под подписью: часть линии от s0 до s1 (с зазором) убирается
 function ctCut(L, cuts, gap) {
   const pts = L.pts, d = [0]; for (let i = 1; i < pts.length; i++) d.push(d[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
@@ -6038,25 +6057,34 @@ function ctResult() {
   const R = ctBuild(); R.marks = R.lines.length ? ctMarks(R) : { lbl: [], ticks: [] };
   ctCache = { sig, R }; return R;
 }
-// на экране: линии — свой слой под знаками, подписи — повёрнутые цифры с разрывом линии
+// на экране: линии — свой слой под знаками, подписи — повёрнутые цифры с разрывом линии; подпись — только на свободном месте, под подписями точек и знаками горизонталь прерывается (как в DXF)
 function drawContours() {
   if (ctLayer) { ctLayer.remove(); ctLayer = null; }
   if (!ctOn) return;
-  let R; try { R = ctResult(); } catch (e) { console.warn('горизонтали', e); return; }
+  if (!drawContours.inFrame) { frameSoon(false); return; }   // вне кадра места подписей устарели — перерисовать кадром
+  let R; try { R = ctCache && !ctWant ? ctCache.R : ctResult(); ctWant = false; } catch (e) { console.warn('горизонтали', e); return; }   // правка плана — пересчёт через ctSoon, кадр не ждёт триангуляцию
   if (R.zone == null || (!R.lines.length && !R.holes.length)) return;   // горизонталей нет, а редкие места есть — их всё равно показать
   ctLayer = L.layerGroup().addTo(map);
   if (!R.llc) R.llc = new Map();
   const toLL = q => { let v = R.llc.get(q); if (!v) { v = fromSk42(q.x + R.o.x, q.y + R.o.y, R.zone); if (typeof q === 'object') R.llc.set(q, v); } return v; }, w = Math.max(0.6, CT_W_MM * MM), wt = Math.max(1, CT_WT_MM * MM), gap = 0.6 * DXF_M_PER_MM;
-  const byLine = new Map(); for (const m of R.marks.lbl) { if (!byLine.has(m.line)) byLine.set(m.line, []); byLine.get(m.line).push(m); }
-  for (const Ln of R.lines) for (const part of byLine.has(Ln) ? ctCut(Ln, byLine.get(Ln), gap) : [Ln.pts])
-    L.polyline(part.map(toLL), { color: REL_HEX, weight: Ln.thick ? wt : w, interactive: false, className: 'ct' }).addTo(ctLayer);
+  const fs = Math.max(8, CT_LBL_MM * MM * 1.35), px = q => map.latLngToContainerPoint(toLL(q)), degOf = m => { let deg = -m.ang * 180 / Math.PI; if (!m.up) deg += 180; return ((deg % 360) + 360) % 360; };   // на экране — по часовой от востока; верх цифр — к подъёму
+  const boxOf = m => textBox(px(m), degOf(m), 0, textWidth(m.txt, fs) + 4, fs + 2);
+  const lbls = ctPlaceLbl(R.marks.lbl, m => labelsAll || !hits(boxOf(m)), m => reserve(boxOf(m), 'ct'));
+  const ptIds = new Set(pointMarkers.map(q => q.p.id)), pad = 1, CELL = 64, grid = new Map();
+  const rects = occupied.filter(o => typeof o.owner === 'string' && ((ptIds.has(o.owner) && o.w >= SYM_R) || /^(lbl|note):/.test(o.owner))).concat((drawnAt && drawnAt.txt) || []).map(o => ({ x0: o.x - pad, y0: o.y - pad, x1: o.x + o.w + pad, y1: o.y + o.h + pad }));   // знаки (без стрелок проводов), подписи точек и сетей, свои подписи — горизонталь под ними прерывается
+  rects.forEach((r, k) => { for (let i = Math.floor(r.x0 / CELL); i <= Math.floor(r.x1 / CELL); i++) for (let j = Math.floor(r.y0 / CELL); j <= Math.floor(r.y1 / CELL); j++) { const key = i * 100003 + j; if (!grid.has(key)) grid.set(key, []); grid.get(key).push(k); } });
+  const nearRects = xy => { const got = new Set(); for (let n = 1; n < xy.length; n++) { const a = xy[n - 1], b = xy[n]; for (let i = Math.floor(Math.min(a[0], b[0]) / CELL); i <= Math.floor(Math.max(a[0], b[0]) / CELL); i++) for (let j = Math.floor(Math.min(a[1], b[1]) / CELL); j <= Math.floor(Math.max(a[1], b[1]) / CELL); j++) for (const k of grid.get(i * 100003 + j) || []) got.add(k); } return [...got].map(k => rects[k]); };   // только прямоугольники у самих отрезков, а не у всей рамки линии
+  const byLine = new Map(); for (const m of lbls) { if (!byLine.has(m.line)) byLine.set(m.line, []); byLine.get(m.line).push(m); }
+  for (const Ln of R.lines) for (const part of byLine.has(Ln) ? ctCut(Ln, byLine.get(Ln), gap) : [Ln.pts]) {
+    if (part.length < 2) continue;
+    const xy = part.map(q => { const c = px(q); return [c.x, c.y]; }), near = nearRects(xy);
+    for (const seg of near.length ? ctClipOut(xy, near) : [null])
+      L.polyline(seg ? seg.map(c => map.containerPointToLatLng(c)) : part.map(toLL), { color: REL_HEX, weight: Ln.thick ? wt : w, interactive: false, className: 'ct' }).addTo(ctLayer);
+  }
   for (const t of R.marks.ticks) L.polyline([toLL(t), toLL({ x: t.x2, y: t.y2 })], { color: REL_HEX, weight: w, interactive: false }).addTo(ctLayer);
   for (const h of R.holes) L.polygon(h.map(toLL), { color: '#c62828', weight: 1, dashArray: '4 4', fillColor: '#c62828', fillOpacity: 0.08, interactive: false }).addTo(ctLayer);   // редко снято — доснять
-  const fs = Math.max(8, CT_LBL_MM * MM * 1.35);
-  for (const m of R.marks.lbl) {
-    let deg = -m.ang * 180 / Math.PI;                                    // на экране — по часовой от востока
-    if (!m.up) deg += 180;                                               // верх цифр — к подъёму
-    deg = ((deg % 360) + 360) % 360;
+  for (const m of lbls) {
+    const deg = degOf(m);
     L.marker(toLL(m), { interactive: false, icon: L.divIcon({ className: 'ctl', iconSize: [0, 0], html: `<span style="transform:translate(-50%,-50%) rotate(${deg.toFixed(1)}deg);font-size:${fs.toFixed(1)}px">${esc(m.txt)}</span>` }) }).addTo(ctLayer);
   }
 }
@@ -6078,7 +6106,7 @@ function contourSheet() {
   $('ctSm').onchange = () => { setPref('ctSmooth', $('ctSm').value === '1'); contourSheet(); };
   $('ctMax').onchange = () => { const v = parseNum($('ctMax').value); if (v >= 5 && v <= 500) setPref('ctMaxEdge', v); else toast('От 5 до 500 м'); contourSheet(); };
   $('ctOff').onclick = () => { ctOn = false; setPref('ctOn', false); drawContours(); closeSheet(); };
-  $('ctGo').onclick = () => { ctOn = true; setPref('ctOn', true); ctCache = null; drawContours(); closeSheet(); const n = ctResult().lines.length; const hl = ctResult().holes.length; toast(n ? `Горизонталей: ${n}${hl ? ', редко снятых мест: ' + hl : ''}` : hl ? `Горизонтали не получились: точки сняты реже ${ctMaxEdge()} м — места показаны красным` : 'Горизонтали не получились: перепад меньше сечения или мало точек'); };
+  $('ctGo').onclick = () => { ctOn = true; setPref('ctOn', true); ctCache = null; ctWant = true; drawContours(); closeSheet(); const n = ctResult().lines.length; const hl = ctResult().holes.length; toast(n ? `Горизонталей: ${n}${hl ? ', редко снятых мест: ' + hl : ''}` : hl ? `Горизонтали не получились: точки сняты реже ${ctMaxEdge()} м — места показаны красным` : 'Горизонтали не получились: перепад меньше сечения или мало точек'); };
 }
 function ctClipOut(pts, rects) {
   let parts = [pts];
@@ -6111,9 +6139,7 @@ function ctDxf(ent, useLayer, xyz) {
   const lyN = useLayer('ГОРИЗОНТАЛИ', 'relief'), lyT = useLayer('ГОРИЗОНТАЛИ_УТОЛЩ', 'relief'), lyL = useLayer('ГОРИЗОНТАЛИ_ПОДПИСИ', 'relief'), gap = 0.6 * DXF_M_PER_MM;
   const P = q => { const ll = fromSk42(q.x + R.o.x, q.y + R.o.y, R.zone); return xyz([ll.lat, ll.lng], null); };
   const busy = dxfLbl.concat(dxfBoxes), okLbl = m => { const [x, y] = P(m).map(Number), r = m.w / 2 + 0.5 * DXF_M_PER_MM; return !busy.some(b => x + r > b.x0 && x - r < b.x1 && y + r > b.y0 && y - r < b.y1); };
-  const lbls = [];
-  for (const m0 of R.marks.lbl) { const m = okLbl(m0) ? m0 : ctSlide(m0, okLbl); if (!m) continue; lbls.push(m);
-    const [x, y] = P(m).map(Number), r = m.w / 2 + 0.5 * DXF_M_PER_MM; busy.push({ x0: x - r, y0: y - r, x1: x + r, y1: y + r }); }   // поставленная — тоже занята
+  const lbls = ctPlaceLbl(R.marks.lbl, okLbl, m => { const [x, y] = P(m).map(Number), r = m.w / 2 + 0.5 * DXF_M_PER_MM; busy.push({ x0: x - r, y0: y - r, x1: x + r, y1: y + r }); });   // поставленная — тоже занята
   const byLine = new Map(); for (const m of lbls) { if (!byLine.has(m.line)) byLine.set(m.line, []); byLine.get(m.line).push(m); }
   const pad = 0.3 * DXF_M_PER_MM, rects = dxfLbl.concat(dxfBoxes).map(r => ({ x0: r.x0 - pad, y0: r.y0 - pad, x1: r.x1 + pad, y1: r.y1 + pad }));   // подписи точек — горизонталь под ними прерывается
   for (const Ln of R.lines) for (const part of byLine.has(Ln) ? ctCut(Ln, byLine.get(Ln), gap) : [Ln.pts]) {
@@ -7161,13 +7187,13 @@ function buildMenu(kind, obj) {
     openList('Построения · колодец', [{ id: 'out', text: '⟶ Выпуски: трубы от колодца по направлению и длине' }, { id: 'rot', text: '↻ Повернуть знак (пальцем или по линии)' }, { id: 'move', text: '⇲ Сдвинуть или копировать' }, { id: 'pk', text: (obj.attr || {}).pk ? '✕ Убрать подпись пикет-смещения' : 'ПК Подпись «пикет-смещение» от трассы' }], a => a === 'pk' ? pointPkToggle(obj) : a === 'rot' ? rotateSheet(obj) : a === 'out' ? outletForm(obj) : moveForm('point', obj));
     return;
   }
-  if (kind === 'point') { openList('Построения · знак', [{ id: 'rot', text: '↻ Повернуть знак (пальцем или по линии рядом)' }, { id: 'move', text: '⇲ Сдвинуть или копировать' }, ...((POINTS[obj.type] || {}).frac ? [] : [{ id: 'pk', text: (obj.attr || {}).pk ? '✕ Убрать подпись пикет-смещения' : 'ПК Подпись «пикет-смещение» от трассы' }])], a => a === 'pk' ? pointPkToggle(obj) : a === 'rot' ? rotateSheet(obj) : moveForm('point', obj)); return; }
+  if (kind === 'point') { openList('Построения · знак', [{ id: 'rot', text: '↻ Повернуть знак (пальцем или по линии рядом)' }, { id: 'move', text: '⇲ Сдвинуть или копировать' }, ...((POINTS[obj.type] || {}).frac ? [] : [{ id: 'pk', text: (obj.attr || {}).pk ? '✕ Убрать подпись пикет-смещения' : 'ПК Подпись «пикет-смещение» от трассы' }]), { id: 'xy', text: '↗ Выноска с координатами X / Y' }, { id: 'promer', text: '📏 Ограда или дом по промерам от этой точки' }], a => a === 'promer' ? pointPromer(obj) : a === 'xy' ? xyLeader(obj) : a === 'pk' ? pointPkToggle(obj) : a === 'rot' ? rotateSheet(obj) : moveForm('point', obj)); return; }
   const closed = !!(LINES[obj.type] || {}).closed;
   if (obj.latlngs.length < (closed ? 3 : 2)) { toast('У линии слишком мало вершин'); return; }
   const sp0 = LINES[obj.type] || {}, isSlope = sp0.style === 'slope', isFence = sp0.kind === 'fence';
   const items = [{ id: 'seglen', text: (obj.attr || {}).segLen ? '📏 Убрать подписи длин участков' : '📏 Подписать длины участков (на плане и в DXF)' }, ...(isSlope ? [{ id: 'toe', text: slopeToe(obj.attr) ? '⟂ Подошва — по другой линии (заменить)' : '⟂ Подошва — по другой линии (откос по двум линиям)' }, ...(slopeToe(obj.attr) ? [{ id: 'toeflip', text: '⇅ Бровку и подошву — поменять местами' }, { id: 'toeoff', text: '✕ Убрать подошву (штрихи — по заложению)' }] : [])] : []),
     ...(isFence ? [{ id: 'fflip', text: '⇆ Знак ограды — на другую сторону' }] : []),
-    { id: 'par', text: '∥ Параллельная линия на расстоянии' }, { id: 'pkpt', text: '📍 Точка на пикете и смещении (для выноса)' },
+    { id: 'par', text: '∥ Параллельная линия на расстоянии (и со сдвигом по высоте)' }, { id: 'vsign', text: '⊙ Знак в каждой вершине (столбы, опоры)' }, { id: 'pkpt', text: '📍 Точка на пикете и смещении (для выноса)' },
     ...(closed ? [] : [{ id: 'ext', text: '⟷ Продлить или обрезать до другой линии' }, { id: 'split', text: '✂ Разрезать в крестике' }, { id: 'join', text: '⊕ Соединить с другой линией' }]),
     { id: 'rev', text: '⇄ Развернуть направление' }, { id: 'move', text: '⇲ Сдвинуть или копировать' },
     { id: 'rot', text: '⟳ Повернуть на угол' }, { id: 'mir', text: '⇋ Зеркально отразить' },
@@ -7179,6 +7205,7 @@ function buildMenu(kind, obj) {
     if (a === 'toeoff') { const { toe, ...rest } = obj.attr || {}; obj.attr = rest; save(); redrawAll(); showCard('line', obj); }
     if (a === 'fflip') { obj.attr = { ...(obj.attr || {}), flip: !(obj.attr || {}).flip }; save(); redrawAll(); showCard('line', obj); toast('Засечки и столбики — на другой стороне'); }
     if (a === 'par') parallelForm(obj);
+    if (a === 'vsign') openPicker('point', id => vertexSigns(obj, id));
     if (a === 'pkpt') pkPointForm(obj);
     if (a === 'ext') chooseLine('Коснитесь линии, до которой продлить или обрезать L' + (obj.no || ''), t => extendLine(obj, t));
     if (a === 'split') splitLine(obj);
@@ -7201,14 +7228,33 @@ function lineLike(src, latlngs, sameType) {
   if (out.type === GENERIC.line && !out.color) out.color = pref('color', VIS_COLOR);
   return out;
 }
+// знак в каждой вершине линии: столбы ограды, опоры по трассе; где точка уже стоит (ближе 5 см) — не дублируем; отметка — с вершины
+const VSIGN_NEAR_M = 0.05;
+function vertexSigns(line, type) {
+  const V = (LINES[line.type] || {}).closed && line.latlngs.length > 2 && L.latLng(line.latlngs[0]).distanceTo(L.latLng(line.latlngs[line.latlngs.length - 1])) < 1e-3 ? line.latlngs.slice(0, -1) : line.latlngs;
+  const add = [], taken = data.points.concat(vertexPts());
+  let no = nextNo(taken);
+  V.forEach((a, i) => {
+    if (!(isFinite(+a[0]) && isFinite(+a[1]))) return;
+    const ll = L.latLng(a[0], a[1]); if (data.points.some(p => L.latLng(p.lat, p.lng).distanceTo(ll) < VSIGN_NEAR_M) || add.some(p => L.latLng(p.lat, p.lng).distanceTo(ll) < VSIGN_NEAR_M)) return;
+    const z = line.hs && line.hs[i], pt = { id: uid(), no: no++, type, lat: +a[0], lng: +a[1], name: '', how: 'vertex', made: new Date().toISOString() };
+    if (z && hasH(z.h)) { pt.h = Number(z.h); if (z.src) pt.hSrc = z.src; }
+    add.push(pt);
+  });
+  if (!add.length) { toast('В вершинах уже стоят точки'); return; }
+  data.points.push(...add); save(); redrawAll(); showCard('line', line);
+  toast(`«${(POINTS[type] || {}).name || type}»: ${add.length} ${plural(add.length, 'знак', 'знака', 'знаков')} в вершинах L${line.no || ''}${V.length - add.length ? `, пропущено (уже есть точка): ${V.length - add.length}` : ''} — кнопка ↶ вернёт`);
+}
 function parallelForm(line) {
   openForm('Параллельная линия', [
     { key: 'd', label: 'Расстояние на местности, м', type: 'number', placeholder: '2.50', half: true },
     { key: 'side', label: 'С какой стороны', type: 'select', value: 'cross', options: [['cross', 'где крестик'], ['right', 'справа по ходу'], ['left', 'слева по ходу']], half: true },
-    { key: 'type', label: 'Знак новой линии', type: 'select', value: 'same', options: [['same', 'тот же: ' + ((LINES[line.type] || {}).name || '')], ['plain', 'простая линия (знак — потом)']] }
+    { key: 'type', label: 'Знак новой линии', type: 'select', value: 'same', options: [['same', 'тот же: ' + ((LINES[line.type] || {}).name || '')], ['plain', 'простая линия (знак — потом)']] },
+    ...(lineZs(line) ? [{ key: 'dh', label: 'Сдвиг по высоте, м', type: 'number', placeholder: '-1.20', hint: 'Бровка → подошва: отметки вершин новой линии = отметки этой ± сдвиг. Пусто — без отметок.' }] : [])
   ], v => {
-    const d = parseNum(v.d);
+    const d = parseNum(v.d), dh = v.dh == null || String(v.dh).trim() === '' ? null : parseNum(v.dh);
     if (v.d === '' || !(d > 0) || d > 1000) { toast('Расстояние — число в метрах, например 2,50'); return false; }
+    if (dh != null && !(isFinite(dh) && Math.abs(dh) <= 100)) { toast('Сдвиг по высоте — число в метрах, например −1,20'); return false; }
     const closed = !!(LINES[line.type] || {}).closed, { zone, P } = lineXY(line.latlngs);
     let s = v.side === 'left' ? -1 : 1;
     if (v.side === 'cross') {                                           // сторона — по ближайшему к крестику отрезку
@@ -7219,8 +7265,9 @@ function parallelForm(line) {
     }
     const k = gkScale(L.latLng(line.latlngs[0])), out = lineLike(line, xyLL(offsetXY(P, s * d * k, closed), zone), v.type === 'same');
     out.built = 'par';
+    if (dh != null && Array.isArray(line.hs) && out.latlngs.length === line.latlngs.length) out.hs = line.hs.map(z => z && hasH(z.h) ? { h: +(Number(z.h) + dh).toFixed(3) } : null);   // отметки — со сдвигом (вершины те же по счёту)
     data.lines.push(out); save(); redrawAll(); showCard('line', out);
-    toast(`Параллельная L${out.no} в ${mText(d, 2)} м ${s > 0 ? 'справа' : 'слева'} — кнопка ↶ слева вернёт`);
+    toast(`Параллельная L${out.no} в ${mText(d, 2)} м ${s > 0 ? 'справа' : 'слева'}${out.hs ? `, отметки ${dh >= 0 ? '+' : '−'}${mText(Math.abs(dh), 2)} м` : ''} — кнопка ↶ слева вернёт`);
   }, 'Построить');
 }
 function closestOnSeg(a, b, c) { const dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((c.x - a.x) * dx + (c.y - a.y) * dy) / (dx * dx + dy * dy || 1))); return { x: a.x + t * dx, y: a.y + t * dy, t }; }
@@ -7690,6 +7737,14 @@ function promerSpread(P, from) {
 // «Промеры» (обход по сторонам, как в полевых программах): от последней вершины — длина на местности и поворот.
 // Дом по рулетке: два угла («По GPS», «Измерить», привязка) → дальше только длины, поворот 90° вправо или влево
 const PROMER_AUTO_M = 0.10, PROMER_MAX_F_M = 1.0, PROMER_MAX_LEN_M = 1000;   // до 10 см невязка раскидывается сама; больше 1 м — это незамкнутый контур, а не невязка
+// ограда или дом по промерам от снятого пикета: первый угол — эта точка (с отметкой), дальше — второй пикет касанием (привязка) или длины по рулетке
+function pointPromer(p) {
+  openPicker('line', id => {
+    const z = hasH(p.h) ? { h: Number(p.h), src: p.hSrc } : null;
+    hideCard(); setMode({ kind: 'line', type: id, latlngs: [[p.lat, p.lng]], hs: [z] }); map.panTo([p.lat, p.lng], { animate: false });
+    promerSheet(); toast(`Первый угол — точка ${p.no || ''}. Второй снятый пикет — касанием (привязка), остальное — промерами`);
+  });
+}
 function promerSheet() {
   if (!mode || mode.kind !== 'line') return;
   const V = mode.latlngs, n = V.length, closed = !!(LINES[mode.type] || {}).closed;
@@ -7804,6 +7859,7 @@ function showSheet(html) {
 function closeSheet() { $('sheet').style.display = 'none'; syncVolKeys(); }
 // подсказка, показанная до окна или пока окно меняет высоту (вкладки), — всегда над окном, а не поверх его заголовка
 if (window.ResizeObserver) new ResizeObserver(() => { const t = $('toast'); if (t.style.display !== 'block') return;
+  if (t.style.bottom === 'auto') return;                                // подсказка уже под верхней строкой (не закрывать крестик) — снизу её не тянуть, иначе растянется на пол-экрана
   if ($('sheet').style.display === 'block' && !document.body.classList.contains('wide')) t.style.bottom = $('sheetPanel').offsetHeight + 10 + 'px';   // окно сбоку (широкий экран) — подсказка остаётся внизу   // закрытое окно не трогаем: после closeSheet() часто сразу идёт новая подсказка
 }).observe($('sheetPanel'));
 // кнопка «Назад» Android (её передаёт MainActivity): закрыть верхнее окно, выйти из съёмки; на пустой карте — двойное нажатие сворачивает
@@ -9516,6 +9572,7 @@ function exportMenu() {
     { id: 'geojson', icon: '⇩', text: 'GeoJSON для QGIS (WGS-84)' },
     { id: 'mif', icon: '⇩', text: `MIF/MID для MapInfo и Панорамы (${planeName()})` },
     { id: 'pnezd', icon: '⇩', text: 'Точки для Civil 3D (PNEZD)' },
+    { id: 'vcsv', icon: '⇩', text: 'Вершины линий подряд — сквозная нумерация (вынос, контроллер)' },
     { id: 'kmz', icon: '⇩', text: 'KMZ с фото (Google Earth)' },
     { id: 'kml', icon: '⇩', text: 'KML без фото' },
     { header: 'Загрузить' },
@@ -9570,6 +9627,7 @@ function angApply(msg) {
 const MENU = {
   kml: () => download(`plan_${today()}.kml`, toKml(), 'application/vnd.google-earth.kml+xml'),
   csv: () => download(`points_${today()}.csv`, toCsv(), 'text/csv;charset=utf-8'),
+  vcsv: () => vertexCsvForm(),
   import: () => $('fileIn').click(),
   survimport: () => surveyImport(),
   transform: () => transformSheet(),
@@ -9612,7 +9670,7 @@ const MENU = {
   printplan: () => guardExport(printForm),
   dxf: () => guardExport(() => download(`plan_${today()}.dxf`, new Blob([toDxf()], { type: 'application/dxf' }), 'application/dxf')),
   txt: () => guardExport(catalogMenu),
-  pnezd: () => guardExport(() => download(`civil3d_PNEZD_${today()}.csv`, new Blob([toPnezd()], { type: 'text/csv' }), 'text/csv')),
+  pnezd: () => guardExport(() => { download(`civil3d_PNEZD_${today()}.csv`, new Blob([toPnezd()], { type: 'text/csv' }), 'text/csv'); if (toPnezd.changed) toast(`Civil 3D берёт только целые номера без повторов: у ${toPnezd.changed} ${plural(toPnezd.changed, 'точки', 'точек', 'точек')} номер в файле другой (повтор или буквы). Прежний номер — в описании («был № …»).`); }),
   screen: () => { const on = !pref('keepScreen', true); setPref('keepScreen', on); if (GNSS && GNSS.keepScreen) GNSS.keepScreen({ on }).catch(() => {}); toast(on ? 'Экран не будет гаснуть, пока открыт план' : 'Экран гаснет как обычно'); },
   ai: () => aiSettings(),
   receiver: () => rxSheet(),
@@ -11009,7 +11067,33 @@ function checkPlan() {
     !anchors.some(a => near(c, a)) && !netPts.some(o => o.l !== l && o.v.some((a, i) => i && onSeg(c, o.v[i - 1], a))))).map(x => ln(x.l));
   add('warn', 'Висящие концы сетей', dangling, 'Конец сети должен приходить в колодец, опору, ввод или на другую сеть');
   add('info', 'Нет ни одного контрольного измерения', P.length >= 20 && !P.some(p => p.ctrl && p.ctrl.length), 'Карточка точки → «✓ Контроль» на 5–10 % точек');
+  { const cl = closePairs(P, CLOSE_PT_M); add('warn', `Точки ближе ${cmText(CLOSE_PT_M)} друг к другу — сняты дважды?`, [...new Set(cl.flat())].map(pt), 'Одну из пары удалите или объедините; если это разные предметы — всё верно'); }
+  add('info', `Подписи точек не помещаются на листе 1:${planScale} — лягут друг на друга`, lblClashes(P).map(pt), 'В DXF раздвиньте подписи вручную или уберите лишние; на экране — «Подписи: все»');
   return out;
+}
+// пары точек ближе d (м, на плане): сетка с шагом d — сравниваются только соседние клетки
+const CLOSE_PT_M = 0.05;
+function closePairs(P, d) {
+  const g = new Map(), out = [], key = (i, j) => i + ',' + j;
+  for (const p of P) { if (!(isFinite(+p.lat) && isFinite(+p.lng))) continue; const c = sk42(p.lat, p.lng), i = Math.floor(c.x / d), j = Math.floor(c.y / d);
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const q of g.get(key(i + a, j + b)) || []) if (Math.hypot(q.c.x - c.x, q.c.y - c.y) < d) out.push([q.p, p]);
+    const k = key(i, j); if (!g.has(k)) g.set(k, []); g.get(k).push({ p, c }); }
+  return out;
+}
+// подписи точек на листе: номер, отметка, пикет — по четвертям вокруг знака, как в DXF; где все четыре заняты — подпись ляжет на соседнюю
+function lblClashes(P) {
+  const d0 = DXF_TEXT_M, placed = [], bad = [], cell = 40 * d0, g = new Map(), key = (i, j) => i + ',' + j;
+  const pts = P.filter(p => isFinite(+p.lat) && isFinite(+p.lng)).slice().sort((a, b) => labelRank(a) - labelRank(b));
+  for (const p of pts) {
+    const H = pointH(p), vis = [p.no || '', H == null ? '' : planNum(H, 2), (p.attr || {}).pk ? ((pointPk(p) || {}).text || '') : ''].map(String).filter(Boolean); if (!vis.length) continue;
+    const c = sk42(p.lat, p.lng), lw = Math.max(...vis.map(t => t.length)) * d0 * DXF_CHAR_W + 0.6 * d0, lh = vis.length * 1.2 * d0 + 0.4 * d0;
+    const i = Math.floor(c.x / cell), j = Math.floor(c.y / cell), nb = []; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) nb.push(...(g.get(key(i + a, j + b)) || []));
+    const rect = q => { const x0 = q.e ? c.y + 0.6 * d0 : c.y - lw, y0 = q.n ? c.x + 0.4 * d0 : c.x - lh; return { x0, y0, x1: x0 + lw, y1: y0 + lh }; };   // x — на север, y — на восток: прямоугольник в (восток, север)
+    const qs = [{ n: true, e: true }, { n: true, e: false }, { n: false, e: true }, { n: false, e: false }].map(rect), free = r => !nb.some(t => t.x0 < r.x1 && t.x1 > r.x0 && t.y0 < r.y1 && t.y1 > r.y0);
+    const r = qs.find(free); if (!r) bad.push(p);
+    const put = r || qs[0]; placed.push(put); const k = key(i, j); if (!g.has(k)) g.set(k, []); g.get(k).push(put);
+  }
+  return bad;
 }
 const LEVEL = { bad: ['✗', 'var(--red)'], warn: ['!', '#c77700'], info: ['i', 'var(--muted)'] };
 const objTitle = ({ kind, obj }) => kind === 'point' ? `№ ${obj.no || '—'} ${(POINTS[obj.type] || POINTS.mark).name}${obj.name ? ' ' + obj.name : ''}` : `L${obj.no || ''} ${(LINES[obj.type] || LINES.plain).name}`;
@@ -11112,9 +11196,9 @@ async function restoreBackup(b, photos) {
   };
   $('rsMerge').onclick = async () => {
     closeSheet();
-    const n = await putPhotos(add, photos), before = data.points.length + data.lines.length;
+    const nRe = typeof renumberAsk === 'function' ? await renumberAsk(add, 'new') : 0, n = await putPhotos(add, photos), before = data.points.length + data.lines.length;
     mergeObjects(add, 'new'); prefsBack(); save(); redrawAll(); MENU.fit();
-    toast(`Добавлено объектов: ${data.points.length + data.lines.length - before}` + (n ? `, фото ${n}` : ''));
+    toast(`Добавлено объектов: ${data.points.length + data.lines.length - before}` + (n ? `, фото ${n}` : '') + (nRe ? `, перенумеровано: ${nRe}` : ''));
   };
 }
 // место в телефоне: просим не очищать данные и предупреждаем, когда места мало
@@ -11208,6 +11292,24 @@ function toCsv() {
       ...hInfoCols(p.hInfo), ...ctrlCols(p.ctrl && p.ctrl[p.ctrl.length - 1]), ...polarCols(p.polar)]);
   }
   return csvJoin(rows, new Set([0, 1, 2, 3, 14, 15]));                // №, код, знак, подпись, примечание, фото — как есть (подпись «3.10» не число)
+}
+// вершины всех линий подряд со сквозной нумерацией от заданного номера: № ; X ; Y ; H ; код ; линия ; вершина — для выноса и контроллера (подписи и эскиз — не вершины съёмки)
+function toVertexCsv(start) {
+  const rows = [['№', 'X ' + planeName(), 'Y ' + planeName(), 'H', 'Код', 'Линия', 'Вершина', 'Знак']]; let no = start;
+  for (const l of data.lines) { const sp = LINES[l.type] || LINES.plain; if (sp.kind === 'note' || !Array.isArray(l.latlngs)) continue;
+    const V = sp.closed && l.latlngs.length > 2 && +l.latlngs[0][0] === +l.latlngs[l.latlngs.length - 1][0] && +l.latlngs[0][1] === +l.latlngs[l.latlngs.length - 1][1] ? l.latlngs.slice(0, -1) : l.latlngs;
+    V.forEach((a, i) => { if (!(isFinite(+a[0]) && isFinite(+a[1]))) return; const c = sk42(a[0], a[1]), z = l.hs && l.hs[i];
+      rows.push([no++, f3(c.x), f3(c.y), z && hasH(z.h) ? Number(z.h).toFixed(3) : '', codeOf(l.type), 'L' + (l.no || ''), i + 1, sp.name || l.type]); }); }
+  return { text: csvJoin(rows, new Set([4, 5, 7])), n: no - start };
+}
+function vertexCsvForm() {
+  const def = nextNo(data.points.concat(vertexPts()));
+  openForm('Вершины линий подряд', [{ key: 'start', label: 'Начать нумерацию с', type: 'number', value: def, hint: `По умолчанию — после последнего номера точек (${def}), чтобы не совпасть с ними. Порядок — как линии сняты, вершины по ходу.` }], v => {
+    const st = Number(String(v.start).trim());
+    if (!(Number.isInteger(st) && st >= 1 && st < 1e7)) { toast('Номер — целое число от 1'); return false; }
+    const r = toVertexCsv(st); if (!r.n) { toast('В плане нет линий с вершинами'); return false; }
+    download(`vershiny_${today()}.csv`, r.text, 'text/csv;charset=utf-8'); toast(`Вершин: ${r.n}, номера ${st}–${st + r.n - 1}`);
+  }, 'Выгрузить');
 }
 // точка, построенная по расстоянию и углу: исходные данные — чтобы в офисе можно было перепроверить построение
 const POLAR_BASE = { gps: 'от GPS', point: 'от точки', cross: 'от крестика', last: 'от последней точки' };
@@ -11782,9 +11884,10 @@ function codesMenu() {
 function toPnezd() {
   const out = [], used = new Set(data.points.map(p => Number(p.no)).filter(n => n > 0));
   let next = Math.max(0, ...used) + 1;
-  const num = n => { if (n > 0 && !used.has(-n)) { used.add(-n); return n; } while (used.has(next)) next++; used.add(next); return next++; };
+  toPnezd.changed = 0;
+  const num = n => { if (n > 0 && Number.isInteger(n) && !used.has(-n)) { used.add(-n); return n; } if (n !== 0) toPnezd.changed++; while (used.has(next)) next++; used.add(next); return next++; };   // 0 — вершина линии: номер ей даём всегда, это не «изменён»
   const row = (n, c, H, d) => out.push([n, f3(c.x), f3(c.y), H == null ? '' : Number(H).toFixed(3), field(d, ',')].join(','));
-  for (const p of data.points) row(num(Number(p.no)), sk42(p.lat, p.lng), pointH(p), [codeOf(p.type), p.name, pointNote(p)].filter(Boolean).join(' '));
+  for (const p of data.points) { const n = num(Number(p.no)); row(n, sk42(p.lat, p.lng), pointH(p), [codeOf(p.type), p.name, String(n) !== String(p.no) && p.no != null && p.no !== '' && Number(p.no) !== 0 ? 'был № ' + p.no : '', pointNote(p)].filter(Boolean).join(' ')); }   // номер заменён — прежний в описании
   for (const l of data.lines) { const sp = LINES[l.type] || LINES.plain, n = l.latlngs.length;
     if (sp.kind === 'note') continue;                                  // подписи и эскиз — не точки съёмки
     const fig = i => n < 2 ? '' : i === 0 ? 'B' : i === n - 1 ? (sp.closed ? 'CLS' : 'E') : '';
@@ -11912,6 +12015,32 @@ function sameFinder(key) {
   return o => o.id != null && ids.has(o.id) ? ids.get(o.id) : sigs.has(objSig(o)) ? sigs.get(objSig(o)) : -1;
 }
 const countDups = add => ['points', 'lines'].reduce((n, key) => { const find = sameFinder(key); return n + add[key].filter(o => find(o) >= 0).length; }, 0);
+// номера из второго плана, совпавшие с уже снятыми (точки и вершины линий по кодам): только у объектов, которые реально добавятся
+function noClashes(add, mode) {
+  const have = new Set([...data.points.map(p => String(p.no)), ...vertexPts().map(p => String(p.no))].filter(v => v && v !== 'undefined')), out = [];
+  for (const key of ['points', 'lines']) { const find = sameFinder(key);
+    for (const o of add[key]) { if (mode !== 'all' && find(o) >= 0) continue;
+      if (key === 'points') { if (o.no != null && have.has(String(o.no))) out.push({ o, no: o.no }); }
+      else if (Array.isArray(o.nos)) o.nos.forEach((no, i) => { if (no && have.has(String(no))) out.push({ o, i, no }); }); } }
+  return out;
+}
+// перенумеровать совпавшие: дальше последнего номера обоих планов; у точки прежний номер — в примечании («был № 15»)
+function renumberClashes(add, list) {
+  const nums = [...data.points, ...add.points].map(p => Number(p.no)).concat([...data.lines, ...add.lines].flatMap(l => Array.isArray(l.nos) ? l.nos.map(Number) : [])).filter(n => Number.isInteger(n) && n > 0);
+  let next = Math.max(0, ...nums) + 1; const map = [];
+  for (const c of list) { const no = next++;
+    if (c.i == null) { c.o.note = [c.o.note, 'был № ' + c.no].filter(Boolean).join('; '); c.o.no = no; }
+    else { c.o.nos = c.o.nos.slice(); c.o.nos[c.i] = no; }
+    map.push([c.no, no]); }
+  return map;
+}
+// перед слиянием: номера совпали — спросить и перенумеровать (иначе поиск и пересчёт по номеру возьмут первую)
+async function renumberAsk(add, mode) {
+  const list = noClashes(add, mode); if (!list.length) return 0;
+  const ex = list.slice(0, 4).map(c => '№ ' + esc(String(c.no))).join(', ') + (list.length > 4 ? '…' : '');
+  if (!(await ask(`${list.length} ${plural(list.length, 'номер', 'номера', 'номеров')} точек и вершин из файла совпали с уже снятыми (${ex}). Перенумеровать их после последнего номера? Прежний номер останется в примечании.`, 'Перенумеровать'))) return 0;
+  return renumberClashes(add, list).length;
+}
 // mode: 'new' — только новые, 'replace' — совпадающие заменить, 'all' — всё, совпадающие копиями
 function mergeObjects(add, mode) {
   for (const key of ['points', 'lines']) {
@@ -11930,9 +12059,9 @@ async function importObjects(add, photos, what) {
   const nDup = countDups(add), total = add.points.length + add.lines.length;
   if (!total) { toast('В файле нет знаков и линий'); return; }
   const done = async mode => {
-    const nPh = await putPhotos(add, photos);
+    const nRe = typeof renumberAsk === 'function' ? await renumberAsk(add, mode) : 0, nPh = await putPhotos(add, photos);
     mergeObjects(add, mode); save(); redrawAll(); MENU.fit();
-    toast(`${what}: знаков ${add.points.length}, линий ${add.lines.length}` + (nPh ? `, фото ${nPh}` : '') + (add.bad ? `, пропущено повреждённых: ${add.bad}` : '') + (nDup && mode === 'new' ? `, уже были на плане: ${nDup}` : ''));
+    toast(`${what}: знаков ${add.points.length}, линий ${add.lines.length}` + (nPh ? `, фото ${nPh}` : '') + (add.bad ? `, пропущено повреждённых: ${add.bad}` : '') + (nDup && mode === 'new' ? `, уже были на плане: ${nDup}` : '') + (nRe ? `, перенумеровано: ${nRe}` : ''));
   };
   if (!nDup) { await done('new'); return; }
   showSheet(`<div class="sh-head"><b>${esc(what)}</b><button class="x" data-close>×</button></div>
