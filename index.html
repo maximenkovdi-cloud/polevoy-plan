@@ -2053,7 +2053,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 141;
+const APP_BUILD = 142;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -3546,8 +3546,26 @@ function noteStr(line) { const a = line.attr || {}, xp = a.xyOf ? data.points.fi
 function xyNoteText(p) { const c = sk42(p.lat, p.lng); return `X ${f2(c.x)} Y ${f2(c.y)}`; }
 // выноска X/Y от точки: линия-выноска на 8 мм плана к северо-востоку, текст — координаты точки (правится как любая выноска)
 const XY_LEADER_MM = 8;
+// направление выноски X/Y: из четырёх диагоналей — первое, где текст на листе не пересекает линий и знаков (иначе — вверх-вправо)
+function xyLeaderDir(p, str) {
+  const zone = zoneOf(p.lng), o = planeXY(L.latLng(p.lat, p.lng), zone), mm = DXF_M_PER_MM, d = XY_LEADER_MM * mm, h = NOTE_MM * mm, w = String(str).length * h * DXF_CHAR_W * 0.85, R = d + w + 5 * mm;
+  const segs = [], pts = [];
+  for (const l of data.lines) { if (!Array.isArray(l.latlngs)) continue; const P = l.latlngs.map(a => planeXY(L.latLng(a), zone));
+    if (isNote(l)) { const e = P[P.length - 1]; if (e && Math.hypot(e.x - o.x, e.y - o.y) < R * 2) pts.push(e); continue; }   // текст чужой выноски — у её конца
+    for (let i = 1; i < P.length; i++) { const q = closestOnSeg(P[i - 1], P[i], o); if (Math.hypot(q.x - o.x, q.y - o.y) < R * 1.5) segs.push([P[i - 1], P[i]]); } }   // длинная ограда через место текста — тоже, хоть концы далеко
+  for (const q of data.points) { if (q === p) continue; const P = planeXY(L.latLng(q.lat, q.lng), zone); if (Math.hypot(P.x - o.x, P.y - o.y) < R) pts.push(P); }
+  for (const az of [45, 315, 135, 225]) {                              // x — север, y — восток
+    const a = az * Math.PI / 180, ex = o.x + Math.cos(a) * d, ey = o.y + Math.sin(a) * d, east = Math.sin(a) > 0;
+    const box = { x0: ex - 0.2 * h, x1: ex + 1.4 * h, y0: east ? ey : ey - w, y1: east ? ey + w : ey };   // текст — над концом выноски, в её сторону (в осях x-север, y-восток)
+    const hitSeg = segs.some(([u, v]) => segHitsBox({ x: u.y, y: u.x }, { x: v.y, y: v.x }, { x0: box.y0, x1: box.y1, y0: box.x0, y1: box.x1 }));
+    const hitPt = pts.some(P => P.x > box.x0 - h && P.x < box.x1 + h && P.y > box.y0 - h && P.y < box.y1 + h);
+    if (!hitSeg && !hitPt) return az;
+  }
+  return 45;
+}
 function xyLeader(p) {
-  const c = L.latLng(p.lat, p.lng), q = planeForward(c, XY_LEADER_MM * DXF_M_PER_MM, 45);   // по сетке плана — вверх-вправо
+  const c = L.latLng(p.lat, p.lng); let az = 45; try { az = xyLeaderDir(p, xyNoteText(p)); } catch (e) { az = 45; }
+  const q = planeForward(c, XY_LEADER_MM * DXF_M_PER_MM, az);   // по сетке плана; направление — где текст ничего не пересекает
   const line = { id: uid(), no: nextNo(data.lines), type: 'note_leader', latlngs: [[p.lat, p.lng], [q.lat, q.lng]], caption: '', count: 1, attr: { xyOf: p.id, text: xyNoteText(p) } };
   data.lines.push(line); save(); redrawAll(); showCard('point', p);
   toast(`Выноска координат у точки ${p.no || ''}: ${xyNoteText(p)} — сдвинуть надпись: «✎ Править» у выноски`);
@@ -7553,9 +7571,20 @@ function extendLine(line, target) {
   toast(`${r.end === 'end' ? 'Конец' : 'Начало'} L${line.no || ''} ${r.trim ? 'обрезан' : 'продлён'} на ${mText(r.move / gkScale(ll), 2)} м до L${target.no || ''} — ↶ вернёт`);
 }
 const SPLIT_SNAP_PX = 30;
+// сначала показать место разреза (крестик под карточкой не виден): карточку убрать, место — кольцом, спросить
 function splitLine(line) {
-  if (hasPk(line)) { toast('У трассы задан начальный ПК — разрез сбил бы пикетаж второй части. Сначала уберите ПК в «Изменить»'); return; }
+  if (hasPk(line)) { splitLine0(line); return; }                       // там — своё объяснение про ПК
   const c = map.latLngToContainerPoint(map.getCenter()), pts = line.latlngs.map(a => map.latLngToContainerPoint(a));
+  let best = null; for (let i = 1; i < pts.length; i++) { const q = closestOnSeg(pts[i - 1], pts[i], c), d = Math.hypot(q.x - c.x, q.y - c.y); if (!best || d < best.d) best = { q, d }; }
+  if (!best || best.d > SPLIT_SNAP_PX) { toast('Наведите крестик на линию — в место разреза'); return; }
+  hideCard();
+  let mk = null; try { mk = L.circleMarker(map.containerPointToLatLng([best.q.x, best.q.y]), { radius: 14, color: '#ff6d00', weight: 4, fill: false, interactive: false }).addTo(map); } catch (e) { /* подсветка не обязательна */ }
+  const at = map.containerPointToLatLng([best.q.x, best.q.y]);          // место запомнить: карта может сдвинуться, пока открыт вопрос (слежение за GPS)
+  ask(`Разрезать L${esc(String(line.no || ''))} в месте, отмеченном оранжевым кольцом?`, 'Разрезать').then(ok => { if (mk) mk.remove(); if (ok) splitLine0(line, at); else showCard('line', line); });
+}
+function splitLine0(line, at0) {
+  if (hasPk(line)) { toast('У трассы задан начальный ПК — разрез сбил бы пикетаж второй части. Сначала уберите ПК в «Изменить»'); return; }
+  const c = map.latLngToContainerPoint(at0 || map.getCenter()), pts = line.latlngs.map(a => map.latLngToContainerPoint(a));
   let best = null;
   for (let i = 1; i < pts.length; i++) { const q = closestOnSeg(pts[i - 1], pts[i], c), d = Math.hypot(q.x - c.x, q.y - c.y); if (!best || d < best.d) best = { i, t: q.t, d }; }
   if (!best || best.d > SPLIT_SNAP_PX) { toast('Наведите крестик на линию — в место разреза'); return; }
@@ -11066,7 +11095,7 @@ function toDxf() {
   // сущности — сначала, чтобы знать слои и блоки
   const E = [], ent = (...kv) => { for (let i = 0; i < kv.length; i += 2) E.push(String(kv[i]), kv[i] === 1 ? dxfStr(kv[i + 1]) : String(kv[i + 1]).replace(/[\r\n]+/g, ' ')); dxfTxtBox(kv); };
   dxfBoxes = []; dxfVtxBuild(); dxfLbl = []; if (typeof alongSides === 'function') try { alongMap = alongSides(data.points, data.lines, (a, b) => sk42(a, b), isAlongLine); } catch (e) { alongMap = null; }   // перевод строки в значении сломал бы файл
-  let cadSegs = null;                                                   // отрезки кадастровых линий в координатах DXF — для места номера участка
+  let cadSegs = null, allSegs = null;                                  // отрезки линий в координатах DXF — для мест подписей участка и площади                                                   // отрезки кадастровых линий в координатах DXF — для места номера участка
   const blocks = new Set(), blkType = new Map(), ltypes = new Map(), legP = new Map(), legL = new Map();
   let symO = null; const symPoles = [];                                 // начало мм-листа для знаков линий; опоры, уже нарисованные (ответвления — одна опора)
   const blkCopy = (pre, blk) => { const nb = (pre + blk).length <= 31 ? pre + blk : pre + blk.slice(0, 31 - pre.length - 6) + '_' + [...blk].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7).toString(36).slice(0, 5).toUpperCase(); blocks.add(nb); if (!blkType.has(nb)) blkType.set(nb, blkType.get(blk)); return nb; };   // тот же рисунок под другим именем: легенда, значок в надписи леса   // legP/legL — что было на плане: для легенды
@@ -11144,7 +11173,15 @@ function toDxf() {
       const RG3 = lineRing(l), at = sumLblAt(RG3.closed && V3.length > RG3.V.length ? V3.slice(0, RG3.V.length) : V3, RG3.closed && V3.length >= 3), str = sumLblText(l).replace('м²', 'кв.м');   // «²» нет в Windows-1251 — КРЕДО показал бы U+00B2
       let deg = at.dir == null ? 0 : at.dir * 180 / Math.PI; if (deg > 90.001) deg -= 180; else if (deg <= -90) deg += 180;
       const r = deg * Math.PI / 180, off = at.dir == null ? 0 : 3.4 * DXF_M_PER_MM, mx = at.x - Math.sin(r) * off, my = at.y + Math.cos(r) * off - (at.dir == null && sp.kind === 'building' ? 3.5 * DXF_M_PER_MM : 0);
-      const [mx2, my2] = cadSpot ? [cadSpot.x, cadSpot.y - 3.5 * DXF_M_PER_MM] : [mx, my];   // у участка — под кадастровым номером   // над серединой: под ней — длины участков; у здания — под надписью «КН» в центре
+      let [mx2, my2] = cadSpot ? [cadSpot.x, cadSpot.y - 3.5 * DXF_M_PER_MM] : [mx, my];
+      if (at.dir == null && !cadSpot) {                               // площадь внутри контура — место без линий (контур здания, соседние) и без подписей точек
+        if (!allSegs) { allSegs = []; for (const q of data.lines) if (Array.isArray(q.latlngs) && !isNote(q)) { const P = q.latlngs.map(ll => { const [x, y] = xyz(ll); return { x: +x, y: +y }; }); if ((LINES[q.type] || {}).closed && P.length > 2) P.push(P[0]); for (let i = 1; i < P.length; i++) allSegs.push([P[i - 1], P[i]]); } }
+        const tw3 = str.length * 2.5 * DXF_M_PER_MM * DXF_CHAR_W, th3 = 2.5 * DXF_M_PER_MM * 1.3, x0 = mx2, y0 = my2;
+        const free = q => { const r = { x0: q.x - tw3 / 2, y0: q.y - th3 / 2, x1: q.x + tw3 / 2, y1: q.y + th3 / 2 }; return !allSegs.some(([a, b]) => segHitsBox(a, b, r)) && !dxfLbl.some(t => t.x0 < r.x1 && t.x1 > r.x0 && t.y0 < r.y1 && t.y1 > r.y0); };
+        const cand = NEAR_SPOTS.map(([u, v]) => ({ x: x0 + u * tw3, y: y0 - v * th3 })), inside = q => inPoly(q.x, q.y, V3);
+        const q = cand.find(c2 => inside(c2) && free(c2)) || cand.find(free); if (q) { mx2 = q.x; my2 = q.y; }   // внутри контура — сначала; маленький дом — рядом
+        dxfLbl.push({ x0: mx2 - tw3 / 2, y0: my2 - th3 / 2, x1: mx2 + tw3 / 2, y1: my2 + th3 / 2 });   // занята — соседние подписи площади её обойдут
+      }   // у участка — под кадастровым номером   // над серединой: под ней — длины участков; у здания — под надписью «КН» в центре
       ent(0, 'TEXT', 8, lay, 10, f3(mx2), 20, f3(my2), 30, 0, 40, f3(2.5 * DXF_M_PER_MM), 1, dxfStr(str), 50, deg.toFixed(1), 7, DXF_STYLE, 72, 1, 11, f3(mx2), 21, f3(my2), 31, 0, 73, 2);
     }
     if (NL) for (const t of NL.labels) ent(0, 'TEXT', 8, lay, 10, f3(t.x), 20, f3(t.y), 30, 0, 40, f3(t.h), 1, dxfStr(idxTxt), 50, t.deg.toFixed(1), 7, DXF_STYLE, 72, 1, 11, f3(t.x), 21, f3(t.y), 31, 0, 73, 2);
