@@ -316,6 +316,8 @@
   .ctl span { position:absolute; left:0; top:0; white-space:nowrap; font-style:italic; font-family:var(--draft); color:var(--rel); line-height:1; text-shadow:0 0 2px var(--halo), 0 0 2px var(--halo), 0 0 3px var(--halo); pointer-events:none; }   /* цифры горизонталей */
   .sym .lbl.frac { display:flex; flex-direction:column; align-items:center; line-height:1.05; }
   .sym .lbl.frac .t { border-bottom:1px solid currentColor; padding:0 1px; font-style:italic; }
+  .sym .lbl.two { display:flex; flex-direction:column; align-items:flex-start; line-height:1.05; }
+  .sym .lbl.two i { font-style:italic; }
   .sym .lbl.frac .b { font-style:italic; }                                        /* места нет — подпись появится при приближении */
   .sym.sel svg { filter: drop-shadow(0 0 3px var(--accent)) drop-shadow(0 0 3px var(--accent)); }
   .sym.wait::after { content:''; position:absolute; left:50%; top:50%; width:30px; height:30px; margin:-15px 0 0 -15px; border:2px dashed #ef6c00; border-radius:50%; pointer-events:none; }
@@ -463,6 +465,42 @@ const P_S = 'stroke="currentColor" stroke-width="1.2" fill="none"';
 const P_WALL = '<path d="M21 1V23" stroke="currentColor" stroke-width="2"/>';
 const P_STEPS = [3, 4.6, 6.2].map(x => `<path d="M${x} 7.5V16.5" ${P_S}/>`).join('');
 const COVER_SVG = t => `<text x="12" y="17.5" font-size="${t.length > 1 ? 12 : 16}" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-style="italic" fill="currentColor">${t}</text>`;
+// Породы и характеристика древостоя (ГКИНП 02-049-86, п. 504, 523): порода — словом без сокращения, слева от знака; при смеси — две, господствующая сверху;
+// цифры — средняя высота / толщина ствола и расстояние между деревьями: «20/0,25 4». Высота — до метра (ниже метра — до десятых, п. 508)
+const TREE_SPECIES = ['берёза', 'осина', 'липа', 'клён', 'дуб', 'ясень', 'тополь', 'ива', 'вяз', 'ольха', 'рябина', 'черёмуха', 'каштан', 'сосна', 'ель', 'лиственница', 'пихта', 'кедр', 'туя', 'яблоня', 'груша', 'вишня', 'слива'];
+const TREE_SP_OPTS = [['', '—'], ...TREE_SPECIES.map(t => [t, t])];
+const TREE_CONIF = { сосна: 'tree_pine', кедр: 'tree_pine', ель: 'tree_fir', пихта: 'tree_fir', лиственница: 'tree_fir', туя: 'tree_fir' };
+// раскладка характеристики древостоя в строку, мм листа от середины, ось Y — вверх: породы | значок группы | высота над чертой толщина | расстояние
+// wOf(текст, высота мм) — ширина текста в мм. Нечего писать — null
+function forestLayout(a, wOf) {
+  const c = treeChar(a), A = a || {}, num = v => v === '' || v == null ? NaN : Number(String(v).replace(',', '.'));
+  const ht = num(A.ht), th = num(A.th), gap = num(A.gap);
+  const top = ht > 0 ? (ht >= 1 ? mText(Math.round(ht), 0) : mText(Math.round(ht * 10) / 10, 1)) : '', bot = th > 0 ? mText(th, 2) : '', gp = gap > 0 ? (gap >= 1 ? mText(Math.round(gap), 0) : mText(gap, 1)) : '';
+  if (!c.names.length && !top && !bot) return null;
+  const NH = 2.5, FH = 2.0, GH = 1.8, LH = 3.0, IW = 2.0, IH = 3.5, items = [];
+  let x = 0;
+  if (c.names.length) { const wn = Math.max(...c.names.map(t => wOf(t, NH)));
+    c.names.forEach((t, i) => items.push({ k: 't', s: t, x, y: (c.names.length - 1) / 2 * LH - i * LH, h: NH, mid: false }));
+    x += wn + 1.0;
+    const icons = [...new Set(c.names.map(t => TREE_CONIF[t] || 'tree_dec'))].slice(0, 2);   // смешанный — оба значка
+    icons.forEach(t => { items.push({ k: 'i', type: t, x: x + IW / 2, y: 0, h: IH }); x += IW + 0.6; });
+    x += 0.4; }
+  if (top || bot) { const wf = Math.max(top ? wOf(top, FH) : 0, bot ? wOf(bot, FH) : 0) + 0.6, cx = x + wf / 2;
+    if (top && bot) { items.push({ k: 't', s: top, x: cx, y: 1.45, h: FH, mid: true }, { k: 't', s: bot, x: cx, y: -1.45, h: FH, mid: true }, { k: 'b', x0: x, x1: x + wf, y: 0 }); }
+    else items.push({ k: 't', s: top || 'Ø' + bot, x: cx, y: 0, h: FH, mid: true });
+    x += wf + 0.5; }
+  if (gp) { items.push({ k: 't', s: gp, x, y: -1.2, h: GH, mid: false }); x += wOf(gp, GH); }
+  const W = x, H = Math.max(c.names.length * LH, IH, top && bot ? 5.4 : FH, gp ? 2 * (1.2 + GH / 2) + 0.2 : 0);   // цифра расстояния ниже середины — не за рамкой
+  for (const it of items) { if ('x0' in it) { it.x0 -= W / 2; it.x1 -= W / 2; } else it.x -= W / 2; }
+  return { items, w: W, h: H };
+}
+function treeChar(a) {
+  a = a || {};
+  const num = v => v === '' || v == null ? NaN : Number(String(v).replace(',', '.')), ht = num(a.ht), th = num(a.th), gap = num(a.gap);
+  const htT = ht > 0 ? (ht >= 1 ? mText(Math.round(ht), 0) : mText(Math.round(ht * 10) / 10, 1)) : '', thT = th > 0 ? mText(th, 2) : '', gapT = gap > 0 ? (gap >= 1 ? mText(Math.round(gap), 0) : mText(gap, 1)) : '';
+  const names = [a.sp1 || a.sp, a.sp2].map(t => String(t || '').trim()).filter(Boolean).filter((t, i, A) => A.indexOf(t) === i);
+  return { names, metric: [htT && thT ? htT + '/' + thT : htT || (thT ? 'Ø' + thT : ''), gapT].filter(Boolean).join(' ') };
+}
 const COVERS = [['А', 'А — асфальт, асфальтобетон'], ['Ц', 'Ц — цементобетон'], ['Б', 'Б — булыжник'], ['Бр', 'Бр — брусчатка'], ['Бм', 'Бм — битумоминеральная смесь'],
   ['Г', 'Г — гравий'], ['Щ', 'Щ — щебень'], ['К', 'К — камень колотый'], ['Шл', 'Шл — шлак'], ['Д', 'Д — дерево']];
 const ARM_S = 'stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"';
@@ -574,11 +612,11 @@ const POINT_GROUPS = [
   ]},
   // Рельеф — ГКИНП, табл. 77–79 (зн. 330, 342–344, 346): отметка высоты — точка 0,6 мм и отметка; у ямы, бугра, камня — глубина или высота
   { id: 'vegpt', title: 'Деревья, кусты', items: [
-    { id: 'tree_dec', name: 'Дерево лиственное', color: VEG, svg: `<path d="M12 21V14M8 14.5c-3 0-4-3-2-4.5-1-2.5 1.5-4.5 3.5-3.5C10 4 14 4 15 6.5c2.2-.6 3.8 1.6 3 3.5 2 1.6.6 4.5-2 4.5Z" ${P_S}/>` },
-    { id: 'tree_small', name: 'Дерево мелколиственное (берёза, тополь, ива)', color: VEG, svg: `<path d="M12 21V14M7 4h10l-3 10h-4Z" ${P_S}/>` },
-    { id: 'tree_fir', name: 'Дерево хвойное: ель, пихта', color: VEG, svg: `<path d="M12 21V3M12 6l-4 4M12 6l4 4M12 10l-5 5M12 10l5 5M12 14l-5.5 4M12 14l5.5 4" ${P_S}/>` },
-    { id: 'tree_pine', name: 'Дерево хвойное: сосна, кедр', color: VEG, svg: `<path d="M12 21V5M12 9 7 5M12 9l5-4M12 13 6 9M12 13l6-4M12 17l-5-3M12 17l5-3" ${P_S}/>` },
-    { id: 'tree_fruit', name: 'Дерево фруктовое', color: VEG, svg: `<path d="M12 21V15M12 15c-3.5 0-5-3-5-5.5C7 6 9.5 3 12 3s5 3 5 6.5C17 12 15.5 15 12 15Z" ${P_S}/>` },
+    { id: 'tree_dec', tree: true, name: 'Дерево лиственное', color: VEG, svg: `<path d="M12 21V14M8 14.5c-3 0-4-3-2-4.5-1-2.5 1.5-4.5 3.5-3.5C10 4 14 4 15 6.5c2.2-.6 3.8 1.6 3 3.5 2 1.6.6 4.5-2 4.5Z" ${P_S}/>` },
+    { id: 'tree_small', tree: true, name: 'Дерево мелколиственное (берёза, тополь, ива)', color: VEG, svg: `<path d="M12 21V14M7 4h10l-3 10h-4Z" ${P_S}/>` },
+    { id: 'tree_fir', tree: true, name: 'Дерево хвойное: ель, пихта', color: VEG, svg: `<path d="M12 21V3M12 6l-4 4M12 6l4 4M12 10l-5 5M12 10l5 5M12 14l-5.5 4M12 14l5.5 4" ${P_S}/>` },
+    { id: 'tree_pine', tree: true, name: 'Дерево хвойное: сосна, кедр', color: VEG, svg: `<path d="M12 21V5M12 9 7 5M12 9l5-4M12 13 6 9M12 13l6-4M12 17l-5-3M12 17l5-3" ${P_S}/>` },
+    { id: 'tree_fruit', tree: true, name: 'Дерево фруктовое', color: VEG, svg: `<path d="M12 21V15M12 15c-3.5 0-5-3-5-5.5C7 6 9.5 3 12 3s5 3 5 6.5C17 12 15.5 15 12 15Z" ${P_S}/>` },
     { id: 'bush', name: 'Куст отдельно стоящий', color: VEG, svg: '<circle cx="12" cy="13" r="2.4" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="12" cy="6.5" r="1.4" fill="currentColor"/><circle cx="6.5" cy="17" r="1.4" fill="currentColor"/><circle cx="17.5" cy="17" r="1.4" fill="currentColor"/>' }
   ]},
   { id: 'bpartpt', title: 'Части зданий', items: [
@@ -743,6 +781,7 @@ const LINE_GROUPS = [
   // Растительность — ГКИНП, табл. 84, 90–91, 95 (зн. 366, 395, 397, 416): контуры точками, внутри — значки
   { id: 'veg', title: 'Растительность', items: [
     { id: 'veg_border', name: 'Граница угодий, контур растительности', kind: 'veg', style: 'border', w: 0.2, color: VEG },
+    { id: 'forest', name: 'Лес, роща, древостой (участок, порода и высота)', kind: 'veg', style: 'forest', closed: true, w: 0.2, color: VEG },
     { id: 'shrub_area', name: 'Кустарник (участок)', kind: 'veg', style: 'shrub', closed: true, w: 0.2, color: VEG },
     { id: 'lawn', name: 'Газон', kind: 'veg', style: 'lawn', closed: true, w: 0.2, color: VEG },
     { id: 'flowerbed', name: 'Клумба, цветник', kind: 'veg', style: 'flower', closed: true, w: 0.2, color: VEG },
@@ -2008,7 +2047,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 129;
+const APP_BUILD = 130;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -2717,6 +2756,7 @@ function pointLabel(p) {
   if (s.defect) { const a = p.attr || {}; return a.fixed ? [p.name || s.defect, 'устр.' + (a.fixedAt ? ' ' + dayMonth(a.fixedAt) : '')].join(' ') : [p.name || s.defect, dayMonth(a.found)].filter(Boolean).join(' ') + (a.urgent ? ', авар.' : ''); }
   if (s.arm) { const a = p.attr || {}; return [s.arm + (p.name ? '-' + p.name : ''), hasH(a.d) ? 'Ø' + a.d : '', a.state || ''].filter(Boolean).join(' '); }
   if (s.pole) { const a = p.attr || {}; return [p.name, a.tr === true ? 'тр.' : '', typeof a.volt === 'string' ? a.volt : ''].filter(Boolean).join(' '); }
+  if (s.tree && p.attr) { const c = treeChar(p.attr); return [p.name, ...c.names, c.metric, p.attr.hist ? 'историч.' : ''].filter(Boolean).join(' '); }   // порода и размеры — по требованию заказчика (дендроплан), историч. — п. 523
   return [s.prefix, p.name, s.suffix].filter(Boolean).join(' ');
 }
 // рисунок знака: у надписи покрытия — своя буква, у крылец — поворот стеной к зданию
@@ -2806,11 +2846,11 @@ function drawPoints() {
     if (inArea && !inArea(p) && !(selected && selected.obj === p)) continue;
     if (generalized && MINOR_POINTS.has(p.type) && !(selected && selected.obj === p)) continue;
     if (SYM_PX < PLAN_HIDE_PX && !(selected && selected.obj === p)) continue;   // на мелком масштабе знак меньше точки — не виден, как на бумаге
-    const s = POINTS[p.type] || POINTS.mark, lbl = LBL_PX < LBL_HIDE_PX ? '' : pointLabel(p), sel = selected && selected.obj === p;
+    const s = POINTS[p.type] || POINTS.mark, lbl = LBL_PX < LBL_HIDE_PX ? '' : pointLabel(p), sel = selected && selected.obj === p, pk = LBL_PX < LBL_HIDE_PX || !(p.attr || {}).pk || s.frac ? '' : ((pointPk(p) || {}).text || '');   // пикет-смещение — второй строкой
     const icon = L.divIcon({ className: 'sym' + (sel ? ' sel' : '') + (p.wait ? ' wait' : ''), iconSize: [TAP_PX, TAP_PX], iconAnchor: [TAP_PX / 2, TAP_PX / 2],
-      html: symbolSvg(pointSvg(p), SYM_PX, objColor(p, 'point'), true) + (lbl ? `<span class="lbl${s.frac ? ' frac' : ''}"${s.defect || s.cadNew ? ` style="color:${objColor(p, 'point')}"` : ''}>${s.frac ? fracHtml(p) : esc(lbl)}</span>` : '') });
+      html: symbolSvg(pointSvg(p), SYM_PX, objColor(p, 'point'), true) + (lbl || pk ? `<span class="lbl${s.frac ? ' frac' : pk ? ' two' : ''}"${s.defect || s.cadNew ? ` style="color:${objColor(p, 'point')}"` : ''}>${s.frac ? fracHtml(p) : pk ? [lbl, pk].filter(Boolean).map(t => `<i>${esc(t)}</i>`).join('') : esc(lbl)}</span>` : '') });
     const marker = L.marker([p.lat, p.lng], { icon }).on('click', e => { L.DomEvent.stop(e); if (mode && pickTool) { pickTap(L.latLng(p.lat, p.lng)); return; } if (mode) addAt(snapOn ? L.latLng(p.lat, p.lng) : e.latlng, null, 'tap'); else showCard('point', p); }).addTo(pointLayer);   // в рисовании касание точки — вершина ровно в ней
-    pointMarkers.push({ p, marker, lbl });
+    pointMarkers.push({ p, marker, lbl, pk });
   }
 }
 // Номер у знака — справа, слева, сверху, снизу или по диагонали: первое место, где он ни с чем не пересекается
@@ -2819,10 +2859,10 @@ const GROUP_OF = Object.fromEntries(POINT_GROUPS.flatMap(g => g.items.map(i => [
 const LABEL_RANK = { geo: 0, wells: 1, reliefpt: 4, street: 3 };          // меньше — важнее (ГКИНП: пункты > номера колодцев > прочие > отметки)
 function labelRank(p) { return p.type === 'spot' ? 5 : LABEL_RANK[GROUP_OF[p.type]] != null ? LABEL_RANK[GROUP_OF[p.type]] : 2; }
 function placePointLabels() {
-  for (const { p, marker, lbl } of pointMarkers.slice().sort((a, b) => labelRank(a.p) - labelRank(b.p))) {
+  for (const { p, marker, lbl, pk } of pointMarkers.slice().sort((a, b) => labelRank(a.p) - labelRank(b.p))) {
     const span = marker.getElement() && marker.getElement().querySelector('.lbl');
     if (!span) continue;
-    const frac = (POINTS[p.type] || {}).frac, parts = frac ? fracParts(p) : [lbl];
+    const frac = (POINTS[p.type] || {}).frac, parts = frac ? fracParts(p) : pk ? [lbl, pk].filter(Boolean) : [lbl];
     const c = map.latLngToContainerPoint([p.lat, p.lng]), w = Math.max(...parts.map(t => textWidth(t, LBL_PX, true))) + 4, h = (LBL_PX + 2) * parts.length + 1, g = 2;
     const tries = [
       { x: c.x + SYM_R + g, y: c.y - h / 2 }, { x: c.x - SYM_R - g - w, y: c.y - h / 2 },
@@ -3225,7 +3265,7 @@ const DRAW = {
   // Растительность: граница точками; кустарник, газон, клумба — участок с значками внутри; живая изгородь — кружки и точки
   veg(g, path, spec, line, w, pts) {
     const total = path.getTotalLength(), a = line.attr || {};
-    const dots = () => { for (let s = 0; s <= total; s += 1.5 * MM) { const p = path.getPointAtLength(s); el('circle', { cx: p.x, cy: p.y, r: 0.25 * MM, fill: 'currentColor' }, g); } };
+    const dots = () => { for (let s = 0; s <= total; s += 1.5 * MM) { const p = path.getPointAtLength(s); el('circle', { cx: p.x, cy: p.y, r: 0.12 * MM, fill: 'currentColor' }, g); } };   // точка 0,2–0,25 мм (зн. 366)
     if (spec.style === 'border') { dots(); return; }
     if (spec.style === 'hedge') {
       for (let s = 0, i = 0; s <= total; s += 2.5 * MM, i++) { const p = path.getPointAtLength(s);
@@ -3237,21 +3277,26 @@ const DRAW = {
     if (generalized) return;
     const poly = pts.slice(0, -1);
     if (poly.length < 3) return;
-    const xs = poly.map(p => p.x), ys = poly.map(p => p.y), step = (spec.style === 'shrub' ? 9 : 5) * MM;
-    const mark = (x, y) => spec.style === 'shrub'
+    const xs = poly.map(p => p.x), ys = poly.map(p => p.y), step = (spec.style === 'shrub' ? 9 : spec.style === 'forest' ? 7 : 5) * MM;
+    const mark = (x, y) => spec.style === 'forest' ? [['circle', { cx: x, cy: y, r: 1.0 * MM, fill: 'none', stroke: 'currentColor', 'stroke-width': w }]]   // кружки естественного леса Ø 2 мм (зн. 368)
+      : spec.style === 'shrub'
       ? [['circle', { cx: x, cy: y, r: 0.45 * MM, fill: 'none', stroke: 'currentColor', 'stroke-width': w }], ...[[0, -1], [-0.9, 0.7], [0.9, 0.7]].map(([dx, dy]) => ['circle', { cx: x + dx * MM, cy: y + dy * MM, r: 0.3 * MM, fill: 'currentColor' }])]
       : [['path', { d: `M${x - 0.5 * MM} ${y - 0.5 * MM}l${MM} ${MM}M${x + 0.5 * MM} ${y - 0.5 * MM}l${-MM} ${MM}M${x} ${y - 0.65 * MM}v${1.3 * MM}`, stroke: 'currentColor', 'stroke-width': w, fill: 'none' }]];
-    const labelBox = a.caption ? (() => { const c = poly.reduce((m, p) => ({ x: m.x + p.x / poly.length, y: m.y + p.y / poly.length }), { x: 0, y: 0 });
+    const fc = spec.style === 'forest' ? treeChar(a) : null, fl = fc ? [...fc.names, fc.metric].filter(Boolean) : [];
+    const jit = (r, k) => { const h = Math.sin(r * 127.1 + k * 311.7) * 43758.5453; return (h - Math.floor(h)) * 2 - 1; };   // естественный лес — кружки вразброс (по сетке — только саженый, п. 509)
+    const labelBox = fl.length ? forestLabel(g, poly, a, w)   // характеристика древостоя (зн. 367) — в середине; мелко или не помещается — без неё
+      : a.caption ? (() => { const c = poly.reduce((m, p) => ({ x: m.x + p.x / poly.length, y: m.y + p.y / poly.length }), { x: 0, y: 0 });
       return placeFree(g, poly, c.x, c.y, 0, a.caption, 2.6 * MM, { inside: true, italic: true }) ? { x: c.x, y: c.y, w: tw(a.caption, 2.6 * MM, true) / 2 + 2 * MM, h: 2.5 * MM } : null; })() : null;
     let n = 0;
     for (let y = Math.min(...ys) + step / 2, r = 0; y < Math.max(...ys); y += step * 0.866, r++)
-      for (let x = Math.min(...xs) + step / 2 + (r % 2) * step / 2; x < Math.max(...xs); x += step) {
+      for (let x0 = Math.min(...xs) + step / 2 + (r % 2) * step / 2, k = 0; x0 < Math.max(...xs); x0 += step, k++) {
+        const x = spec.style === 'forest' ? x0 + jit(r, k) * 1.5 * MM : x0, y1 = y; { const y = spec.style === 'forest' ? y1 + jit(k + 7, r + 3) * 1.5 * MM : y1;
         if (!inPoly(x, y, poly) || n >= 400) continue;                    // значки — только внутри контура, не больше 400 на экран
         if (labelBox && Math.abs(x - labelBox.x) < labelBox.w && Math.abs(y - labelBox.y) < labelBox.h) continue;   // не под надписью
         if (poly.some((p, i) => { const q = poly[(i + 1) % poly.length], dx = q.x - p.x, dy = q.y - p.y, t = Math.max(0, Math.min(1, ((x - p.x) * dx + (y - p.y) * dy) / (dx * dx + dy * dy || 1)));
-          return Math.hypot(p.x + t * dx - x, p.y + t * dy - y) < 1.2 * MM; })) continue;   // не на самой границе
+          return Math.hypot(p.x + t * dx - x, p.y + t * dy - y) < (spec.style === 'forest' ? 1.8 : 1.2) * MM; })) continue;   // не на самой границе
         for (const [tag, at_] of mark(x, y)) el(tag, at_, g);
-        n++;
+        n++; }
       }
   },
   // Строение: тонкий контур (пунктир — строящееся, разрушенное, на колоннах) и надпись внутри вдоль длинной стороны
@@ -3450,6 +3495,23 @@ function placeFree(g, poly, x, y, deg, str, size, o) {
   reserve(box, 'txt');
   return true;
 }
+// характеристика древостоя на экране: строкой в середине контура, только если целиком внутри и ни на что не ложится
+function forestLabel(g, poly, a, w) {
+  const U = MM * TEXT_K, Lt = forestLayout(a, (t, h) => tw(t, h * MM, true) / U); if (!Lt || 2.0 * U < LBL_HIDE_PX) return null;   // U — экранный «мм» букв
+  const c = areaCentroid(poly), W = Lt.w * U + 4, H = Lt.h * U + 3;
+  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => ({ x: c.x + u * W / 2, y: c.y + v * H / 2 }));
+  if (!corners.every(p => inPoly(p.x, p.y, poly)) || boxCrossesPoly(corners, poly)) return null;
+  const box = textBox(c, 0, 0, W, H); if (!labelsAll && hits(box, null)) return null;
+  for (const it of Lt.items) {
+    const X = c.x + (it.x != null ? it.x : 0) * U, Y = c.y - it.y * U;
+    if (it.k === 't') el('text', { x: X.toFixed(1), y: Y.toFixed(1), 'font-size': it.h * U, 'text-anchor': it.mid ? 'middle' : 'start', 'dominant-baseline': 'central',
+      'font-family': 'Georgia, "Times New Roman", serif', 'font-style': 'italic', fill: 'currentColor' }, g).textContent = it.s;
+    else if (it.k === 'b') el('line', { x1: (c.x + it.x0 * U).toFixed(1), y1: Y.toFixed(1), x2: (c.x + it.x1 * U).toFixed(1), y2: Y.toFixed(1), stroke: 'currentColor', 'stroke-width': w }, g);
+    else { const k = it.h * U / 18; el('g', { transform: `translate(${(X - 12 * k).toFixed(2)} ${(Y - 12 * k).toFixed(2)}) scale(${k.toFixed(4)})` }, g).innerHTML = (POINTS[it.type] || POINTS.tree_dec).svg; }   // значок группы пород, 3,5 мм
+  }
+  reserve(box, 'txt');
+  return { x: c.x, y: c.y, w: W / 2 + 1.5 * MM, h: H / 2 + 1.5 * MM };   // кружки — не ближе 1,5 мм к надписи
+}
 function buildingLabels(g, poly, spec, line) {
   if (poly.length < 3) return;
   const a = line.attr || {};
@@ -3563,7 +3625,8 @@ function linePreview(spec, w, h, color) {
     body = st === 'hedge' ? [0.15, 0.3, 0.45, 0.6, 0.75, 0.9].map((k, i) => i % 2 ? `<circle cx="${w * k}" cy="${m}" r="1.3" fill="currentColor"/>` : `<circle cx="${w * k}" cy="${m}" r="2.2" fill="none" stroke="currentColor" stroke-width="1.1"/>`).join('')
       : st === 'border' ? Array.from({ length: Math.floor((w - 4) / 4) }, (_, i) => `<circle cx="${3 + i * 4}" cy="${m}" r="1" fill="currentColor"/>`).join('')
       : `<rect x="3" y="3" width="${w - 6}" height="${h - 6}" fill="none" stroke="currentColor" stroke-width="1.1" stroke-dasharray="${st === 'flower' ? '4 2' : '1 3'}" stroke-linecap="round"/>` +
-        (st === 'shrub' ? `<circle cx="${w / 2}" cy="${m + 1}" r="2" fill="none" stroke="currentColor"/><circle cx="${w / 2}" cy="${m - 4}" r="1.1" fill="currentColor"/><circle cx="${w / 2 - 4}" cy="${m + 4}" r="1.1" fill="currentColor"/><circle cx="${w / 2 + 4}" cy="${m + 4}" r="1.1" fill="currentColor"/>`
+        (st === 'forest' ? [-6, 0, 6].map(dx => `<circle cx="${w / 2 + dx}" cy="${m}" r="2.2" fill="none" stroke="currentColor" stroke-width="1"/>`).join('')
+          : st === 'shrub' ? `<circle cx="${w / 2}" cy="${m + 1}" r="2" fill="none" stroke="currentColor"/><circle cx="${w / 2}" cy="${m - 4}" r="1.1" fill="currentColor"/><circle cx="${w / 2 - 4}" cy="${m + 4}" r="1.1" fill="currentColor"/><circle cx="${w / 2 + 4}" cy="${m + 4}" r="1.1" fill="currentColor"/>`
           : `<path d="M${w / 2 - 3} ${m - 3}l6 6M${w / 2 + 3} ${m - 3}l-6 6M${w / 2} ${m - 4}v8" stroke="currentColor"/>`);
   }
   else if (spec.kind === 'road') {
@@ -3619,7 +3682,7 @@ function showCard(kind, obj) {
     if (obj.q) kv.push(['Точность', `±${cmText(obj.q.acc)} в плане · ${fixText(obj.q.fix)}${obj.q.src === 'measure' ? ' · усреднено' : ''}<br><span style="color:var(--muted)">${new Date(obj.q.at).toLocaleString('ru-RU')}</span>`]);
     else if (obj.approx != null) kv.push(['Точность', `<b style="color:#ef6c00">приближённо ±${mText(obj.approx, 2)} м</b>`]);
     else if (obj.rough) kv.push(['Точность', '<b style="color:#ef6c00">приближённо — построена от крестика, не от снятой точки</b>']);
-    else kv.push(['Точность', `<span style="color:var(--muted)">— (${obj.polar ? 'построена' : obj.how === 'coords' ? 'по координатам' : 'касанием'})</span>`]);
+    else kv.push(['Точность', `<span style="color:var(--muted)">— (${obj.polar ? 'построена' : obj.how === 'coords' ? 'по координатам' : obj.how === 'pk' ? 'по пикету и смещению' : 'касанием'})</span>`]);
     if (obj.polar) { const pp = obj.polar, src = pp.base === 'gps' ? 'от GPS' : pp.base === 'point' ? 'от точки' : 'от крестика';
       kv.push(['Построена', `${distText(pp.d)} · ${(ANGLE_KINDS[pp.kind] || ANGLE_KINDS.dir).short} ${dmsText(pp.ang)} · ${src}` +
         (pp.dirAng != null && pp.kind !== 'dir' ? `<br><span style="color:var(--muted)">дир. угол ${dmsText(pp.dirAng)}, γ ${mText(pp.gamma, 3)}°${pp.decl != null ? `, склонение ${mText(pp.decl, 1)}°` : ''}</span>` : '')]); }
@@ -3627,6 +3690,7 @@ function showCard(kind, obj) {
     if (pointSpoofNote(obj)) kv.push(['Внимание', `<b style="color:#c62828">снята ${esc(pointSpoofNote(obj))}</b> — проконтролируйте`]);
     const hInfo = obj.hInfo || (obj.meas ? { acc: obj.meas.hm, from: 'measure' } : {});
     kv.push(['Отметка', (obj.h != null && obj.h !== '' ? `<b>${mText(Number(obj.h), 2)} м</b><br>` : '') + `<span style="color:var(--muted)">${esc(heightNote(obj.h, obj.hSrc, hInfo))}</span>`]);
+    if ((obj.attr || {}).pk) { const r = pointPk(obj); kv.push(['Пикетаж', r ? `${esc(r.text)} от L${esc(r.line.no || '')}<br><span style="color:var(--muted)">пикеты растут ${hasPk(r.line) && Number(r.line.pkDir) < 0 ? 'к первой вершине' : 'от первой вершины'}</span>${r.out ? '<br><span style="color:#ef6c00">за концом линии — по продолжению</span>' : ''}` : '<span style="color:#ef6c00">линии больше нет — подпись не пишется</span>']); }
     if (pointH(obj) != null) kv.push(['Рельеф', `<button class="btn" data-act="relief" style="min-height:44px">${reliefOf(obj) ? '✓ идёт в горизонтали' : '✗ не в горизонтали'}</button>`]);   // люк, опора — по умолчанию нет
     if (obj.meas) {
       const m = obj.meas, mark = { ok: '✓ годится', mid: '≈ на пределе', bad: '✗ не годится' }[m.ok] || '';
@@ -3903,10 +3967,21 @@ function editPoint(p) {
   openForm(s.name, [
     ...(s.spot ? [] : [{ key: 'name', label: s.nameLabel || 'Подпись у знака (номер)', value: p.name, placeholder: s.nameLabel ? 'например 1.6' : 'например 12' }]),
     { key: 'h', label: 'Отметка, м', type: 'number', value: p.h, placeholder: 'например 245.51' },
+    ...(s.tree ? [{ key: 'sp', label: 'Порода', type: 'select', value: (p.attr || {}).sp || '', options: TREE_SP_OPTS.concat((p.attr || {}).sp && !TREE_SPECIES.includes(p.attr.sp) ? [[p.attr.sp, p.attr.sp]] : []), half: true },
+      { key: 'hist', label: 'Историческое', type: 'select', value: (p.attr || {}).hist ? '1' : '', options: [['', 'нет'], ['1', 'да — «историч.»']], half: true },
+      { key: 'ht', label: 'Высота, м', type: 'number', value: (p.attr || {}).ht, placeholder: '12', half: true },
+      { key: 'th', label: 'Толщина ствола, м', type: 'number', value: (p.attr || {}).th, placeholder: '0.30', half: true,
+        hint: 'По ГКИНП (п. 523, зн. 388–390) на 1:500 дерево рисуют «видом сбоку», порода — формой знака; подпись породы и размеров — по заданию заказчика (дендроплан). Толщина — на высоте груди. Пусто — не пишется.' }] : []),
     { key: 'note', label: 'Примечание', value: p.note, placeholder: 'необязательно' }
   ], v => {
     const h = v.h === '' ? null : parseNum(v.h);
     if (v.h !== '' && isNaN(h)) { toast('Отметка — это число, например 245.51'); return false; }
+    if (s.tree) {
+      const ht = v.ht === '' ? '' : parseNum(v.ht), th = v.th === '' ? '' : parseNum(v.th);
+      if ((ht !== '' && !(ht > 0 && ht < 150)) || (th !== '' && !(th > 0 && th < 10))) { toast('Высота и толщина — числа в метрах, например 12 и 0.30'); return false; }
+      const { sp, hist, ht: _h, th: _t, ...rest } = p.attr || {}, next = { ...rest, ...(v.sp ? { sp: v.sp } : {}), ...(v.hist ? { hist: true } : {}), ...(ht !== '' ? { ht } : {}), ...(th !== '' ? { th } : {}) };
+      if (Object.keys(next).length) p.attr = next; else delete p.attr;
+    }
     p.name = v.name || ''; p.note = v.note;                            // после проверки: при ошибке точка не меняется
     if (h !== p.h) { delete p.hSrc; delete p.hInfo; }                                   // отметку исправили вручную — она уже не из ГНСС
     p.h = h;
@@ -4185,6 +4260,20 @@ function editVeg(line, isNew) {
     if (isNew) data.lines.push(line);
     save(); showCard('line', line); return;
   }
+  if (spec.style === 'forest') return openForm(spec.name, [
+    { key: 'sp1', label: 'Порода (господствующая)', type: 'select', value: a.sp1 || '', options: TREE_SP_OPTS, half: true },
+    { key: 'sp2', label: 'Вторая порода (если главной меньше 80 %)', type: 'select', value: a.sp2 || '', options: TREE_SP_OPTS, half: true },
+    { key: 'ht', label: 'Средняя высота, м', type: 'number', value: a.ht, placeholder: '20', half: true },
+    { key: 'th', label: 'Толщина стволов, м', type: 'number', value: a.th, placeholder: '0.25', half: true },
+    { key: 'gap', label: 'Расстояние между деревьями, м', type: 'number', value: a.gap, placeholder: '4',
+      hint: 'ГКИНП, п. 504, зн. 367: порода — словом, главная сверху; за ней значок (лиственный, хвойный), дробь «высота над толщиной» и расстояние. Пустые поля не пишутся.' }], v => {
+    const n = k => v[k] === '' ? '' : parseNum(v[k]);
+    if (['ht', 'th', 'gap'].some(k => n(k) !== '' && !(n(k) > 0 && n(k) < 200))) { toast('Высота, толщина и расстояние — числа в метрах'); return false; }
+    const { caption, ...rest } = a;                                     // подпись от прежнего знака (кустарник) в лес не тянем
+    line.attr = { ...rest, sp1: v.sp1, sp2: v.sp2 !== v.sp1 ? v.sp2 : '', ht: n('ht'), th: n('th'), gap: n('gap') };
+    if (isNew) data.lines.push(line);
+    save(); redrawAll(); showCard('line', line);
+  }, isNew ? 'Готово' : 'Сохранить');
   openForm(spec.name, [{ key: 'caption', label: 'Порода и средняя высота, м', value: a.caption, placeholder: spec.style === 'hedge' ? 'например 2.0 или акация 2.5' : 'например сирень 2.5',
     hint: 'Пишется на плане (ГКИНП, зн. 395, 397). Можно оставить пустым.' }], v => {
     line.attr = { ...a, caption: v.caption || '' };
@@ -6974,18 +7063,22 @@ function slopeFlip(line) {
   if (hsToe && hsToe.length === line.latlngs.length) line.hs = hsToe; else delete line.hs;
   save(); redrawAll(); showCard('line', line); toast('Бровка и подошва поменялись местами');
 }
+function pointPkToggle(p) {
+  if (!(p.attr || {}).pk) { pointPkSet(p); return; }
+  const { pk, ...rest } = p.attr; p.attr = rest; save(); drawPoints(); showCard('point', p); toast('Подпись пикет-смещения убрана');
+}
 function buildMenu(kind, obj) {
   if (kind === 'point' && GROUP_OF[obj.type] === 'wells') {
-    openList('Построения · колодец', [{ id: 'out', text: '⟶ Выпуски: трубы от колодца по направлению и длине' }, { id: 'rot', text: '↻ Повернуть знак (пальцем или по линии)' }, { id: 'move', text: '⇲ Сдвинуть или копировать' }], a => a === 'rot' ? rotateSheet(obj) : a === 'out' ? outletForm(obj) : moveForm('point', obj));
+    openList('Построения · колодец', [{ id: 'out', text: '⟶ Выпуски: трубы от колодца по направлению и длине' }, { id: 'rot', text: '↻ Повернуть знак (пальцем или по линии)' }, { id: 'move', text: '⇲ Сдвинуть или копировать' }, { id: 'pk', text: (obj.attr || {}).pk ? '✕ Убрать подпись пикет-смещения' : 'ПК Подпись «пикет-смещение» от трассы' }], a => a === 'pk' ? pointPkToggle(obj) : a === 'rot' ? rotateSheet(obj) : a === 'out' ? outletForm(obj) : moveForm('point', obj));
     return;
   }
-  if (kind === 'point') { openList('Построения · знак', [{ id: 'rot', text: '↻ Повернуть знак (пальцем или по линии рядом)' }, { id: 'move', text: '⇲ Сдвинуть или копировать' }], a => a === 'rot' ? rotateSheet(obj) : moveForm('point', obj)); return; }
+  if (kind === 'point') { openList('Построения · знак', [{ id: 'rot', text: '↻ Повернуть знак (пальцем или по линии рядом)' }, { id: 'move', text: '⇲ Сдвинуть или копировать' }, ...((POINTS[obj.type] || {}).frac ? [] : [{ id: 'pk', text: (obj.attr || {}).pk ? '✕ Убрать подпись пикет-смещения' : 'ПК Подпись «пикет-смещение» от трассы' }])], a => a === 'pk' ? pointPkToggle(obj) : a === 'rot' ? rotateSheet(obj) : moveForm('point', obj)); return; }
   const closed = !!(LINES[obj.type] || {}).closed;
   if (obj.latlngs.length < (closed ? 3 : 2)) { toast('У линии слишком мало вершин'); return; }
   const sp0 = LINES[obj.type] || {}, isSlope = sp0.style === 'slope', isFence = sp0.kind === 'fence';
   const items = [{ id: 'seglen', text: (obj.attr || {}).segLen ? '📏 Убрать подписи длин участков' : '📏 Подписать длины участков (на плане и в DXF)' }, ...(isSlope ? [{ id: 'toe', text: slopeToe(obj.attr) ? '⟂ Подошва — по другой линии (заменить)' : '⟂ Подошва — по другой линии (откос по двум линиям)' }, ...(slopeToe(obj.attr) ? [{ id: 'toeflip', text: '⇅ Бровку и подошву — поменять местами' }, { id: 'toeoff', text: '✕ Убрать подошву (штрихи — по заложению)' }] : [])] : []),
     ...(isFence ? [{ id: 'fflip', text: '⇆ Знак ограды — на другую сторону' }] : []),
-    { id: 'par', text: '∥ Параллельная линия на расстоянии' },
+    { id: 'par', text: '∥ Параллельная линия на расстоянии' }, { id: 'pkpt', text: '📍 Точка на пикете и смещении (для выноса)' },
     ...(closed ? [] : [{ id: 'ext', text: '⟷ Продлить или обрезать до другой линии' }, { id: 'split', text: '✂ Разрезать в крестике' }, { id: 'join', text: '⊕ Соединить с другой линией' }]),
     { id: 'rev', text: '⇄ Развернуть направление' }, { id: 'move', text: '⇲ Сдвинуть или копировать' },
     { id: 'rot', text: '⟳ Повернуть на угол' }, { id: 'mir', text: '⇋ Зеркально отразить' },
@@ -6997,6 +7090,7 @@ function buildMenu(kind, obj) {
     if (a === 'toeoff') { const { toe, ...rest } = obj.attr || {}; obj.attr = rest; save(); redrawAll(); showCard('line', obj); }
     if (a === 'fflip') { obj.attr = { ...(obj.attr || {}), flip: !(obj.attr || {}).flip }; save(); redrawAll(); showCard('line', obj); toast('Засечки и столбики — на другой стороне'); }
     if (a === 'par') parallelForm(obj);
+    if (a === 'pkpt') pkPointForm(obj);
     if (a === 'ext') chooseLine('Коснитесь линии, до которой продлить или обрезать L' + (obj.no || ''), t => extendLine(obj, t));
     if (a === 'split') splitLine(obj);
     if (a === 'join') chooseLine('Коснитесь линии, которую присоединить к L' + (obj.no || ''), t => joinLines(obj, t));
@@ -7075,10 +7169,12 @@ function splitLine(line) {
   if (dep) { const d2 = dep.slice(k); if (d2.some(hasH)) second.tdep = d2; }
   if (line.built) second.built = line.built;
   line.latlngs = V.slice(0, k + 1);
+  const tiedN = (data.points || []).some(p => (p.attr || {}).pk === line.id) ? pkRetarget(line, [line, second]) : 0;   // привязанные точки — к ближайшей части (уже после разреза)
   const h1 = hs.slice(0, k + 1); if (h1.some(Boolean)) line.hs = h1; else delete line.hs;
   if (dep) { const d1 = dep.slice(0, k + 1); if (d1.some(hasH)) line.tdep = d1; else delete line.tdep; }
   delete line.vol; if (line.attr) delete line.attr.circle;
   data.lines.push(second); save(); redrawAll(); showCard('line', line);
+  if (tiedN) setTimeout(() => toast(`Подписи пикет-смещения (${tiedN}) — от ближайшей части, пикеты второй части — от её начала`), 1500);
   toast(`Разрезано: L${line.no || ''} и L${second.no} — ↶ вернёт`);
 }
 const JOIN_ASK_M = 1;
@@ -7103,14 +7199,111 @@ function joinLines(line, other) {
     const dp = ad.concat(bd); if (dp.some(hasH)) line.tdep = dp; else delete line.tdep;
     delete line.vol;
     if (other.photos && other.photos.length) line.photos = (line.photos || []).concat(other.photos);   // фото не теряются
+    for (const p of (data.points || []).filter(q => (q.attr || {}).pk === other.id)) p.attr = { ...p.attr, pk: line.id };   // привязанные к присоединённой — к общей линии
     data.lines = data.lines.filter(l => l !== other);
     save(); redrawAll(); showCard('line', line);
-    toast(`L${other.no || ''} присоединена к L${line.no || ''} — ↶ вернёт`);
+    toast(`L${other.no || ''} присоединена к L${line.no || ''}${(data.points || []).some(p => (p.attr || {}).pk === line.id) ? ' — подписи пикет-смещения пересчитаны по общей линии' : ''} — ↶ вернёт`);
   };
   if (pick.d > JOIN_ASK_M) ask(`Концы линий в <b>${mText(pick.d, 2)} м</b> друг от друга — соединить отрезком?`, 'Соединить').then(ok => { if (ok) go(); });
   else go();
 }
 const hasPk = l => l.pk0 != null && l.pk0 !== '';
+// после разреза или соединения: каждая привязанная точка — к ближайшей из линий-наследниц
+function pkRetarget(from, to) {
+  const tied = data.points.filter(p => (p.attr || {}).pk === from.id); if (!tied.length) return 0;
+  for (const p of tied) {
+    let best = null;
+    for (const l of to) { if (!l || !Array.isArray(l.latlngs) || l.latlngs.length < 2) continue; const C = chainLine(l), r = chainProject(C.P, planeXY(L.latLng(p.lat, p.lng), C.zone), C.G, C.closed); if (r && (!best || r.d < best.d)) best = { d: r.d, l }; }
+    if (best) p.attr = { ...p.attr, pk: best.l.id };
+  }
+  return tied.length;
+}
+// Пикет-смещение и «точка на объекте» (как в GeoniCS): P — вершины линии в плоскости (x — север, y — восток, м), G — длины участков на местности
+// (как у пикетов трассы на экране; без G — по плану). s — расстояние вдоль линии от начала, off — смещение, > 0 — вправо по ходу рисования.
+// За концами линии — по продолжению крайнего участка (s < 0 или больше длины, out: true)
+function chainProject(P, q, G, closed) {
+  if (!Array.isArray(P) || P.length < 2 || !q || !isFinite(q.x) || !isFinite(q.y)) return null;
+  const ok = []; for (let i = 1; i < P.length; i++) if (Math.hypot(P[i].x - P[i - 1].x, P[i].y - P[i - 1].y) >= 1e-9) ok.push(i);   // участки нулевой длины (повтор вершины) — мимо
+  if (!ok.length) return null;
+  const first = ok[0], last = ok[ok.length - 1];
+  let best = null, s0 = 0;
+  for (let i = 1; i < P.length; i++) {
+    const a = P[i - 1], b = P[i], dx = b.x - a.x, dy = b.y - a.y, Ls = Math.hypot(dx, dy), g = G && isFinite(G[i - 1]) ? G[i - 1] : Ls;
+    if (Ls < 1e-9) { s0 += g; continue; }
+    const t = ((q.x - a.x) * dx + (q.y - a.y) * dy) / (Ls * Ls), u = Math.max(0, Math.min(1, t)), d = Math.hypot(q.x - a.x - u * dx, q.y - a.y - u * dy);
+    const tt = !closed && ((i === first && t < 0) || (i === last && t > 1)) ? t : u;   // у концов открытой линии — по продолжению; у замкнутой продолжения нет
+    if (!best || d < best.d - 1e-9) best = { i: i - 1, s: s0 + tt * g, off: ((q.y - a.y) * dx - (q.x - a.x) * dy) / Ls * (g / Ls), d, out: tt !== u };
+    s0 += g;
+  }
+  return best && { ...best, len: s0 };
+}
+function chainPoint(P, s, off, G, closed) {
+  if (!Array.isArray(P) || P.length < 2 || !isFinite(s) || !isFinite(off)) return null;
+  const g = k => G && isFinite(G[k - 1]) ? G[k - 1] : Math.hypot(P[k].x - P[k - 1].x, P[k].y - P[k - 1].y), deg = k => Math.hypot(P[k].x - P[k - 1].x, P[k].y - P[k - 1].y) < 1e-9;
+  const segs = []; let s0 = 0;
+  for (let k = 1; k < P.length; k++) { if (!deg(k)) segs.push({ k, s0 }); s0 += g(k); }
+  if (!segs.length) return null;
+  if (closed && s0 > 0) s = ((s % s0) + s0) % s0;                     // замкнутая — по кругу
+  let j = 0; while (j < segs.length - 1 && segs[j].s0 + g(segs[j].k) < s) j++;
+  const { k: i, s0: sa } = segs[j], a = P[i - 1], b = P[i], dx = b.x - a.x, dy = b.y - a.y, Ls = Math.hypot(dx, dy), gi = g(i) || Ls;
+  const t = (s - sa) / gi, k = Ls / gi;                                // план на метр местности
+  return { x: a.x + t * dx - dy / Ls * off * k, y: a.y + t * dy + dx / Ls * off * k, i: i - 1, out: t < -1e-9 || t > 1 + 1e-9 };
+}
+// «ПК 3+05,20»: pk0 — номер начального пикета трассы, dir — пикеты растут (1) или убывают (−1) по ходу рисования
+function pkLabel(s, pk0, dir) {
+  const v = (Number(pk0) || 0) * PICKET_STEP_M + (dir < 0 ? -1 : 1) * s, c = Math.round(Math.abs(v) * 100), n = Math.floor(c / (PICKET_STEP_M * 100)), r = c - n * PICKET_STEP_M * 100;
+  return `ПК ${v < 0 && c ? '−' : ''}${n}+${String(Math.floor(r / 100)).padStart(2, '0')},${String(r % 100).padStart(2, '0')}`;
+}
+const offText = off => Math.abs(off) < 0.005 ? 'на оси' : (off > 0 ? 'прав. ' : 'лев. ') + mText(Math.abs(off), 2);   // «пр.» на чертеже читают как «проектный»
+// «3+45,20», «ПК3+45.2», «345,2» → 345.2 (метры пикетажа); не число — null
+function parsePk(t) {
+  const m = /^\s*(?:пк)?\s*([−–-])?\s*(\d+)\s*\+\s*(\d+(?:[.,]\d+)?)\s*$/i.exec(String(t || ''));
+  if (m) { const r = parseNum(m[3]); return r < PICKET_STEP_M ? (m[1] ? -1 : 1) * (Number(m[2]) * PICKET_STEP_M + r) : null; }
+  const r = String(t || '').replace(/^\s*пк/i, '').trim(), v = parseNum(r); return /\d/.test(r) && isFinite(v) ? v : null;   // «ПК» без цифр — не ноль
+}
+// линия в плоскости и длины участков на местности (замкнутая — с возвратом в начало)
+const chainCache = new WeakMap();
+function chainLine(line) {
+  const key = [crsId, JSON.stringify(msk || null), line.type, line.pk0, line.pkDir, line.latlngs.length, line.latlngs.join(';')].join('|')   // сменили систему координат — пересчёт, hit = chainCache.get(line);
+  if (hit && hit.key === key) return hit.C;
+  const C = chainLine0(line); chainCache.set(line, { key, C }); return C;
+}
+function chainLine0(line) {
+  const V = (LINES[line.type] || {}).closed && line.latlngs.length > 2 ? line.latlngs.concat([line.latlngs[0]]) : line.latlngs, { zone, P } = lineXY(V);
+  return { zone, P, G: V.slice(1).map((ll, i) => groundDist(V[i], ll)), dir: hasPk(line) && Number(line.pkDir) < 0 ? -1 : 1, pk0: hasPk(line) ? line.pk0 : 0, closed: V !== line.latlngs };   // направление — только вместе с начальным ПК, как у пикетов на экране
+}
+// подпись «пикет-смещение» у точки (attr.pk — id линии); линии нет — пусто
+function pointPk(p) {
+  const id = (p.attr || {}).pk, line = id && lineById(id);
+  if (!line || !Array.isArray(line.latlngs) || line.latlngs.length < 2) return null;
+  try {
+    const C = chainLine(line), r = chainProject(C.P, planeXY(L.latLng(p.lat, p.lng), C.zone), C.G, C.closed);
+    return r && { ...r, line, text: pkLabel(r.s, C.pk0, C.dir) + ' ' + offText(C.dir * r.off) };
+  } catch (e) { return null; }
+}
+function pointPkSet(p) {
+  chooseLine('Коснитесь трассы или линии, от которой считать пикет и смещение', line => {
+    if (!line || !Array.isArray(line.latlngs) || line.latlngs.length < 2) { toast('Нужна линия хотя бы из двух вершин'); return; }
+    p.attr = { ...(p.attr || {}), pk: line.id }; const r = pointPk(p);
+    save(); drawPoints(); showCard('point', p); toast(r ? 'Подпись: ' + r.text + (r.out ? ' — точка за концом линии' : '') : 'Подпись не посчиталась');
+  });
+}
+// точка на объекте: по пикету и смещению от линии (для выноса в натуру — дальше «Вынести»)
+function pkPointForm(line) {
+  const C0 = chainLine(line), len = C0.G.reduce((a, b) => a + b, 0);
+  openForm('Точка на пикете L' + (line.no || ''), [
+    { key: 'pk', label: 'Пикет', placeholder: hasPk(line) ? pkLabel(0, C0.pk0, C0.dir).replace('ПК ', '') : '3+45,20', half: true, hint: `Вида 3+45,20 или метры пикетажа (345,20 = ПК 3+45,20). Смещение «+» — вправо, глядя в сторону роста пикетов. Линия — от ${pkLabel(0, C0.pk0, C0.dir)} до ${pkLabel(len, C0.pk0, C0.dir)}` },
+    { key: 'off', label: 'Смещение, м (+ вправо, − влево)', type: 'number', placeholder: '0', half: true }
+  ], v => {
+    const pv = parsePk(v.pk), off = v.off === '' || v.off == null ? 0 : parseNum(v.off);
+    if (pv == null) { toast('Пикет — вида 3+45,20 или метры'); return false; }
+    if (!isFinite(off) || Math.abs(off) > 1000) { toast('Смещение — число в метрах, вправо со знаком +, влево —'); return false; }
+    const C = chainLine(line), s = C.dir * (pv - (Number(C.pk0) || 0) * PICKET_STEP_M);
+    if (C.closed ? s < 0 || s > len : s < -100 || s > len + 100) { toast(C.closed ? 'Пикет вне контура' : 'Пикет дальше 100 м от концов линии'); return false; }
+    const q = chainPoint(C.P, s, C.dir * off, C.G, C.closed); if (!q) { toast('Не получилось посчитать точку'); return false; }
+    placeFound(fromSk42(q.x, q.y, C.zone), 'pk', pkLabel(s, C.pk0, C.dir) + ' ' + offText(off) + (q.out ? ' (по продолжению линии)' : ''), { attr: { pk: line.id } });
+  }, 'Поставить');
+}
 function reverseLine(line) {
   if (hasPk(line)) { toast('У трассы задан начальный ПК — при развороте пикеты съедут. Сначала уберите ПК в «Изменить»'); return; }
   const n = line.latlngs.length;
@@ -7119,7 +7312,7 @@ function reverseLine(line) {
   if (slopeToe(line.attr)) line.attr = { ...line.attr, toe: slopeToe(line.attr).slice().reverse(), ...(Array.isArray(line.attr.toeHs) ? { toeHs: line.attr.toeHs.slice().reverse() } : {}) };   // подошва откоса — в ту же сторону
   if (line.tdep) line.tdep = line.latlngs.map((_, k) => line.tdep[n - 1 - k] != null ? line.tdep[n - 1 - k] : '');
   save(); redrawAll(); showCard('line', line);
-  toast(`L${line.no || ''}: начало и конец поменялись местами — ↶ вернёт`);
+  toast(`L${line.no || ''}: начало и конец поменялись местами${(data.points || []).some(p => (p.attr || {}).pk === line.id) ? ' — подписи пикет-смещения теперь от нового начала' : ''} — ↶ вернёт`);
 }
 // сдвиг или копия на север/восток (на местности); точку можно поставить в крестик
 function moveForm(kind, obj) {
@@ -10167,7 +10360,7 @@ function toDxf() {
   const E = [], ent = (...kv) => { for (let i = 0; i < kv.length; i += 2) E.push(String(kv[i]), kv[i] === 1 ? dxfStr(kv[i + 1]) : String(kv[i + 1]).replace(/[\r\n]+/g, ' ')); dxfTxtBox(kv); };
   dxfBoxes = []; dxfVtxBuild(); dxfLbl = [];   // перевод строки в значении сломал бы файл
   const blocks = new Set(), blkType = new Map(), ltypes = new Map();
-  const ATTRS = [['НОМЕР', 0], ['ОТМ_ПОДП', 0], ['ОТМ_НИЗ', 0], ['ОТМ', 1], ['КОД', 1], ['ПРИМ', 1], ['ИСТОЧНИК_H', 1], ['СКО', 1], ['РЕЛЬЕФ', 1]];   // [тег, 1 — невидимый]; отметку видно подписью с запятой (ГОСТ Р 21.101 п. 5.4), а ОТМ — то же число с точкой для программ рельефа
+  const ATTRS = [['НОМЕР', 0], ['ОТМ_ПОДП', 0], ['ОТМ_НИЗ', 0], ['ПК', 0], ['ХАР', 0], ['ОТМ', 1], ['КОД', 1], ['ПРИМ', 1], ['ИСТОЧНИК_H', 1], ['СКО', 1], ['РЕЛЬЕФ', 1]];   // [тег, 1 — невидимый]; отметку видно подписью с запятой (ГОСТ Р 21.101 п. 5.4), а ОТМ — то же число с точкой для программ рельефа
   const okLL = a => a && isFinite(+a[0]) && isFinite(+a[1]);              // NaN/Infinity в одной точке испортили бы весь файл (AutoCAD не откроет)
   for (const p of data.points.filter(q => okLL([q.lat, q.lng]))) {
     // точки без отметки — в свой слой «…_БЕЗ_H», чтобы их нули не попали в поверхность рельефа
@@ -10177,7 +10370,7 @@ function toDxf() {
     blocks.add(blk); if (!blkType.has(blk)) blkType.set(blk, p);   // по первой точке кода — её знак (тип и атрибуты)
     ent(0, 'INSERT', 8, lay, 66, 1, 2, blk, 10, x, 20, y, 30, z, ...(p.rot && isFinite(+p.rot) ? [50, (-Number(p.rot)).toFixed(1)] : []));   // поворот: на экране — по часовой, в DXF — против
     const val = { НОМЕР: p.no || '', ОТМ_ПОДП: H == null ? '' : planNum(H, 2), ОТМ_НИЗ: /^w_/.test(p.type) && wellBottom(p) != null ? planNum(wellBottom(p), 2) : '', ОТМ: H == null ? '' : H.toFixed(2), КОД: codeOf(p.type), ПРИМ: [p.name, pointNote(p)].filter(Boolean).join(' '),
-      ИСТОЧНИК_H: H == null ? '' : H_SRC[p.hSrc] || 'вручную', СКО: p.q && p.q.acc != null ? f3(p.q.acc) : !p.q && p.approx != null ? f3(p.approx) : '', РЕЛЬЕФ: H == null ? '' : reliefOf(p) ? '1' : '0' };   // для поверхности в GeoniCS / КРЕДО — фильтр по атрибуту
+      ИСТОЧНИК_H: H == null ? '' : H_SRC[p.hSrc] || 'вручную', СКО: p.q && p.q.acc != null ? f3(p.q.acc) : !p.q && p.approx != null ? f3(p.approx) : '', РЕЛЬЕФ: H == null ? '' : reliefOf(p) ? '1' : '0', ПК: (p.attr || {}).pk ? ((pointPk(p) || {}).text || '') : '', ХАР: ps0 && ps0.tree && p.attr ? (c => [...c.names, c.metric, p.attr.hist ? 'историч.' : ''].filter(Boolean).join(' '))(treeChar(p.attr)) : '' };   // порода и размеры дерева — видимой строкой   // для поверхности в GeoniCS / КРЕДО — фильтр по атрибуту
     const d0 = DXF_TEXT_M, vis = ATTRS.filter(a => !a[1]).map(a => String(val[a[0]] || '')), lw = Math.max(1, ...vis.map(t => t.length)) * d0 * DXF_CHAR_W + 0.6 * d0, lh = vis.filter(Boolean).length * 1.2 * d0 + 0.4 * d0;
     const pw = (POINTS[p.type] || {}).pole ? poleDirs(p.attr) : [], km5 = DXF_M_PER_MM, near = q => { const tx0 = q.e ? +x + 0.6 * d0 : +x - lw, tx1 = q.e ? +x + lw : +x - 0.6 * d0, ty0 = q.n ? +y + 0.4 * d0 : +y - lh, ty1 = q.n ? +y + lh : +y - 0.5 * d0, hb = 0.45 * km5;   // настоящие края текста; запас — полширины наконечника
       return pw.some(w => { const t = w * Math.PI / 180; for (let k = 0; k <= 16; k++) { const d = (0.5 + 4.0 * k / 16) * km5, px = +x + Math.sin(t) * d, py = +y + Math.cos(t) * d; if (px > tx0 - hb && px < tx1 + hb && py > ty0 - hb && py < ty1 + hb) return true; } return false; }); };
@@ -10222,6 +10415,15 @@ function toDxf() {
       const Rk = slopeTicks(top, toe, SLOPE_STEP_MM * km, SLOPE_SHORT_MM * km, SLOPE_WIDE_MM * km);
       for (const [p, q, long] of Rk.segs) ent(0, 'LINE', 8, lay, ...(llt && long ? [6, llt.name] : []), 10, f3(p.x), 20, f3(p.y), 30, 0, 11, f3(q.x), 21, f3(q.y), 31, 0);
     }
+    if (sp.style === 'forest' && l.latlngs.length >= 3) { const Lt = forestLayout(l.attr, (t, h) => String(t).length * h * DXF_CHAR_W);   // характеристика древостоя (зн. 367): текст, значок-блок, черта дроби
+      if (Lt) { const V = l.latlngs.map(ll => { const [x, y] = xyz(ll); return { x: +x, y: +y }; }), c = areaCentroid(V), km = DXF_M_PER_MM, lay2 = useLayer('ТОПО_ПОДПИСИ', 'veg');
+        for (const it of Lt.items) {
+          if (it.k === 't') { const X = f3(c.x + it.x * km), Y = f3(c.y + it.y * km); ent(0, 'TEXT', 8, lay2, 10, X, 20, Y, 30, 0, 40, f3(it.h * km), 1, it.s, 7, DXF_STYLE, 72, it.mid ? 1 : 0, 11, X, 21, Y, 31, 0, 73, 2); }
+          else if (it.k === 'b') ent(0, 'LINE', 8, lay2, 10, f3(c.x + it.x0 * km), 20, f3(c.y), 30, 0, 11, f3(c.x + it.x1 * km), 21, f3(c.y), 31, 0);
+          else { const blk = String(codeOf(it.type) || 'POINT').toUpperCase().replace(/[^A-ZА-ЯЁ0-9_$-]+/g, '_').slice(0, 31) || 'POINT', sc = (it.h / (18 / 24 * SYM_MM)).toFixed(4);
+            blocks.add(blk); if (!blkType.has(blk)) blkType.set(blk, { type: it.type });
+            ent(0, 'INSERT', 8, lay2, 2, blk, 10, f3(c.x + it.x * km), 20, f3(c.y + it.y * km), 30, 0, 41, sc, 42, sc, 43, sc); }
+        } } }
     if (sp.area && l.latlngs.length >= 3) { const V = l.latlngs.map(ll => { const [x, y] = xyz(ll); return { x: +x, y: +y }; }), c = areaCentroid(V); ent(0, 'TEXT', 8, useLayer('ТОПО_ПОДПИСИ'), 10, c.x.toFixed(3), 20, c.y.toFixed(3), 30, 0, 40, DXF_TEXT_M, 1, coverOf(l), 7, DXF_STYLE, 72, 4, 11, c.x.toFixed(3), 21, c.y.toFixed(3), 31, 0); }   // буква покрытия — в середине
     const label = [sp.kind === 'building' ? buildingLabel(sp, l) : '', NET_LINE_KINDS.has(sp.kind) ? netCaption(l) : l.caption, (l.attr && l.attr.caption) || ''].filter(Boolean).join(' ');
     if (label) {                                                         // подпись — у середины самого длинного участка, вдоль него и чуть в стороне: не в точке колодца
