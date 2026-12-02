@@ -2053,7 +2053,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 151;
+const APP_BUILD = 152;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -11878,8 +11878,8 @@ function profModel(inp) {                                               // inp: 
     const th = i => Math.atan((fact0[i + 1].v - fact0[i].v) / (fact0[i + 1].s - fact0[i].s)), bend = new Map(), turn = new Map();
     for (let i = 1; i + 1 < fact0.length; i++) { const dt = th(i) - th(i - 1), L1 = fact0[i].s - fact0[i - 1].s, L2 = fact0[i + 1].s - fact0[i].s;
       if (Math.abs(dt) * (L1 + L2) / 8 > HDD_SAG_M) { bend.set(i, ((L1 + L2) / 2) / Math.abs(dt)); turn.set(i, dt); } }   // стрелка прогиба больше 3 см — излом, меньше — шум съёмки
-    const radAt = i => {                                               // радиус в точке: по соседям, а на пологой кривой с частым шагом — по более длинным хордам (до 60 м), пока прогиб не станет больше шума
-      for (let k = 1; i - k >= 0 && i + k < fact0.length; k++) { const a = fact0[i - k], b = fact0[i], c = fact0[i + k], L1 = b.s - a.s, L2 = c.s - b.s; if (L1 + L2 > 60) break;
+    const radAt = i => {                                               // радиус в точке: по соседям, а на пологой кривой с частым шагом — по более длинным хордам (до 25 м: дальше в хорду попали бы соседние кривые), пока прогиб не станет больше шума
+      for (let k = 1; i - k >= 0 && i + k < fact0.length; k++) { const a = fact0[i - k], b = fact0[i], c = fact0[i + k], L1 = b.s - a.s, L2 = c.s - b.s; if (k > 1 && L1 + L2 > 25) break;
         const dt = Math.abs(Math.atan((c.v - b.v) / L2) - Math.atan((b.v - a.v) / L1)); if (dt * (L1 + L2) / 8 > HDD_SAG_M) return ((L1 + L2) / 2) / dt; }
       return null; };
     for (const p of pts) { const i = fact0.findIndex(q => Math.abs(q.s - p.s) < 0.05), R = i >= 0 ? radAt(i) : null; p.rad = R != null && R <= HDD_RAD_MAX ? R : null; }
@@ -11906,9 +11906,10 @@ function profSheetSize(wNeed, hNeed) {                                  // на�
 // листы и примитивы в мм листа: {k:'l', a, b, w, dash, lay} отрезок; {k:'t', x, y, h, s, rot, al, lay} текст (al: 0 слева, 1 середина, 2 справа; по высоте — середина)
 function profLayout(M, o) {                                             // o: {hs — масштаб по горизонтали (1:hs), vs — по вертикали, title, hKind, d — диаметр мм, pk(s) — подпись пикета, pk0s — метры пикетажа в начале, dir}
   const kh = 1000 / o.hs, kv = 1000 / o.vs, rows = M.hdd ? PROF_ROWS_HDD : PROF_ROWS, gridH = rows.reduce((a, r) => a + r[2], 0);
+  const tieH = M.hdd && M.plan && M.plan.ties && M.plan.ties.length ? (M.plan.ties.length + 1) * HDD_TIE_ROW + 10 : 0;   // таблица привязок — над сечениями
   const planH = M.hdd && M.plan ? hddPlanBox(M.plan, kh).h + 26 : 0, secW = M.hdd ? 2 * HDD_SEC_W + 25 : 0;   // ГНБ: полоса плана над профилем, поперечники справа
   const lblMax = Math.max(0, ...M.cross.map(c => ([c.name, c.d ? 'Ø' + c.d : '', c.h != null ? '000,00' : 'отметка не снята —'].join(' ').length + 2) * 2 * DXF_CHAR_W), ...M.wells.map(w => String(w.no || '').length * PROF_TXT_MM * DXF_CHAR_W + 3));   // вертикальные подписи над землёй
-  const profH = Math.max(PROF_PROF_MIN, (M.hi - M.UG + 1.5) * kv + lblMax), M0 = 20, M1 = 5, top = 22, bottom = 20;   // поля: слева 20, остальные 5; над профилем — заголовок; под сеткой — штамп 15 мм
+  const profH = Math.max(PROF_PROF_MIN, (M.hi - M.UG + 1.5) * kv + lblMax, M.hdd ? HDD_SEC_H + tieH + 6 : 0), M0 = 20, M1 = 5, top = 22, bottom = 20;   // поля: слева 20, остальные 5; над профилем — заголовок; под сеткой — штамп 15 мм
   const needH = M1 + top + planH + profH + gridH + bottom + M1, span = M.len * kh, fixedW = M0 + PROF_HEAD_MM + 10 + M1 + secW;
   let sheets = [], fmt = profSheetSize(fixedW + span, needH);
   if (fmt) sheets = [{ s0: 0, s1: M.len, fmt }];
@@ -11944,6 +11945,7 @@ function profLayout(M, o) {                                             // o: {h
       if (M.plan) hddPlan(M, o, { L, T, X, kh, y0: H - M1 - top - planH + 4, y1: H - M1 - top - 2, x0: M0 + 5, sx0, s0: sh.s0, s1: sh.s1 });
       const sx = xEnd + 15, sy0 = gy1 + 2, sy1 = Math.min(H - M1 - top - planH - 2, sy0 + HDD_SEC_H);   // поперечники на концах перехода (11.4.11)
       if (si === 0) hddSection(M, o, 0, { L, T, x0: sx, y0: sy0, x1: sx + HDD_SEC_W, y1: sy1 });
+      if (si === 0 && tieH) hddTieTable(M, { L, T, x0: sx, y0: sy1 + 4, w: 2 * HDD_SEC_W + 10 });
       if (si === sheets.length - 1) hddSection(M, o, 1, { L, T, x0: sx + HDD_SEC_W + 10, y0: sy0, x1: sx + 2 * HDD_SEC_W + 10, y1: sy1 }); }
     // сетка: боковик и строки
     let y = gy1; const rowY = {};
@@ -12015,6 +12017,32 @@ function profLayout(M, o) {                                             // o: {h
 // Схема ГНБ (v6, хвост п. 18): план створа над профилем и поперечные сечения на концах перехода (СП 341.1325800.2017, 11.4.9, 11.4.11)
 const HDD_SEC_H = 95;                                                   // высота поля поперечника, мм листа
 const HDD_SEC_W = 70;                                                   // ширина поля поперечника, мм листа
+// Привязки створа ГНБ к стационарным объектам (СП 341.1325800.2017, 11.4.9): от концов и углов поворота — по два ближайших объекта (линейная засечка)
+const HDD_TIE_MAX_M = 50, HDD_TIE_MIN_M = 0.3, HDD_TIE_TURN = 0.05, HDD_TIE_CORNERS = 6, HDD_TIE_ROW = 4;   // дальше 50 м — не привязка; ближе 0,3 м — объект на самой трубе; угол поворота от ~3°
+function hddTies(P, nos, objs, scale) {                                 // P — вершины створа {x, y}; objs — [{x, y, name, id}]; scale — план на метр местности
+  const n = P.length, k = scale > 0 ? scale : 1, far = (i, st) => { for (let j = i + st; j >= 0 && j < n; j += st) if (Math.hypot(P[j].x - P[i].x, P[j].y - P[i].y) >= 0.05) return j; return -1; };
+  const ang = i => { const p = far(i, -1), q = far(i, 1); if (p < 0 || q < 0 || (i > 0 && Math.hypot(P[i].x - P[i - 1].x, P[i].y - P[i - 1].y) < 0.05)) return 0;   // сдвоенная вершина — не угол
+    const a = Math.atan2(P[i].y - P[p].y, P[i].x - P[p].x), b = Math.atan2(P[q].y - P[i].y, P[q].x - P[i].x); let d = Math.abs(b - a); if (d > Math.PI) d = 2 * Math.PI - d; return d; };
+  const corners = []; for (let i = 1; i + 1 < n; i++) { const d = ang(i); if (d > HDD_TIE_TURN) corners.push([i, d]); }
+  const idx = [...new Set([0, ...corners.sort((a, b) => b[1] - a[1]).slice(0, HDD_TIE_CORNERS).map(c => c[0]).sort((a, b) => a - b), n - 1])], out = [];
+  for (const i of idx) {
+    const near = objs.map(o => ({ o, d: Math.hypot(o.x - P[i].x, o.y - P[i].y) / k })).filter(q => q.d >= HDD_TIE_MIN_M && q.d <= HDD_TIE_MAX_M).sort((a, b) => a.d - b.d), used = new Set(), two = [];
+    for (const q of near) { if (used.has(q.o.id)) continue; used.add(q.o.id); two.push(q); if (two.length === 2) break; }   // два разных объекта: два угла одного здания — плохая засечка
+    const what = i === 0 ? 'начало' : i === n - 1 ? 'конец' : 'угол', no = (nos && nos[i]) || String(i + 1);
+    for (const q of two) out.push({ pt: `${no} (${what})`, obj: q.o.name, d: q.d });
+    if (!two.length) out.push({ pt: `${no} (${what})`, obj: '', d: null });
+  }
+  return out.some(t => t.d != null) ? out : out.slice(0, 1).map(t => ({ ...t, pt: 'весь створ' }));   // объектов рядом нет — одна строка, а не по строке на точку
+}
+function hddTieTable(M, g) {                                            // g: {L, T, x0, y0, w} — таблица растёт вверх от y0
+  const R = (M.plan && M.plan.ties) || [], lay = 'ПРОФИЛЬ_ТЕКСТ', rows = R.length, c = [0, 28, g.w - 24, g.w], yT = g.y0 + (rows + 1) * HDD_TIE_ROW;
+  g.T(g.x0, yT + 3, 'Привязки створа к стационарным объектам (СП 341.1325800.2017, п. 11.4.9)', lay, 2.2);
+  for (let r = 0; r <= rows + 1; r++) g.L(g.x0, g.y0 + r * HDD_TIE_ROW, g.x0 + g.w, g.y0 + r * HDD_TIE_ROW, lay);
+  for (const x of c) g.L(g.x0 + x, g.y0, g.x0 + x, yT, lay);
+  const cell = (r, k, t, al) => g.T(al === 2 ? g.x0 + c[k + 1] - 1 : g.x0 + c[k] + 1, yT - (r + 0.5) * HDD_TIE_ROW, t, lay, 2, 0, al || 0), maxCh = Math.floor((c[2] - c[1] - 2) / (2 * DXF_CHAR_W));
+  cell(0, 0, 'Точка створа'); cell(0, 1, 'Объект'); cell(0, 2, 'Расст., м');
+  R.forEach((t, i) => { cell(i + 1, 0, t.pt.length > 18 ? t.pt.slice(0, 17) + '…' : t.pt); const o = t.obj || 'объектов ближе 50 м не снято — см. координаты'; cell(i + 1, 1, o.length > maxCh ? o.slice(0, maxCh - 1) + '…' : o); if (t.d != null) cell(i + 1, 2, planNum(t.d, 2), 2); });
+}
 function hddPlanBox(plan, kh) {                                         // план в осях «от начала к концу»: u — вдоль, v — поперёк (м)
   const P = plan.P, E0 = P[0].y, N0 = P[0].x, a = Math.atan2(P[P.length - 1].x - N0, P[P.length - 1].y - E0), ca = Math.cos(a), sa = Math.sin(a);
   const U = P.map(q => ({ u: (q.y - E0) * ca + (q.x - N0) * sa, v: -(q.y - E0) * sa + (q.x - N0) * ca }));
@@ -12136,6 +12164,12 @@ function profInputs(line, noGround) {                                           
       cross.push({ s: cum[i - 1] + X[0] * (C.G[i - 1] || 0), h: ha != null && hb != null ? ha + (hb - ha) * X[1] : null, d: profDiam(o.attr), name: (sp.index || String(sp.name || 'сеть').split(' ')[0]) + (o.no ? ' L' + o.no : '') }); } }
   const ends = at.hdd ? [line.latlngs[0], line.latlngs[line.latlngs.length - 1]].map(ll => { const c = sk42(ll[0], ll[1]); return { x: c.x, y: c.y }; }) : null;
   const plan = at.hdd ? { P: C.P.slice(0, line.latlngs.length).map(q => ({ x: q.x, y: q.y })), s: cum, ends, no: verts.map(v => v.no) } : null;   // план ГНБ: геометрия в одной зоне, координаты концов — в системе плана
+  if (plan) { const objs = [], pt = (ll, name, id) => { if (Array.isArray(ll) && isFinite(+ll[0]) && isFinite(+ll[1])) { const q = planeXY(L.latLng(ll[0], ll[1]), C.zone); objs.push({ x: q.x, y: q.y, name, id }); } };
+    data.points.forEach((p, pi) => { const sp = POINTS[p.type] || {}, well = GROUP_OF[p.type] === 'wells', pole = sp.pole || /^pole_/.test(p.type); if (!well && !pole) return;
+      pt([p.lat, p.lng], `${String(sp.name || (well ? 'колодец' : 'опора')).replace(/\s*\(.*\)\s*$/, '').replace(/^./, ch => ch.toLowerCase())}${p.no != null && p.no !== '' ? ' № ' + p.no : ''}`, 'p' + (p.id != null ? p.id : '#' + pi)); });
+    data.lines.forEach((o, oi) => { if ((LINES[o.type] || {}).kind !== 'building' || !Array.isArray(o.latlngs)) return; const lab = typeof buildingLabel === 'function' ? buildingLabel(LINES[o.type], o) : '';
+      o.latlngs.forEach((ll, k) => pt(ll, `угол здания${lab ? ' ' + lab : ''}${o.no ? ' L' + o.no : ''}, вершина ${k + 1}`, 'l' + (o.id != null ? o.id : '#' + oi))); });
+    try { plan.ties = hddTies(plan.P, plan.no, objs, gkScale(L.latLng(line.latlngs[0]))); } catch (e) { plan.ties = []; } }
   const par = [];                                                       // параллельные скважины ГНБ у концов: ближе 10 м (СП 341, 11.4.11)
   for (const o of at.hdd ? data.lines : []) { if (o === line || (line.id && o.id === line.id) || !(o.attr || {}).hdd || !Array.isArray(o.latlngs) || o.latlngs.length < 2) continue;
     const Q = o.latlngs.map(a => planeXY(L.latLng(a), C.zone)), dEnd = q => { let b = Infinity; for (let j = 1; j < Q.length; j++) { const a = Q[j - 1], c = Q[j], dx = c.x - a.x, dy = c.y - a.y, L2 = dx * dx + dy * dy, t = L2 ? Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / L2)) : 0; b = Math.min(b, Math.hypot(q.x - a.x - t * dx, q.y - a.y - t * dy)); } return b; };
