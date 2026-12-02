@@ -1688,7 +1688,7 @@ function refDistanceKm(lat, lng) {
 }
 // число на плане — с точкой, как в ГКИНП (142.37); в карточках и формах — с запятой (mText)
 function planNum(v, digits) { return Number(v).toFixed(digits).replace('.', ','); }   // подписи на плане — с запятой (ГОСТ Р 21.101-2026, п. 5.4.1, 5.4.3); машинные числа (атрибут ОТМ в DXF, CSV) — отдельно
-function mText(v, digits) { return v.toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits }); }
+function mText(v, digits) { return Number(v).toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits }); }
 
 function heightsMenu() {
   const r = hgt.ref, here = gps ? refDistanceKm(gps.lat, gps.lng) : null;
@@ -1799,7 +1799,7 @@ const MEAS_MIN_FIXES = 5;
 const M_PER_DEG = 111320;
 let measuring = null;
 function measTol(o) { return (MEAS_KINDS.find(k => k.id === o.kind) || MEAS_KINDS[0]).mm * o.scale / 1000; }   // м на местности
-function cmText(m) { return m < 1 ? Math.round(m * 100) + ' см' : m.toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' м'; }
+function cmText(m) { m = Number(m); return m < 1 ? Math.round(m * 100) + ' см' : m.toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' м'; }
 
 // Среднее и разброс отсчётов. Отсчёты телефона идут подряд и похожи друг на друга, поэтому разброс бывает
 // меньше настоящей ошибки — за оценку берём большее из разброса и точности, которую сообщает приёмник.
@@ -2053,7 +2053,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 142;
+const APP_BUILD = 143;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -3075,7 +3075,8 @@ function sagSpan(line, k0) {
   let d = ((line.attr || {}).sag || {})[k0], k = k0; const V = line.latlngs; if (!d) return null;
   if (d.a && d.b && !(sagSame(V[k], d.a) && sagSame(V[k + 1], d.b))) {
     k = -1; for (let j = 0; j + 1 < V.length; j++) { if (sagSame(V[j], d.a) && sagSame(V[j + 1], d.b)) { k = j; break; } if (sagSame(V[j], d.b) && sagSame(V[j + 1], d.a)) { k = j; d = { ...d, h1: d.h2, h2: d.h1, sw: groundDist(V[j], V[j + 1]) - d.sw }; break; } }   // развёрнута — подвесы местами, точка — от другой опоры
-    if (k < 0) return V.some(p => sagSame(p, d.a) || sagSame(p, d.b)) ? { k: k0, err: 'опоры пролёта сдвинуты или удалены — посчитайте провис заново' } : null;   // ни одной опоры нет — пролёт ушёл в другую часть разрезанной линии
+    if (k < 0 && !V.some(p => sagSame(p, d.a) || sagSame(p, d.b)) && V[k0 + 1] && (d.n == null || d.n === V.length)) k = k0;   // линию сдвинули или повернули целиком — опоры те же по номеру
+    else if (k < 0) return V.some(p => sagSame(p, d.a) || sagSame(p, d.b)) ? { k: k0, err: 'опоры пролёта сдвинуты или удалены — посчитайте провис заново' } : null;   // ни одной опоры нет — пролёт ушёл в другую часть разрезанной линии
   }
   if (!V[k] || !V[k + 1]) return null;
   const R = sagSurface(), near = i => { const ll = L.latLng(V[i][0], V[i][1]), p = data.points.find(q => isFinite(+q.lat) && isFinite(+q.lng) && pointH(q) != null && L.latLng(q.lat, q.lng).distanceTo(ll) < 0.3); return p ? pointH(p) : null; };
@@ -3134,7 +3135,7 @@ function sagForm(line) {
       const n = ['h1', 'h2', 'sw', 'zw'].map(x => parseNum(v[x]));
       if (!n.every(isFinite) || ['h1', 'h2', 'sw', 'zw'].some(x => String(v[x]).trim() === '')) { toast('Нужны оба подвеса, расстояние и высота провода — числа в метрах'); return false; }
       if (!(n[2] > 0 && n[2] < Lg)) { toast(`Точка на проводе — между опорами: от 0 до ${mText(Lg, 1)} м`); return false; }
-      sag[k] = { kind: v.kind === 'abs' ? 'abs' : 'ag', h1: n[0], h2: n[1], sw: n[2], zw: n[3], a: line.latlngs[k].slice(0, 2), b: line.latlngs[k + 1].slice(0, 2) };   // опоры пролёта — чтобы найти его после правки вершин
+      sag[k] = { kind: v.kind === 'abs' ? 'abs' : 'ag', h1: n[0], h2: n[1], sw: n[2], zw: n[3], a: line.latlngs[k].slice(0, 2), b: line.latlngs[k + 1].slice(0, 2), n: line.latlngs.length };   // опоры пролёта — чтобы найти его после правки вершин
     }
     line.attr = { ...(line.attr || {}), sag }; if (!Object.keys(sag).length) delete line.attr.sag;
     save(); redrawAll(); showCard('line', line);
@@ -3640,7 +3641,7 @@ function drawLines() {
     if ((line.attr || {}).sumLbl && pts.length >= 2 && !lblOnce.has('s' + line.id)) { lblOnce.add('s' + line.id);   // площадь / длина — по желанию; внутри контура или над серединой самого длинного участка
       const RG2 = lineRing(line), P2 = RG2.V.map(a => map.latLngToContainerPoint(a)), at = sumLblAt(P2, RG2.closed), str = sumLblText(line), size = 2.5 * MM;
       if (at.dir == null) { const hh = size * TEXT_K + 3, ww = tw(str, size, true) + 4, q = NEAR_SPOTS.map(([u, v]) => ({ x: at.x + u * ww, y: at.y + v * hh })).find(c => labelsAll || !hits(textBox(c, 0, 0, ww, hh), line.id)); if (q) { reserve(textBox(q, 0, 0, tw(str, size, true) + 4, hh), line.id); el('text', { x: q.x.toFixed(1), y: q.y.toFixed(1), 'font-size': size * TEXT_K, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-style': 'italic', fill: 'currentColor' }, g).textContent = str; } }
-      else { const i0 = P2.findIndex((q, i) => i && Math.abs((q.x + P2[i - 1].x) / 2 - at.x) < 0.01 && Math.abs((q.y + P2[i - 1].y) / 2 - at.y) < 0.01), A = P2[i0 - 1], B = P2[i0], ds = Math.hypot(B.x - A.x, B.y - A.y);
+      else { const i0 = P2.findIndex((q, i) => i && Math.abs((q.x + P2[i - 1].x) / 2 - at.x) < 0.01 && Math.abs((q.y + P2[i - 1].y) / 2 - at.y) < 0.01), A = i0 > 0 ? P2[i0 - 1] : null, B = i0 > 0 ? P2[i0] : null, ds = A && B ? Math.hypot(B.x - A.x, B.y - A.y) : 0;
         if (i0 > 0 && ds > 20 * MM) { const sp2 = polyMeasure([A, B]); placeText(g, sp2, ds / 2, str, { dy: -2.4 * MM, size }) || placeText(g, sp2, ds / 2, str, { dy: 2.4 * MM, size }); } }
     }
     if (NO_STATE.has(spec.kind)) { curOwner = null; if (spec.kind === 'fence' && spec.tag) { curOwner = line.id; captionAlong(g, path, pts, spec.tag); curOwner = null; } continue; }
@@ -3899,7 +3900,7 @@ function showCard(kind, obj) {
   let icon, name, sub, kv, ll;
   if (kind === 'point') {
     const s = POINTS[obj.type] || POINTS.mark, c = coordText(L.latLng(obj.lat, obj.lng));
-    icon = symbolSvg(pointSvg(obj), 34, objColor(obj, kind)); name = s.name + (obj.name ? ' — ' + esc(pointLabel(obj)) : '');
+    icon = symbolSvg(pointSvg(obj), 34, objColor(obj, kind)); name = esc(s.name) + (obj.name ? ' — ' + esc(pointLabel(obj)) : '');
     if (s.frac) name = s.name + (pointLabel(obj) ? ' — ' + esc(pointLabel(obj)) : '');
     if (s.pole) { const a = obj.attr || {}; name = [(POLE_KINDS.find(k => k[0] === a.kind) || POLE_KINDS[0])[1], 'опора: ' + (POLE_MATS.find(m => m[0] === a.mat) || POLE_MATS[0])[1].toLowerCase(), a.tr === true ? 'трансформатор' : '', poleWires(a).length + ' пров.', poleStays(a).length ? poleStays(a).length + ' отт.' : ''].filter(Boolean).map(esc).join(', ') + (pointLabel(obj) ? ' — ' + esc(pointLabel(obj)) : ''); }
     if (s.svgFor && !s.pole) name = s.name.replace(/ \(.*\)$/, '') + ' — ' + esc(((COVERS.find(c => c[0] === (obj.attr || {}).cover) || COVERS[0])[1]));
@@ -3941,7 +3942,7 @@ function showCard(kind, obj) {
     kv = [...(obj.no ? [['№', 'L' + esc(obj.no)]] : []), ['Длина', isCadKind(obj) ? mText(lenP, 2) + ' м на плоскости (как в межевом плане; длины сторон — тоже)' : (() => { const V = obj.latlngs, cl = !!(LINES[obj.type] || {}).closed && V.length > 2; let g = 0; for (let i = 1; i < V.length; i++) g += groundDist(V[i - 1], V[i]); if (cl) g += groundDist(V[V.length - 1], V[0]); return mText(g, 2) + ' м на местности' + (Math.abs(lenP - g) >= GROUND_NOTE_M ? ` <span style="color:var(--muted)">(на плоскости ${mText(lenP, 2)} м)</span>` : ''); })()], ['Вершин', obj.latlngs.length + (withH ? `, с отметками ${withH}` : ', без отметок')]];
     const ci = obj.attr && obj.attr.circle;
     if (BUILT_TXT[obj.built]) kv.push(['Построено', BUILT_TXT[obj.built]]);
-    { const e = (obj.attr || {}).egrn; if (e) kv.push(['ЕГРН', [e.kind + (e.cn ? ' ' + e.cn : ''), e.area != null ? 'S ' + mText(e.area, 0) + ' м²' : '', e.use, e.addr].filter(Boolean).map(esc).join('<br>')]); }   // из выписки Росреестра
+    { const e = (obj.attr || {}).egrn; if (e) kv.push(['ЕГРН', [e.kind + (e.cn ? ' ' + e.cn : ''), e.part ? 'контур ' + e.part + ' (внутренний или часть участка)' : '', e.area != null ? 'S ' + mText(e.area, 0) + ' м²' + (e.part ? ' — на весь участок' : '') : '', e.use, e.addr].filter(Boolean).map(esc).join('<br>')]); }   // из выписки Росреестра
     if (s.kind === 'note') {
       sub = esc(noteStr(obj)) || (s.style === 'dim' ? 'длина пишется сама' : s.style === 'sketch' ? 'от руки' : 'без текста');
       if (s.style === 'dim') kv.push(['Промеры', obj.latlngs.slice(1).map((ll, i) => mText(groundDist(obj.latlngs[i], ll), 2)).join(' · ') + ' м на местности']);
@@ -5335,7 +5336,7 @@ function transformSheet() {
   const def = gkDef(zone0), xy = (lat, lng) => { const [y, x] = proj4('WGS84', def, [lng, lat]); return { x, y }; };
   const withScale = !!pref('tfScale', false);
   const all = data.points.concat(vertexPts()), tol = 0.1 * planScale / 1000;   // допуск невязки — 0,1 мм на плане (5 см на 1:500)
-  const zoneY = Y => Y < 1e6 ? { zone: zone0, y: zone0 * 1e6 + Y } : planeZone(Y);   // Y без номера зоны — в зоне плана, а не центра карты
+  const zoneY = Y => !crs().zoned ? { zone: zone0, y: Y } : Y < 1e6 ? { zone: zone0, y: zone0 * 1e6 + Y } : planeZone(Y);   // МСК — без номера зоны в Y   // Y без номера зоны — в зоне плана, а не центра карты
   const pairs = tfRows.map(r => { const p = all.find(q => String(q.no) === String(r.no)); if (!p) return null; const c = xy(p.lat, p.lng), z = zoneY(r.Y); return z ? { ...c, X: r.X, Y: z.zone === zone0 ? z.y : NaN, p, r } : null; }).filter(q => q && isFinite(q.X) && isFinite(q.Y));
   const fit = pairs.length ? helmertFit(pairs, withScale) : null;
   const spread = pairs.length >= 2 ? Math.max(...pairs.flatMap(a => pairs.map(b => Math.hypot(a.X - b.X, a.Y - b.Y)))) : 0;   // общие точки рядом — поворот ненадёжен
@@ -6273,7 +6274,7 @@ function ctCut(L, cuts, gap) {
   return keep.filter(([a, b]) => b - a > 1e-6).map(([a, b]) => [at(a), ...pts.filter((q, i) => d[i] > a && d[i] < b), at(b)]);
 }
 function ctResult() {
-  const sig = JSON.stringify([ctStep(), ctThickN(), ctMaxEdge(), pref('ctSmooth', true), planScale, data.points.filter(inRelief).map(p => [p.lat, p.lng, pointH(p)]), data.lines.filter(l => CT_STRUCT.has(l.type)).map(l => [l.latlngs, l.hs])]);
+  const sig = JSON.stringify([ctStep(), ctThickN(), ctMaxEdge(), pref('ctSmooth', true), planScale, data.points.filter(inRelief).map(p => [p.lat, p.lng, pointH(p)]), data.lines.filter(l => CT_STRUCT.has(l.type)).map(l => [l.latlngs, l.hs, l.attr && l.attr.toe, l.attr && l.attr.toeHs])]);   // подошва откоса — тоже вход горизонталей
   if (ctCache && ctCache.sig === sig) return ctCache.R;
   const R = ctBuild(); R.marks = R.lines.length ? ctMarks(R) : { lbl: [], ticks: [] };
   ctCache = { sig, R }; return R;
@@ -6711,7 +6712,13 @@ function codeUndo() {
 // контур строения из двух углов — не контур: убрать (иначе в плане «здание» из одной стороны)
 function codeTidy(t) {
   const line = codeOpenLine(t);
-  if (line && (LINES[t] || {}).closed && line.latlngs.length < 3) { data.lines = data.lines.filter(l => l !== line); save(); redrawAll(); toast(`${codeLabel(t)}: контур из двух углов не сохранён — снимите хотя бы три угла`); }
+  if (line && (LINES[t] || {}).closed && line.latlngs.length < 3) {      // контур из двух углов — не контур, но снятые углы (ГНСС) не теряем: простыми точками со своими номерами и отметками
+    let no = nextNo(data.points.concat(vertexPts()));
+    const pts = line.latlngs.map((a, i) => { const z = line.hs && line.hs[i], nn = Array.isArray(line.nos) && line.nos[i] != null && line.nos[i] !== '' ? line.nos[i] : null, p = { id: uid(), no: nn != null ? (Number.isInteger(+nn) ? +nn : nn) : no++, type: GENERIC.point, lat: a[0], lng: a[1], name: '', how: 'code', made: new Date().toISOString(), note: `угол «${codeLabel(t)}»` };
+      if (z && hasH(z.h)) { p.h = Number(z.h); if (z.src) p.hSrc = z.src; } return p; });
+    data.lines = data.lines.filter(l => l !== line); data.points.push(...pts); save(); redrawAll();
+    toast(`${codeLabel(t)}: контур из двух углов не построен — углы сохранены точками; для контура снимите хотя бы три угла`);
+  }
 }
 // первые вершины в ожидании — кружком на карте, чтобы видеть, откуда пойдёт линия
 function codeDraw() {
@@ -9075,7 +9082,7 @@ const TiffLayer = L.Layer.extend({
 // Чертёж читается в телефоне: отрезки, полилинии (с дугами), окружности, дуги, эллипсы, сплайны, точки, тексты и блоки (знаки
 // топоплана). Координаты — плоская система: X чертежа — на восток, Y — на север (как в нашей выгрузке DXF). В широту и долготу
 // пересчитываются один раз при загрузке и хранятся в базе телефона (IndexedDB «tk-dxf»); список и настройки — в pref myDxf.
-const DXF_MAX_TEXTS = 300000, DXF_MAX_CAND = 50000;
+const DXF_MAX_TEXTS = 300000, DXF_MAX_CAND = 50000;   // и не больше 5 млн сущностей со всеми вставками блоков (dxfEmit)
 const DXF_MAX_MB = 60, DXF_MAX_VERTS = 1500000,DXF_BLOCK_DEPTH = 4, DXF_ARC_STEP = 6;   // дуга — отрезками не длиннее 6°
 const DXF_OPS = [[1, 'ярко'], [0.6, 'приглушённо'], [0.35, 'бледно']];
 const DXF_TEXT_MIN_PX = 6, DXF_TEXT_MAX_PX = 80, DXF_TEXT_MAX = 400;  // подписи мельче 6 px не рисуем; на экране — не больше 400
@@ -9186,7 +9193,7 @@ const DXF_MT_AX = [0, 0, 0.5, 1, 0, 0.5, 1, 0, 0.5, 1], DXF_MT_AY = [0, 1, 1, 1,
 async function dxfParse(text, onProgress) {
   const r = dxfReader(text), layers = {}, blocks = {}, ltypes = {};
   const out = { lines: [], pts: [], texts: [], snap: [], lt: [], ltKey: {}, verts: 0, skip: {}, ext: [Infinity, Infinity, -Infinity, -Infinity], cand: [], ftx: [] };   // cand — точки съёмки (блоки и POINT верхнего уровня), ftx — свободные подписи (номер и отметка рядом)
-  const ctx = { layers, blocks, out, ltypes, ltscale: 1 };
+  const ctx = { layers, blocks, out, ltypes, ltscale: 1, emits: 0 };
   let section = null, steps = 0;
   r.next();
   while (!r.end) {
@@ -9242,6 +9249,7 @@ const DXF_OCS = new Set(['TEXT', 'ATTRIB', 'CIRCLE', 'ARC', 'LWPOLYLINE', 'INSER
 const DXF_QUIET = new Set(['VIEWPORT', 'ATTDEF', 'SEQEND', 'VERTEX', 'ENDBLK', '3DFACE', 'XLINE', 'RAY']);   // не показываем и не жалуемся
 function dxfEmit(e, T, inh, depth, ctx) {
   const { layers, blocks, out } = ctx, g = e.g, t = e.type;
+  if (++ctx.emits > 5e6) throw new Error('В чертеже слишком много вложенных блоков — выполните РАСЧЛЕНИТЬ или выгрузите только нужный участок');   // блок, вставляющий сам себя тысячи раз, — не повесит телефон
   if (out.verts > DXF_MAX_VERTS) throw new Error(`Чертёж слишком большой (больше ${DXF_MAX_VERTS / 1e6} млн вершин) — выгрузите только нужный участок или слои`);
   if (gn(g, 67, 0) === 1 || gn(g, 60, 0) === 1) return;              // лист (не модель) и невидимые
   let layer = dxfName(g); if (layer === '0' && inh) layer = inh.layer; // слой «0» в блоке — слой вставки
@@ -11140,7 +11148,7 @@ function toDxf() {
     const idxTxt = sp.kind === 'indexed' && pref('dxfNetIdx', false) ? (l.state === 'reserve' ? 'тр' : sp.numberedIndex ? String(l.count || 1) : (l.count > 1 ? l.count : '') + (sp.index || '')) : '';
     const NL = idxTxt ? netIdxPlaces(V3, idxTxt, DXF_M_PER_MM, !!sp.closed) : null;   // буквы сети (В, К, Г…) — текстом в разрывах линии: видны в любом CAD без наших типов линий
     const kn = zs ? l.latlngs.map((a, i) => !!(l.hs && l.hs[i] && hasH(l.hs[i].h))) : null, ka = kn ? kn.indexOf(true) : -1, kb = kn ? kn.lastIndexOf(true) : -1;
-    if (zs && !NL && !sp.closed && (ka > 0 || kb < V3.length - 1)) {    // концы без отметок: 3D — только между снятыми, концы — плоские в слое _БЕЗ_H
+    if (zs && !NL && !sp.closed && ka >= 0 && (ka > 0 || kb < V3.length - 1)) {   // ka < 0 — отметок у вершин нет (ручная горизонталь с высотой) — линия целиком 3D    // концы без отметок: 3D — только между снятыми, концы — плоские в слое _БЕЗ_H
       const layN = useLayer(laySfx(lay, ['noh']), NET_KIND[l.type]), seg = (a, b, z3) => { if (b - a < 1) return; ent(0, 'POLYLINE', 8, z3 ? lay : layN, ...(lt ? [6, lt.name] : []), 66, 1, 10, 0, 20, 0, 30, 0, 70, z3 ? 8 : 0);
         for (let i = a; i <= b; i++) ent(0, 'VERTEX', 8, z3 ? lay : layN, 10, f3(V3[i].x), 20, f3(V3[i].y), 30, z3 ? V3[i].z.toFixed(3) : 0, 70, z3 ? 32 : 0); ent(0, 'SEQEND', 8, z3 ? lay : layN); };
       seg(0, ka, false); seg(ka, kb, true); seg(kb, V3.length - 1, false);
@@ -11765,7 +11773,8 @@ function toCtrlSheet() {
 const sheetJoin = rows => csvJoin([...passportLines().map(l => [l]), [], ...rows]);
 // \u0432\u0435\u0434\u043e\u043c\u043e\u0441\u0442\u0438 \u2014 \u0434\u043b\u044f \u0440\u0443\u0441\u0441\u043a\u043e\u0433\u043e Excel: \u0440\u0430\u0437\u0434\u0435\u043b\u0438\u0442\u0435\u043b\u044c \u00ab;\u00bb, \u0434\u0440\u043e\u0431\u043d\u0430\u044f \u0447\u0430\u0441\u0442\u044c \u0447\u0435\u0440\u0435\u0437 \u0437\u0430\u043f\u044f\u0442\u0443\u044e (\u0441 \u0442\u043e\u0447\u043a\u043e\u0439 Excel \u0441\u0447\u0438\u0442\u0430\u0435\u0442 \u0447\u0438\u0441\u043b\u043e \u0442\u0435\u043a\u0441\u0442\u043e\u043c \u0438\u043b\u0438 \u0434\u0430\u0442\u043e\u0439)
 const xlsNum = v => { const s = String(v == null ? '' : v); return /^-?\d+\.\d+$/.test(s) ? s.replace('.', ',') : s; };
-const csvJoin = (rows, textCols) => '\ufeff' + rows.map(r => r.map((v, i) => `"${(textCols && textCols.has(i) ? String(v == null ? '' : v) : xlsNum(v)).replace(/"/g, '""')}"`).join(';')).join('\r\n');
+const csvSafe = t => /^[=+@\t\r]/.test(t) || /^-(?![\d.,])/.test(t) ? "'" + t : t;   // \u0444\u043e\u0440\u043c\u0443\u043b\u0430 \u0438\u0437 \u0447\u0443\u0436\u043e\u0433\u043e DXF/KML \u0432 \u0438\u043c\u0435\u043d\u0438 \u0442\u043e\u0447\u043a\u0438 \u2014 \u0442\u0435\u043a\u0441\u0442\u043e\u043c, \u0430 \u043d\u0435 \u043a\u043e\u043c\u0430\u043d\u0434\u043e\u0439 Excel
+const csvJoin = (rows, textCols) => '\ufeff' + rows.map(r => r.map((v, i) => `"${(typeof csvSafe === 'function' ? csvSafe : t => t)(textCols && textCols.has(i) ? String(v == null ? '' : v) : xlsNum(v)).replace(/"/g, '""')}"`).join(';')).join('\r\n');
 // Ведомость колодцев: номер, координаты, отметки люка и лотков, глубина, колодец
 function toWellsSheet() {
   const rows = [['№ п/п', '№ колодца', 'Вид', 'X ' + planeName(), 'Y ' + planeName(), 'Отм. люка', 'Лоток 1', 'Куда 1', 'Лоток 2', 'Куда 2', 'Лоток 3', 'Куда 3', 'Глубина', 'Диаметр, мм', 'Материал', 'Примечание']];
@@ -12224,7 +12233,7 @@ const USYM_MAX = 60;
 function usymClean(d) {                                                // из файла и настроек — только то, что нужно, без мусора
   if (!d || typeof d !== 'object') return null;
   const id = /^u_[a-z0-9]{2,12}$/.test(String(d.id || '')) ? String(d.id) : null; if (!id) return null;
-  return { id, name: String(d.name || 'Свой знак').slice(0, 60), code: cleanCode(d.code || '').slice(0, 20), shape: USYM_SHAPES.some(s => s[0] === d.shape) ? d.shape : 'circle',
+  return { id, name: String(d.name || 'Свой знак').replace(/[<>&"']/g, '').slice(0, 60), code: cleanCode(d.code || '').slice(0, 20), shape: USYM_SHAPES.some(s => s[0] === d.shape) ? d.shape : 'circle',
     fill: d.fill === true, letter: String(d.letter || '').replace(/[<>&"']/g, '').slice(0, 3), relief: d.relief === true };
 }
 function usymSvg(d) {
@@ -12569,9 +12578,10 @@ function xmlText(u8) {
 }
 // в архиве Росреестра — XML (и подпись .sig), иногда ещё один ZIP внутри
 async function egrnFromZip(files, depth = 0) {
+  const held = Object.values(files).reduce((t, u) => t + (u && u.length || 0), 0);   // внешний архив уже в памяти — вложенный разбираем, только если вместе не выйдет за предел
   for (const [n, u8] of Object.entries(files)) {
     if (/\.xml$/i.test(n)) { const t = xmlText(u8); if (isEgrnXml(t)) return t; }
-    if (/\.zip$/i.test(n) && depth < 1 && u8.length < 100e6 && u8[0] === 0x50 && u8[1] === 0x4b) { const t = await egrnFromZip(await readZip(u8), depth + 1); if (t) return t; }   // один вложенный архив и не больше 100 МБ — иначе «бомба» на телефоне
+    if (/\.zip$/i.test(n) && depth < 1 && u8.length < 100e6 && held < 150e6 && u8[0] === 0x50 && u8[1] === 0x4b) { const t = await egrnFromZip(await readZip(u8), depth + 1); if (t) return t; }   // один вложенный архив и не больше 100 МБ — иначе «бомба» на телефоне
   }
   return null;
 }
@@ -12579,10 +12589,12 @@ const xmlUnesc = s => String(s || '').replace(/&quot;/g, '"').replace(/&apos;/g,
 // разбор без DOM (большие КПТ — десятки мегабайт): объекты с номером, видом, площадью, ВРИ, адресом и контурами [[{x, y}]]
 function parseEgrn(text) {
   const out = [], T = String(text);
-  const recRe = /<((?:\w+:)?(?:land_record|build_record|construction_record|object_under_construction_record|Parcel|Building|Construction|Uncompleted))\b([^>]*?)(?<!\/)>([\s\S]*?)<\/\1>/g;   // самозакрытый тег записи (<Parcel …/>) — не запись: иначе склеит со следующей
+  const openRe = /<((?:\w+:)?(?:land_record|build_record|construction_record|object_under_construction_record|Parcel|Building|Construction|Uncompleted))\b([^>]*?)(?<!\/)>/g;   // самозакрытый тег записи (<Parcel …/>) — не запись: иначе склеит со следующей
   const KIND = { land_record: 'ЗУ', parcel: 'ЗУ', build_record: 'ОКС', building: 'ОКС', construction_record: 'ОКС', construction: 'ОКС', object_under_construction_record: 'ОНС', uncompleted: 'ОНС' };
-  let m;
-  while ((m = recRe.exec(T))) {
+  let o;
+  while ((o = openRe.exec(T))) {
+    const close = '</' + o[1] + '>', end = T.indexOf(close, openRe.lastIndex); if (end < 0) break;   // конец записи — простым поиском: битый файл без закрывающих тегов не зависнет на часы
+    const m = [null, o[1], o[2], T.slice(openRe.lastIndex, end)]; openRe.lastIndex = end + close.length;
     const tag = m[1].replace(/^\w+:/, ''), attrs = m[2], body = m[3].replace(/<((?:\w+:)?(?:object_parts|SubParcels|parts))\b[\s\S]*?<\/\1>/g, '');   // части участка (обременения) — не граница участка
     const cn = xmlUnesc((/<cad_number>([^<]+)<\/cad_number>/.exec(body) || [])[1] || (/CadastralNumber="([^"]+)"/.exec(attrs) || [])[1] || '');
     const areaS = (/<area>\s*<value>([\d.,]+)<\/value>/.exec(body) || /<area>([\d.,]+)<\/area>/.exec(body) || /<(?:\w+:)?Area>\s*<(?:\w+:)?Area>([\d.,]+)</.exec(body) || /<(?:\w+:)?Area>([\d.,]+)<\/(?:\w+:)?Area>/.exec(body) || [])[1];   // у здания — <area>95.4</area> (старый формат — <Area>95.4</Area>)
@@ -12611,10 +12623,10 @@ async function egrnImport(text) {
   const sk = [...new Set(objs.map(o => o.sk).filter(Boolean))].slice(0, 2).join(', ');
   if (crsId !== 'msk' && !(await ask(`Координаты выписки — в МСК${sk ? ` (${esc(sk)})` : ''}, а план сейчас в «${esc(planeName())}». Загрузить как есть? Правильно — сначала выбрать МСК региона (Меню → система координат).`, 'Загрузить'))) return;
   const lines = []; let bad = 0, l0 = nextNo(data.lines);
-  for (const o of objs) for (const ring of o.rings) {
+  for (const o of objs) for (const [ri, ring] of o.rings.entries()) {
     const ll = ring.map(q => soPlace({ x: q.x, y: q.y })); if (ll.some(q => !q)) { bad++; continue; }
     const V = ll.map(q => [q.lat, q.lng]); if (V.length > 2 && (V[0][0] !== V[V.length - 1][0] || V[0][1] !== V[V.length - 1][1])) V.push(V[0].slice());   // контур — замкнуть
-    lines.push({ id: uid(), no: l0++, type: 'cad_ex', latlngs: V, caption: o.cn, count: 1, attr: { egrn: { cn: o.cn, kind: o.kind, area: o.area, use: o.use.slice(0, 300), addr: o.addr.slice(0, 300) } } });
+    lines.push({ id: uid(), no: l0++, type: 'cad_ex', latlngs: V, caption: o.cn, count: 1, attr: { egrn: { cn: o.cn, kind: o.kind, area: o.area, use: o.use.slice(0, 300), addr: o.addr.slice(0, 300), ...(o.rings.length > 1 ? { part: `${ri + 1} из ${o.rings.length}` } : {}) } } });   // многоконтурный участок или дырка — контур помечен: площадь из выписки — на весь участок
   }
   if (!lines.length) { toast(`Координаты выписки не пересчитались в «${planeName()}» — выберите МСК региона`); return; }
   const c = map.getCenter(), far = lines.filter(l => L.latLng(l.latlngs[0]).distanceTo(c) > SO_FAR_KM * 1000).length;
