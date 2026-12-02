@@ -2053,7 +2053,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 149;
+const APP_BUILD = 150;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -4164,6 +4164,7 @@ function openForm(title, fields, onSave, saveText) {
     const id = 'f_' + x.key;
     const input = x.type === 'select'
       ? `<select id="${id}">${x.options.map(([v, t]) => `<option value="${esc(v)}"${String(v) === String(x.value) ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`
+      : x.type === 'area' ? `<textarea id="${id}" rows="3" placeholder="${esc(x.placeholder || '')}" style="width:100%;box-sizing:border-box;min-height:72px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);font:inherit;resize:vertical">${esc(x.value == null ? '' : x.value)}</textarea>`   // реквизиты, представители — в несколько строк
       : `<input id="${id}" type="${x.type === 'number' ? 'text' : 'text'}" inputmode="${x.type === 'number' ? 'decimal' : 'text'}" value="${esc(x.value == null ? '' : x.value)}" placeholder="${esc(x.placeholder || '')}" autocomplete="off">`;
     return { half: x.half, html: `<div><label for="${id}">${esc(x.label)}</label>${input}${x.hint ? `<div class="hint">${esc(x.hint)}</div>` : ''}</div>` };
   });
@@ -9925,6 +9926,7 @@ $('btnMenu').onclick = () => openList('Меню', [
   { id: 'project', icon: '▣', text: 'Объект: ' + (objectName() || ((projectList().find(p => p.id === projectId) || {}).name) || 'без названия') + ' — сменить, новый' },
   { id: 'passport', icon: '✎', text: objectName() ? 'Паспорт объекта (в выгрузки)' : 'Паспорт объекта: заполнить' },
   { id: 'isch', icon: '▤', text: isTitle(meta()) ? 'Вид листа: ' + String(meta().isKind).trim() + ' — изменить' : 'Исполнительная схема: вид листа, подписи, допуски' },
+  ...(typeof actsMenu === 'function' ? [{ id: 'acts', icon: '📄', text: 'Акты по 344/пр: ГРО и разбивка осей (Word)' }] : []),
   { id: 'check', icon: '✓', text: 'Проверка перед сдачей' },
   { id: 'sums', icon: 'Σ', text: 'Длина и площадь выделенных: касайтесь линий и контуров' },
   { id: 'linepts', icon: '⋯', text: 'Линия по снятым точкам (по номерам: 12, 13, 15–18)' },
@@ -10059,6 +10061,7 @@ const MENU = {
   project: () => projectsMenu(),
   passport: () => passportForm(),
   isch: () => isForm(),
+  acts: () => actsMenu(),
   check: () => checkSheet(),
   sums: () => sumStart(),
   dxfprof: () => codesMenu(),
@@ -12130,6 +12133,206 @@ function profDesignSheet(line, draft) {                                 // пр�
       setTimeout(() => profDesignSheet(line, draft2), 0); toast('Посчитано по уклону — проверьте и нажмите «Сохранить»');
     }, 'Посчитать');
   };
+}
+// Word-документ без библиотек (v6, хвост п. 14 — акты по образцам 344/пр): document.xml + обвязка в zip (makeZip).
+// Блоки: {p: текст, b, i, al: 'c'|'r'|'j', sz (пт), line — подчёркнутое поле на всю строку, cap — подпись мелким под чертой, sp — отступ после (пт)}; {tbl: [[ячейка…]…], w: [доли], hdr} — таблица с рамкой
+const DOCX_FONT = 'Times New Roman', DOCX_SZ = 12, DOCX_CAP_SZ = 8, DOCX_TW = Math.round(180 * 56.6929);   // ширина текста: А4 минус поля 20 и 10 мм, в twips
+const docxEsc = t => String(t == null ? '' : t).replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+function docxRun(text, o) {                                             // фрагмент текста; переводы строк — <w:br/>
+  const rpr = `<w:rPr><w:rFonts w:ascii="${DOCX_FONT}" w:hAnsi="${DOCX_FONT}" w:cs="${DOCX_FONT}"/>${o.b ? '<w:b/>' : ''}${o.i ? '<w:i/>' : ''}<w:sz w:val="${Math.round((o.sz || DOCX_SZ) * 2)}"/>${o.u ? '<w:u w:val="single"/>' : ''}</w:rPr>`;
+  return String(text == null ? '' : text).split('\n').map((s, k) => `<w:r>${rpr}${k ? '<w:br/>' : ''}<w:t xml:space="preserve">${docxEsc(s)}</w:t></w:r>`).join('');
+}
+function docxPara(b) {
+  const al = { c: 'center', r: 'right', j: 'both' }[b.al] || 'left', sz = b.cap ? DOCX_CAP_SZ : b.sz || DOCX_SZ;
+  const bdr = b.line ? '<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/></w:pBdr>' : '';
+  let runs = Array.isArray(b.runs) ? b.runs.map(r => r.tab ? '<w:r><w:tab/></w:r>' : docxRun(r.t, { sz, i: b.cap, ...r })).join('') : docxRun(b.p, { sz, b: b.b, i: b.i || b.cap, u: b.u });
+  if (b.right != null) runs += '<w:r><w:tab/></w:r>' + docxRun(b.right, { sz });   // справа в той же строке (дата против номера)
+  const tabs = b.right != null ? `<w:tabs><w:tab w:val="right" w:pos="${DOCX_TW}"/></w:tabs>` : Array.isArray(b.tabs) ? `<w:tabs>${b.tabs.map(([mm, a]) => `<w:tab w:val="${a || 'left'}" w:pos="${Math.round(mm * 56.6929)}"/>`).join('')}</w:tabs>` : '';   // tabs: [[мм, 'left'|'center'|'right']]
+  return `<w:p><w:pPr>${bdr}${tabs}<w:spacing w:before="0" w:after="${Math.round((b.sp == null ? (b.cap ? 4 : 2) : b.sp) * 20)}" w:line="240" w:lineRule="auto"/><w:jc w:val="${al}"/></w:pPr>${runs}</w:p>`;
+}
+function docxTable(b, widthTw) {
+  const w = Array.isArray(b.w) && b.w.length ? b.w : b.tbl[0].map(() => 1), sum = w.reduce((a, c) => a + c, 0), tw = w.map(x => Math.round(widthTw * x / sum));
+  const cell = (t, k, hdr) => `<w:tc><w:tcPr><w:tcW w:w="${tw[k] || tw[0]}" w:type="dxa"/></w:tcPr>${docxPara({ p: t, sz: b.sz || 10, b: hdr, al: hdr ? 'c' : (typeof t === 'number' || /^[-+]?\d+(?:[.,]\d+)?$/.test(String(t)) ? 'r' : 'l'), sp: 0 })}</w:tc>`;
+  const rows = b.tbl.map((r, i) => `<w:tr>${r.map((t, k) => cell(t, k, b.hdr && i === 0)).join('')}</w:tr>`).join('');
+  const bd = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(s => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="000000"/>`).join('');
+  return `<w:tbl><w:tblPr><w:tblW w:w="${widthTw}" w:type="dxa"/><w:tblBorders>${bd}</w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>${tw.map(x => `<w:gridCol w:w="${x}"/>`).join('')}</w:tblGrid>${rows}</w:tbl>`;
+}
+function docxXml(blocks) {                                              // document.xml: А4, поля 20/10/20/20 мм (левое 20 — подшивка)
+  const tw = mm => Math.round(mm * 56.6929), W = tw(210 - 20 - 10);
+  const body = blocks.map(b => b.tbl ? docxTable(b, W) + docxPara({ p: '', sp: 4 }) : b.pb ? '<w:p><w:r><w:br w:type="page"/></w:r></w:p>' : docxPara(b)).join('');
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="${tw(210)}" w:h="${tw(297)}"/><w:pgMar w:top="${tw(20)}" w:right="${tw(10)}" w:bottom="${tw(20)}" w:left="${tw(20)}" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`;
+}
+function docxFiles(blocks) {                                            // части пакета OOXML — минимальный набор, Word и LibreOffice открывают
+  const enc = s => new TextEncoder().encode(s);
+  return [
+    { name: '[Content_Types].xml', data: enc('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>') },
+    { name: '_rels/.rels', data: enc('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>') },
+    { name: 'word/document.xml', data: enc(docxXml(blocks)) }
+  ];
+}
+// Акты по образцам приказа Минстроя № 344/пр (ред. 23.06.2025), прил. N 1 и N 2 к составу ИД: освидетельствование ГРО и разбивка осей.
+// Текст — дословно (База знаний, разд. 40). Строка «_____» — поле: значение из справочника участников и формы акта, пусто — черта для руки.
+// Шаблон: ['l', текст] — надпись; ['f', ключ] — поле (подчёркнутая строка); ['f'] — пустая строка-продолжение; ['c', текст] — подпись мелким под чертой;
+// ['i', текст, ключ] — текст и поле в одной строке; ['p', текст] — абзац; ['t', текст] — заголовок по центру; ['nd'] — номер и дата; ['s', роль] — подпись; ['tail', подпись к «Приложения»]
+const ACT_ORG_CAP = [
+  '(фамилия, имя, отчество (последнее - при наличии), адрес места жительства, ОГРНИП, ИНН индивидуального предпринимателя,',
+  'полное и (или) сокращенное наименование, ОГРН, ИНН, адрес юридического лица в пределах его места нахождения, телефон или факс,'];
+const ACT_SRO_CAP = 'полное и (или) сокращенное наименование, ОГРН, ИНН саморегулируемой организации, членом которой является указанное юридическое лицо или индивидуальный предприниматель (за исключением случаев, когда членство в саморегулируемых организациях в области строительства, реконструкции, капитального ремонта объектов капитального строительства не требуется)';
+const ACT_NRS_CAP = '(должность (при наличии), фамилия, инициалы, идентификационный номер в национальном реестре специалистов в области строительства (за исключением случаев, когда членство в саморегулируемых организациях в области строительства, реконструкции, капитального ремонта объектов капитального строительства не требуется),';
+const ACT_ROLES = {
+  devSC: 'Представитель застройщика, технического заказчика, лица, ответственного за эксплуатацию здания, сооружения, или регионального оператора по вопросам строительного контроля',
+  build: 'Представитель лица, осуществляющего строительство, реконструкцию, капитальный ремонт',
+  buildSC: 'Представитель лица, осуществляющего строительство, реконструкцию, капитальный ремонт, по вопросам строительного контроля',
+  design: 'Представитель лица, осуществляющего подготовку проектной документации (в случае привлечения застройщиком лица, осуществляющего подготовку проектной документации, для проверки соответствия выполняемых работ проектной документации согласно части 2 статьи 53 Градостроительного кодекса Российской Федерации)',
+  gro: 'Представитель лица, выполнившего работы по созданию геодезической разбивочной основы (в случае выполнения работ по созданию геодезической разбивочной основы по договору, заключенному с иными лицами)',
+  axes: 'Представитель лица, выполнившего работы по разбивке осей объекта капитального строительства на местности (в случае выполнения работ по разбивке осей объекта капитального строительства на местности по договору, заключенному с иными лицами)'
+};
+const ACT_EXEC_CAP = [['c', '(должность (при наличии), фамилия, инициалы, реквизиты распорядительного документа, подтверждающего полномочия,'], ['f'],
+  ['c', 'с указанием полного и (или) сокращенного наименования, ОГРН, ИНН, адреса юридического лица в пределах его места нахождения,'], ['f'],
+  ['c', 'фамилии, имени, отчества (последнее - при наличии), адреса места жительства, ОГРНИП, ИНН индивидуального предпринимателя)']];
+function actHead(kind) {                                                // шапка — одинаковая у обоих образцов
+  const org = (key, label, last) => [['l', label], ['f', key], ['c', ACT_ORG_CAP[0]], ['f'], ['c', ACT_ORG_CAP[1]], ['f'], ['c', last]];
+  return [
+    ['l', 'Объект капитального строительства'], ['f', 'obj'], ['c', '(наименование объекта капитального строительства в соответствии с проектной документацией, почтовый или строительный адрес объекта капитального строительства)'],
+    ...org('orgDev', 'Застройщик, технический заказчик, лицо, ответственное за эксплуатацию здания, сооружения, или региональный оператор', ACT_SRO_CAP + ';'),
+    ['f'], ['c', 'фамилия, имя, отчество (последнее - при наличии), паспортные данные, адрес места жительства, телефон или факс - для физических лиц, не являющихся индивидуальными предпринимателями)'],
+    ...org('orgBuild', 'Лицо, осуществляющее строительство, реконструкцию, капитальный ремонт', ACT_SRO_CAP + ')'),
+    ...org('orgDesign', 'Лицо, осуществляющее подготовку проектной документации', ACT_SRO_CAP.replace('строительства, реконструкции, капитального ремонта объектов капитального строительства не требуется', 'архитектурно-строительного проектирования не требуется') + ')'),
+    ['t', 'АКТ'], ['t', kind === 'gro' ? 'освидетельствования геодезической разбивочной основы\nобъекта капитального строительства' : 'разбивки осей объекта капитального строительства на местности'], ['nd'],
+    ['l', ACT_ROLES.devSC], ['f', 'repDevSC'], ['c', ACT_NRS_CAP], ['f'], ['c', 'реквизиты распорядительного документа, подтверждающего полномочия,'], ['f'],
+    ['c', 'с указанием полного и (или) сокращенного наименования, ОГРН, ИНН, адреса юридического лица в пределах его места нахождения (в случае осуществления строительного контроля на основании договора с застройщиком или техническим заказчиком),'], ['f'],
+    ['c', 'фамилии, имени, отчества (последнее - при наличии), адреса места жительства, ОГРНИП, ИНН индивидуального предпринимателя (в случае осуществления строительного контроля на основании договора с застройщиком или техническим заказчиком)'],
+    ['l', ACT_ROLES.build], ['f', 'repBuild'], ['c', '(должность (при наличии), фамилия, инициалы, реквизиты распорядительного документа, подтверждающего полномочия)'],
+    ['l', ACT_ROLES.buildSC], ['f', 'repBuildSC'], ['c', ACT_NRS_CAP], ['f'], ['c', 'реквизиты распорядительного документа, подтверждающего полномочия)'],
+    ['l', ACT_ROLES.design], ['f', 'repDesign'], ...ACT_EXEC_CAP,
+    ['l', ACT_ROLES[kind]], ['f', 'repExec'], ...ACT_EXEC_CAP
+  ];
+}
+function actTemplate(kind) {                                            // весь акт: шапка, основная часть (своя у ГРО и у разбивки), конец, подписи
+  const body = kind === 'gro' ? [
+    ['p', 'рассмотрели представленную документацию на геодезическую разбивочную основу для строительства, реконструкции, капитального ремонта'], ['f', 'objName'], ['c', '(наименование объекта капитального строительства)'],
+    ['p', 'и произвели осмотр закрепленных на местности знаков этой основы.'],
+    ['p', 'Предъявленные к освидетельствованию знаки геодезической разбивочной основы для строительства, реконструкции, капитального ремонта, их координаты, отметки, места установки и способы закрепления соответствуют требованиям проектной документации, а также техническим регламентам, иным нормативным правовым актам'],
+    ['f', 'docs'], ['c', '(номер, другие реквизиты чертежа,'], ['f'], ['c', 'наименование проектной документации, сведения о лицах, осуществляющих подготовку раздела проектной'], ['f'],
+    ['c', 'документации, наименования и структурные единицы технических регламентов, иных нормативных правовых актов)'],
+    ['p', 'и выполнены с соблюдением заданной точности построений и измерений.']
+  ] : [
+    ['p', 'составили настоящий акт о том, что произведена в натуре разбивка осей'], ['f', 'axes'],
+    ['i', 'объекта капитального строительства ', 'objName'], ['c', '(наименование объекта капитального строительства)'],
+    ['p', 'При этом установлено:'], ['p', '1. Разбивка произведена по данным'], ['f', 'byData'], ['c', '(номер, другие реквизиты чертежа, наименование проектной документации)'],
+    ['i', '2. Закрепление осей произведено ', 'fix'], ['p', '3. Обозначение осей, нумерация и расположение точек соответствуют проектной документации.'],
+    ['p', 'Разбивка осей объекта капитального строительства на местности соответствует требованиям проектной документации, а также техническим регламентам, иным нормативным правовым актам'],
+    ['f', 'docs'], ['c', '(номер, другие реквизиты чертежа, наименование проектной документации,'], ['f'], ['c', 'сведения о лицах, осуществляющих подготовку раздела проектной документации,'], ['f'],
+    ['c', 'наименования и структурные единицы технических регламентов, иных нормативных правовых актов)'],
+    ['p', 'и выполнена с соблюдением заданной точности построений и измерений.']
+  ];
+  return [...actHead(kind), ...body,
+    ['i', 'Дополнительные сведения ', 'extra'], ['copies'], ['i', 'Приложения ', 'att'], ['c', kind === 'gro' ? '(чертежи, схемы, ведомости)' : '(схема закрепления осей)'],
+    ...['devSC', 'build', 'buildSC', 'design', kind].map(r => ['s', r])];
+}
+const ACT_SIGN_KEY = { devSC: 'repDevSCn', build: 'repBuildN', buildSC: 'repBuildSCn', design: 'repDesignN', gro: 'repExecN', axes: 'repExecN' };
+function actDate(t) {                                                   // «02.12.2026» → '"02" декабря 2026 г.'; пусто или не дата — бланк
+  const m = /^\s*(\d{1,2})[./](\d{1,2})[./](\d{4})\s*$/.exec(String(t || '')), M = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+  return m && +m[2] >= 1 && +m[2] <= 12 && +m[1] >= 1 && new Date(+m[3], +m[2] - 1, +m[1]).getDate() === +m[1] ? `"${m[1].padStart(2, '0')}" ${M[+m[2] - 1]} ${m[3]} г.` : '"__" ___________ 20__ г.';
+}
+function actBlocks(kind, v) {                                           // шаблон + значения → блоки Word
+  const val = k => String((v || {})[k] == null ? '' : v[k]).trim(), out = [];
+  for (const it of actTemplate(kind)) {
+    const [k, a, b] = it;
+    if (k === 'l') out.push({ p: a, sp: 0 });
+    else if (k === 'f') out.push({ p: a ? val(a) : '', line: true, sp: 0 });
+    else if (k === 'c') out.push({ p: a, cap: true, al: 'c' });
+    else if (k === 'p') out.push({ p: a, al: 'j', sp: 2 });
+    else if (k === 't') out.push({ p: a, b: true, al: 'c', sp: 2 });
+    else if (k === 'i') out.push({ runs: [{ t: a }, val(b) ? { t: val(b), u: true } : { t: '_'.repeat(Math.max(10, 60 - a.length)) }], sp: 0 });
+    else if (k === 'nd') { out.push({ p: `N ${val('no') || '___________'}`, right: actDate(val('date')), sp: 0 }); out.push({ p: '(дата составления акта)', cap: true, al: 'r' }); }
+    else if (k === 'copies') out.push({ runs: [{ t: 'Акт составлен в ' }, val('copies') ? { t: val('copies'), u: true } : { t: '_________' }, { t: ' экземплярах (в случае заполнения акта на бумажном носителе).' }], al: 'j', sp: 2 });
+    else if (k === 's') { out.push({ p: ACT_ROLES[a], sp: 0 }); const n = val(ACT_SIGN_KEY[a]);
+      out.push({ runs: [n ? { t: n, u: true } : { t: '___________________________' }, { tab: 1 }, { t: '______________' }], tabs: [[85, 'left']], sp: 0 });   // черта подписи — с 85 мм
+      out.push({ runs: [{ tab: 1 }, { t: '(фамилия, инициалы)' }, { tab: 1 }, { t: '(подпись)' }], tabs: [[30, 'center'], [100, 'center']], cap: true, sp: 6 }); }
+  }
+  return out;
+}
+const ACT_PARTY_KEYS = ['addr', 'orgDev', 'orgBuild', 'orgDesign', 'repDevSC', 'repDevSCn', 'repBuild', 'repBuildN', 'repBuildSC', 'repBuildSCn', 'repDesign', 'repDesignN', 'repExec', 'repExecN'];
+function actParties() {                                                 // справочник участников объекта — в паспорте (data.meta.acts.p); пустые имена — из подписей исполнительной схемы
+  const m = meta(), p = ((m.acts || {}).p) || {}, short = t => String(t || '').trim();
+  const or = (k, d) => p[k] === undefined ? d : p[k];                 // не заполняли — подсказка из паспорта и подписей схемы; стёрли — пусто
+  return { ...p, repDevSCn: or('repDevSCn', short(m.pDev)), repBuildN: or('repBuildN', short(m.pBuild)), repDesignN: or('repDesignN', short(m.pDesign)), repExecN: or('repExecN', short(m.pExec || m.performer)),
+    repExec: or('repExec', [m.performer, m.contractor, m.sro].map(short).filter(Boolean).join(', ')) };
+}
+function actGroRows() {                                                 // знаки ГРО: точки группы «Геодезия» с координатами
+  return data.points.filter(p => GROUP_OF[p.type] === 'geo' && isFinite(+p.lat) && isFinite(+p.lng)).map(p => { const c = sk42(p.lat, p.lng), H = pointH(p);
+    return [String(p.no || ''), (POINTS[p.type] || {}).name || '', f3(c.x), f3(c.y), H == null ? '—' : H.toFixed(3), String((p.attr || {}).fix || p.note || '')]; });
+}
+function actSoRows() {                                                  // вынесенные точки «Разбивки»: проект, факт, отклонения в мм; итог — по допуску, записанному при выносе
+  const t0 = soTol(), mm = v => Math.round(v * 1000), num = v => v != null && v !== '' && isFinite(+v), out = [];
+  for (const p of soList()) { if (!p || !p.done || !num(p.x) || !num(p.y) || !num(p.done.x) || !num(p.done.y)) continue;
+    const t = p.done.tol && num(p.done.tol.plan) ? p.done.tol : t0, dx = +p.done.x - +p.x, dy = +p.done.y - +p.y, dh = num(p.h) && num(p.done.h) ? +p.done.h - +p.h : null;
+    const hSkip = p.done.hSkip || (num(p.h) && !num(p.done.h)), okPlan = Math.hypot(dx, dy) <= +t.plan + 1e-9, okH = dh == null || !num(t.h) || Math.abs(dh) <= +t.h + 1e-9;
+    const ok = typeof p.done.ok === 'boolean' ? p.done.ok : okPlan && okH;
+    out.push([String(p.no || p.name || ''), f3(+p.x), f3(+p.y), f3(+p.done.x), f3(+p.done.y), String(mm(dx)), String(mm(dy)), dh == null ? '—' : String(mm(dh)),
+      !ok ? 'вне допуска' : hSkip ? 'в плане в допуске, высота не проверена' : 'в допуске', `${mm(+t.plan)}/${num(t.h) ? mm(+t.h) : '—'}`, String(p.crs || '')]); }
+  return out;
+}
+function actAppendix(kind, v) {                                         // приложение — выпуск программы: каталог знаков ГРО / ведомость разбивки
+  const no = String(v.no || '').trim(), head = `Приложение 1 к акту${no ? ' N ' + no : ''}`, sys = [`Система координат — ${planeName()}. Система высот — ${heightsText()}.`];
+  if (kind === 'gro') { const R = actGroRows(); if (!R.length) return [];
+    return [{ pb: true }, { p: head, al: 'r', sp: 6 }, { p: 'Каталог координат и высот знаков геодезической разбивочной основы', b: true, al: 'c', sp: 4 }, { p: sys[0], sp: 4 },
+      { tbl: [['№ знака', 'Тип знака', 'X, м', 'Y, м', 'H, м', 'Закрепление, примечание'], ...R], w: [1.2, 3, 1.8, 1.8, 1.4, 3], hdr: true, sz: 10 }]; }
+  const R = actSoRows(); if (!R.length) return [];
+  const crs = [...new Set(R.map(r => r[10]).filter(Boolean))], sysS = crs.length === 1 ? `Система координат — ${crs[0]}. Система высот — ${heightsText()}.` : sys[0];   // система задания разбивки, если она одна
+  return [{ pb: true }, { p: head, al: 'r', sp: 6 }, { p: 'Ведомость разбивки (вынос точек осей в натуру)', b: true, al: 'c', sp: 4 }, { p: sysS, sp: 2 },
+    { p: 'Отклонения — вынесенное минус проектное, мм. Допуск — записанный при выносе точки (в плане / по высоте), мм.', sp: 4 },
+    { tbl: [['№', 'X проект', 'Y проект', 'X вынесено', 'Y вынесено', 'ΔX', 'ΔY', 'ΔH', 'Допуск', 'Итог'], ...R.map(r => [...r.slice(0, 8), r[9], r[8]])], w: [0.9, 1.6, 1.6, 1.6, 1.6, 0.8, 0.8, 0.8, 1, 1.9], hdr: true, sz: 9 }];
+}
+function actPartiesForm() {                                             // Меню → «Акты по 344/пр» → «Участники объекта»: один раз на объект — во все акты
+  const p = actParties(), fld = (key, label, ph, area) => ({ key, label, value: p[key] || '', placeholder: ph, ...(area ? { type: 'area' } : {}) });
+  openForm('Участники объекта (для актов)', [
+    fld('addr', 'Почтовый или строительный адрес объекта', 'город, улица, дом / кадастровый квартал'),
+    fld('orgDev', 'Застройщик (технический заказчик): наименование, ОГРН, ИНН, адрес, телефон; СРО', 'ООО «…», ОГРН …, ИНН …, адрес …, тел. …', 1),
+    fld('orgBuild', 'Лицо, осуществляющее строительство: наименование, ОГРН, ИНН, адрес, телефон; СРО', 'ООО «…», ОГРН …, ИНН …; СРО «…»', 1),
+    fld('orgDesign', 'Проектировщик: наименование, ОГРН, ИНН, адрес, телефон; СРО', 'необязательно', 1),
+    fld('repDevSC', 'Стройконтроль заказчика: должность, ФИО, № в НРС, приказ', 'инженер ТН Иванов И. И., НРС С-77-123456, приказ № 5 от 10.01.2026', 1),
+    fld('repDevSCn', '… для подписи: фамилия, инициалы', 'Иванов И. И.'),
+    fld('repBuild', 'Представитель строителя: должность, ФИО, приказ', 'начальник участка …, приказ № …', 1), fld('repBuildN', '… для подписи', ''),
+    fld('repBuildSC', 'Стройконтроль строителя: должность, ФИО, № в НРС, приказ', '', 1), fld('repBuildSCn', '… для подписи', ''),
+    fld('repDesign', 'Представитель проектировщика (если привлечён)', 'необязательно', 1), fld('repDesignN', '… для подписи', ''),
+    fld('repExec', 'Исполнитель геодезических работ (по договору): должность, ФИО, приказ, организация', '', 1), fld('repExecN', '… для подписи', '')
+  ], v => { const m = meta(), acts = { ...(m.acts || {}) }; acts.p = Object.fromEntries(ACT_PARTY_KEYS.map(k => [k, String(v[k] || '').slice(0, 1000)]));
+    data.meta = { ...m, acts }; save(); toast('Участники сохранены — пойдут во все акты объекта'); });
+}
+function actForm(kind) {                                                // данные одного акта; что ввели — запоминается для следующего
+  const m = meta(), last = ((m.acts || {})[kind]) || {}, gro = kind === 'gro', P = actParties();
+  const objName = [String(m.object || '').trim(), String(P.addr || '').trim()].filter(Boolean).join(', ');
+  const nApp = gro ? actGroRows().length : actSoRows().length, appTxt = gro ? (nApp ? `Каталог координат и высот знаков ГРО (приложение 1, знаков: ${nApp})` : '') : (nApp ? `Схема закрепления осей; ведомость разбивки (приложение 1, точек: ${nApp})` : 'Схема закрепления осей');
+  const today2 = new Date().toLocaleDateString('ru-RU');
+  openForm(gro ? 'Акт освидетельствования ГРО' : 'Акт разбивки осей', [
+    { key: 'no', label: 'Номер акта', value: last.no || '', placeholder: '1', half: true }, { key: 'date', label: 'Дата составления', value: today2, placeholder: 'дд.мм.гггг', half: true },
+    { key: 'obj', label: 'Объект (по проекту) и адрес', value: last.obj || objName, type: 'area' },
+    ...(gro ? [] : [{ key: 'axes', label: 'Какие оси разбиты', value: last.axes || '', placeholder: 'А–Г, 1–6' },
+      { key: 'byData', label: '1. Разбивка произведена по данным (чертёж, ПД)', value: last.byData || '', placeholder: 'шифр …-ГП, лист 3 «Разбивочный план»', type: 'area' },
+      { key: 'fix', label: '2. Закрепление осей произведено', value: last.fix || '', placeholder: 'металлическими штырями, обноской' }]),
+    { key: 'docs', label: 'Соответствует требованиям (реквизиты чертежа, ПД, проектировщик, нормы)', value: last.docs || '', placeholder: gro ? 'шифр …, разработчик ООО «…»; СП 126.13330.2017' : 'шифр …; СП 126.13330.2017, п. 6', type: 'area' },
+    { key: 'extra', label: 'Дополнительные сведения', value: last.extra || '', placeholder: 'необязательно' },
+    { key: 'copies', label: 'Экземпляров (для бумаги)', value: last.copies || '2', half: true },
+    { key: 'att', label: 'Приложения', value: last.att || appTxt, half: true }
+  ], v => {
+    if (v.date && actDate(v.date).startsWith('"__"')) { toast('Дата — в виде 02.12.2026'); return false; }
+    if (v.copies && !/^\d{1,2}$/.test(v.copies)) { toast('Экземпляров — число, например 2'); return false; }
+    const keep = { ...v }; delete keep.date; data.meta = { ...m, acts: { ...(m.acts || {}), [kind]: keep } }; save();
+    const vals = { ...P, ...v, objName: String(m.object || '').trim() || v.obj };
+    const blocks = [...actBlocks(kind, vals), ...actAppendix(kind, v)];
+    download(`${gro ? 'akt_GRO' : 'akt_razbivki_osey'}${v.no ? '_N' + String(v.no).replace(/[^\wА-Яа-яЁё-]+/g, '_') : ''}_${today()}.docx`, makeZip(docxFiles(blocks)), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    toast('Акт в Word — по образцу 344/пр. Проверьте, распечатайте, подпишите');
+  }, 'Сделать акт (Word)');
+}
+function actsMenu() {
+  const p = actParties(), filled = ['orgDev', 'orgBuild', 'repDevSC', 'repBuild'].filter(k => String(p[k] || '').trim()).length;
+  openList('Акты по образцам 344/пр', [
+    { id: 'parties', text: `👥 Участники объекта — реквизиты и представители (${filled ? 'заполнено ' + filled + ' из 4 главных' : 'не заполнены'})` },
+    { id: 'gro', text: `📄 Акт освидетельствования геодезической разбивочной основы (знаков ГРО: ${actGroRows().length})` },
+    { id: 'axes', text: `📄 Акт разбивки осей объекта на местности (вынесено точек: ${actSoRows().length})` }
+  ], a => { if (a === 'parties') actPartiesForm(); else actForm(a); });
 }
 function isForm() {
   const m = meta(), val = k => m[k] || '';
