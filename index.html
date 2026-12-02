@@ -2053,7 +2053,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 154;
+const APP_BUILD = 155;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -10453,6 +10453,61 @@ function dxfSheetSvg(txt) {
 }
 const SHEET_PPM_MIN = 2;                                               // реже 2 точек на мм (50 dpi) лист нечитаем — не делаем
 const sheetPpm = (W, H) => Math.min(SHEET_PPM_MAX, Math.sqrt(SHEET_PX_MAX / (W * H)));
+// PDF большого листа частями (v7, п. 1): лист, который не помещается в один PDF, режется на страницы А1/А2/А3 с перекрытием; на каждой — номер части и схема раскладки
+const TILE_FORMATS = [['А1', 841, 594], ['А2', 594, 420], ['А3', 420, 297]], TILE_MARGIN = 5, TILE_LABEL = 8, TILE_OVERLAP = 10, TILE_MAX = 80;
+function sheetTiles(W, H, pw, ph) {                                     // части листа W×H мм на страницах pw×ph: [{x, y, w, h, r, c}], поле страницы — без полей и полосы подписи
+  const cw = pw - 2 * TILE_MARGIN, ch = ph - 2 * TILE_MARGIN - TILE_LABEL, st = (L, c) => L <= c ? 1 : Math.ceil((L - TILE_OVERLAP) / (c - TILE_OVERLAP));
+  const cols = st(W, cw), rows = st(H, ch), out = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const x = cols === 1 ? 0 : Math.min(c * (cw - TILE_OVERLAP), W - cw), y = rows === 1 ? 0 : Math.min(r * (ch - TILE_OVERLAP), H - ch);
+    out.push({ x: Math.max(0, x), y: Math.max(0, y), w: Math.min(cw, W), h: Math.min(ch, H), r, c }); }
+  return { tiles: out, rows, cols, cw, ch };
+}
+const TILE_PPM = 6, TILE_TEXT_PAD = 120;                                // плотность частей (6 точек на мм ≈ 150 dpi) и запас на длину надписи, мм
+function sheetCull(inner) {                                             // разбор SVG листа на элементы с рамками: {head, els: [{s, x0, y0, x1, y1}], tail}
+  const g0 = inner.indexOf('<g'), g1 = g0 < 0 ? -1 : inner.indexOf('>', g0), g2 = inner.lastIndexOf('</g>');
+  if (g1 < 0 || g2 < g1) return null;
+  const body = inner.slice(g1 + 1, g2), els = [], re = /<(line|path|circle|polygon|text)\b[^>]*?(?:\/>|>[^<]*<\/text>)/g, at = (t, k) => { const m = new RegExp(' ' + k + '="(-?[\\d.]+)"').exec(t); return m ? +m[1] : NaN; };
+  let m, last = 0;
+  while ((m = re.exec(body))) { if (m.index !== last) return null; last = re.lastIndex;   // между элементами что-то незнакомое — не режем, отдаём лист целиком
+    const t = m[0], k = m[1]; let xs = [], ys = [], pad = 1;
+    if (k === 'line') { xs = [at(t, 'x1'), at(t, 'x2')]; ys = [at(t, 'y1'), at(t, 'y2')]; }
+    else if (k === 'circle') { const r = at(t, 'r') || 0; xs = [at(t, 'cx') - r, at(t, 'cx') + r]; ys = [at(t, 'cy') - r, at(t, 'cy') + r]; }
+    else if (k === 'text') { xs = [at(t, 'x')]; ys = [at(t, 'y')]; pad = TILE_TEXT_PAD; }
+    else { const src = ((/ (?:d|points)="([^"]*)"/.exec(t) || [])[1] || ''), num = /-?\d+(?:\.\d+)?/g;
+      if (k === 'polygon') { const n = src.match(num) || []; for (let q = 0; q + 1 < n.length; q += 2) { xs.push(+n[q]); ys.push(+n[q + 1]); } }
+      else src.replace(/([MLA])([^MLAZ]*)/g, (m0, c, a) => { const n = a.match(num) || [];
+        if (c === 'A') for (let q = 0; q + 6 < n.length; q += 7) { xs.push(+n[q + 5]); ys.push(+n[q + 6]); pad = Math.max(pad, +n[q] + 1, +n[q + 1] + 1); }   // дуга: конец и запас на радиус
+        else for (let q = 0; q + 1 < n.length; q += 2) { xs.push(+n[q]); ys.push(+n[q + 1]); }
+        return ''; }); }
+    if (!xs.length || xs.concat(ys).some(v => !isFinite(v))) pad = Infinity;
+    els.push({ s: t, x0: Math.min(...xs) - pad, y0: Math.min(...ys) - pad, x1: Math.max(...xs) + pad, y1: Math.max(...ys) + pad, all: pad === Infinity }); }
+  if (last !== body.length) return null;
+  return { head: inner.slice(0, g1 + 1), els, tail: inner.slice(g2) };
+}
+const sheetCullFor = (C, t) => C.head + C.els.filter(e => e.all || (e.x0 <= t.x + t.w && e.x1 >= t.x && e.y0 <= t.y + t.h && e.y1 >= t.y)).map(e => e.s).join('') + C.tail;
+function sheetTileSvg(inner, T, t, i, pw, ph, title) {                   // страница: вырез листа, рамка выреза, подпись и схема раскладки (текущая часть закрашена)
+  const m = TILE_MARGIN, n = T.tiles.length, yb = m + T.ch, k = Math.min(3, (TILE_LABEL - 2) / T.rows, 30 / T.cols), gx = pw - m - T.cols * k, gy = yb + 1;
+  const grid = k < 1 ? '' : T.tiles.map(q => `<rect x="${(gx + q.c * k).toFixed(2)}" y="${(gy + q.r * k).toFixed(2)}" width="${k.toFixed(2)}" height="${k.toFixed(2)}" fill="${q === t ? '#000' : 'none'}" stroke="#000" stroke-width="0.12"/>`).join('');
+  const esc2 = v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${pw}mm" height="${ph}mm" viewBox="0 0 ${pw} ${ph}"><rect width="${pw}" height="${ph}" fill="#fff"/>` +
+    `<svg x="${m}" y="${m}" width="${t.w}" height="${t.h}" viewBox="${t.x} ${t.y} ${t.w} ${t.h}">${inner}</svg>` +
+    `<rect x="${m}" y="${m}" width="${t.w}" height="${t.h}" fill="none" stroke="#000" stroke-width="0.12" stroke-dasharray="2 2"/>` +
+    `<text x="${m}" y="${yb + 5.2}" font-family="Arial, Roboto, sans-serif" font-size="3.4" fill="#000">${esc2(`Часть ${i + 1} из ${n} (ряд ${t.r + 1}, столбец ${t.c + 1}). ${title} Соседние части перекрываются не менее чем на ${TILE_OVERLAP} мм.`)}</text>${grid}</svg>`;
+}
+let sheetPdfBusy = false;
+async function sheetPdfTiles(r, fmt) {                                  // r — {svg, W, H} всего листа; fmt — ['А1', 841, 594]
+  const [name, pw, ph] = fmt, T = sheetTiles(r.W, r.H, pw, ph), inner = r.svg.slice(r.svg.indexOf('>') + 1, r.svg.lastIndexOf('</svg>')), pages = [];
+  if (T.tiles.length > TILE_MAX) { toast(`Получится ${T.tiles.length} частей ${name} — слишком много. Выберите формат крупнее`); return; }
+  if (sheetPdfBusy) { toast('PDF ещё делается — подождите'); return; }
+  sheetPdfBusy = true;
+  try { const C = sheetCull(inner);
+    for (let i = 0; i < T.tiles.length; i++) { toast(`PDF частями: ${i + 1} из ${T.tiles.length}…`);
+      pages.push(await profSvgJpeg(sheetTileSvg(C ? sheetCullFor(C, T.tiles[i]) : inner, T, T.tiles[i], i, pw, ph, `Лист ${r.W}×${r.H} мм, масштаб 1:${planScale}.`), pw, ph, TILE_PPM)); }
+    download(`sheet_${r.W}x${r.H}_${T.tiles.length}x${name === 'А1' ? 'A1' : name === 'А2' ? 'A2' : 'A3'}_1-${planScale}_${today()}.pdf`, new Blob([pdfFromJpegs(pages)], { type: 'application/pdf' }), 'application/pdf');
+    toast(`PDF листа ${r.W}×${r.H} мм частями: ${T.tiles.length} стр. ${name} (${T.rows} × ${T.cols}), на каждой — номер части и схема раскладки`);
+  } catch (e) { toast('PDF частями не получился: ' + ((e && e.message) || e)); }
+  finally { sheetPdfBusy = false; }
+}
 async function sheetPdf() {
   if (!pref('dxfFrame', true)) { toast('Включите в настройках «В DXF — рамка листа и штамп»: PDF делается с того же листа'); return; }
   if (pref('dxfRouteSheets', false)) { toast('Трасса по листам А3 — пока только в DXF. Выключите «длинная трасса по листам», чтобы получить один лист PDF'); return; }
@@ -10460,7 +10515,9 @@ async function sheetPdf() {
   try { r = dxfSheetSvg(new TextDecoder('windows-1251').decode(toDxf())); } catch (e) { toast('Лист не собран: ' + ((e && e.message) || e)); return; }
   if (!r) { toast('На плане нечего выводить или лист больше 5 м — PDF не получится'); return; }
   const ppm = sheetPpm(r.W, r.H), wPx = Math.round(r.W * ppm), hPx = Math.round(r.H * ppm);
-  if (ppm < SHEET_PPM_MIN) { toast(`Лист ${r.W}×${r.H} мм слишком большой для PDF на телефоне — сдайте DXF или включите «длинная трасса по листам»`); return; }
+  if (ppm < SHEET_PPM_MIN) {                                           // в один PDF не помещается — частями, формат на выбор
+    openList(`Лист ${r.W}×${r.H} мм — в один PDF не помещается. Частями формата:`, TILE_FORMATS.map(f => [f[0], sheetTiles(r.W, r.H, f[1], f[2]).tiles.length]).filter(q => q[1] <= TILE_MAX).map(q => ({ id: q[0], text: `${q[0]} — ${q[1]} стр.` })), id => { const f = TILE_FORMATS.find(q => q[0] === id); if (f) sheetPdfTiles(r, f); });
+    return; }
   try {
   const img = new Image();
   const ok = await new Promise(res => { img.onload = () => res(true); img.onerror = () => res(false); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(r.svg.replace(/width="[\d.]+mm" height="[\d.]+mm"/, `width="${wPx}" height="${hPx}"`)); });
@@ -12193,15 +12250,16 @@ function profOpts(line, I) {
   return { km: fmtPk === 'km', pkAt: s0 => pkLabel(s0, I.pk0s / PICKET_STEP_M, I.dir, fmtPk), dLabel: [(line.attr || {}).mat, I.d ? 'Ø' + I.d : ''].filter(Boolean).join(' '),
     hs: +pref('profH', planScale) || planScale, vs: +pref('profV', 100) || 100, title: `${I.hdd ? 'Исполнительная схема перехода методом ГНБ' : 'Продольный профиль'} L${line.no || ''}: ${String(sp.name || 'сеть').replace(/\s*\(.*\)\s*$/, '')}${cap ? ', ' + cap : ''}`, hKind: I.hKind, d: I.d, pk0s: I.pk0s, dir: I.dir, doc: String(meta().docNo || meta().isName || '').slice(0, 60), pipe: (() => { const a = line.attr || {}; return [a.mat, I.d ? 'Ø' + I.d : '', a.mark].filter(Boolean).join(' ').slice(0, 80); })(), base: '' };
 }
-async function profSvgJpeg(svg, W, H) {                                 // лист SVG → JPEG ~200 точек на дюйм (как PDF листа плана)
-  const ppm = sheetPpm(W, H), wPx = Math.round(W * ppm), hPx = Math.round(H * ppm);
+async function profSvgJpeg(svg, W, H, maxPpm) {                         // лист SVG → JPEG ~200 точек на дюйм (как PDF листа плана); maxPpm — плотность поменьше для частей большого листа
+  const ppm = Math.min(sheetPpm(W, H), maxPpm > 0 ? maxPpm : Infinity), wPx = Math.round(W * ppm), hPx = Math.round(H * ppm);
   if (ppm < SHEET_PPM_MIN) throw new Error(`лист ${W}×${H} мм слишком большой для телефона`);
   const img = new Image();
   const ok = await new Promise(res => { img.onload = () => res(true); img.onerror = () => res(false); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.replace(/width="[\d.]+mm" height="[\d.]+mm"/, `width="${wPx}" height="${hPx}"`)); });
   if (!ok || !img.naturalWidth) throw new Error('лист не нарисовался');
   const cv = document.createElement('canvas'); cv.width = wPx; cv.height = hPx; const cx = cv.getContext('2d'); if (!cx) throw new Error('не хватило памяти');
   cx.fillStyle = '#fff'; cx.fillRect(0, 0, wPx, hPx); cx.drawImage(img, 0, 0, wPx, hPx);
-  const blob = await new Promise(res => cv.toBlob(res, 'image/jpeg', 0.92)); if (!blob || blob.type !== 'image/jpeg') throw new Error('не хватило памяти');
+  const blob = await new Promise(res => cv.toBlob(res, 'image/jpeg', 0.92)); cv.width = cv.height = 0;   // память холста — сразу назад: страниц может быть десятки
+  if (!blob || blob.type !== 'image/jpeg') throw new Error('не хватило памяти');
   return { jpg: new Uint8Array(await blob.arrayBuffer()), wPx, hPx, W, H };
 }
 function pdfFromJpegs(pages) {                                          // многостраничный PDF из JPEG: [{jpg, wPx, hPx, W, H}] — по листу на страницу
