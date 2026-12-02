@@ -2053,7 +2053,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 148;
+const APP_BUILD = 149;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -7425,7 +7425,7 @@ function buildMenu(kind, obj) {
     ...(isFence ? [{ id: 'fflip', text: '⇆ Знак ограды — на другую сторону' }] : []),
     ...(isWire ? [{ id: 'sag', text: '⌒ Провис и габарит провода в пролёте (где крестик)' }] : []),
     ...(typeof ozForm === 'function' && (NET_LINE_KINDS.has(sp0.kind) || obj.type === 'sleeve') ? [{ id: 'oz', text: '┆ Охранная зона (пунктир на листе исполнительной схемы)' }] : []),
-    { id: 'par', text: '∥ Параллельная линия на расстоянии (и со сдвигом по высоте)' }, { id: 'vsign', text: '⊙ Знак в каждой вершине (столбы, опоры)' }, { id: 'pkpt', text: '📍 Точка на пикете и смещении (для выноса)' }, { id: 'band', text: '▤ Точки в полосе от линии — ведомость (профиль)' },
+    { id: 'par', text: '∥ Параллельная линия на расстоянии (и со сдвигом по высоте)' }, { id: 'vsign', text: '⊙ Знак в каждой вершине (столбы, опоры)' }, { id: 'pkpt', text: '📍 Точка на пикете и смещении (для выноса)' }, { id: 'band', text: '▤ Точки в полосе от линии — ведомость (профиль)' }, ...(typeof profForm === 'function' && isNetLine(obj) && !closed ? [{ id: 'prof', text: '⌇ Продольный профиль сети — проект и факт (DXF, PDF)' }] : []),
     ...(closed ? [] : [{ id: 'ext', text: '⟷ Продлить или обрезать до другой линии' }, { id: 'split', text: '✂ Разрезать в крестике' }, { id: 'join', text: '⊕ Соединить с другой линией' }]),
     { id: 'rev', text: '⇄ Развернуть направление' }, { id: 'move', text: '⇲ Сдвинуть или копировать' },
     { id: 'rot', text: '⟳ Повернуть на угол' }, { id: 'mir', text: '⇋ Зеркально отразить' },
@@ -7444,6 +7444,7 @@ function buildMenu(kind, obj) {
     if (a === 'vsign') openPicker('point', id => vertexSigns(obj, id));
     if (a === 'pkpt') pkPointForm(obj);
     if (a === 'band') bandForm(obj);
+    if (a === 'prof') profForm(obj);
     if (a === 'ext') chooseLine('Коснитесь линии, до которой продлить или обрезать L' + (obj.no || ''), t => extendLine(obj, t));
     if (a === 'split') splitLine(obj);
     if (a === 'join') chooseLine('Коснитесь линии, которую присоединить к L' + (obj.no || ''), t => joinLines(obj, t));
@@ -7787,6 +7788,7 @@ function reverseLine(line) {
   if (Array.isArray(line.nos)) line.nos = line.latlngs.map((_, k) => line.nos[n - 1 - k] != null ? line.nos[n - 1 - k] : null);   // номера снятых точек — за своими вершинами
   if (slopeToe(line.attr)) line.attr = { ...line.attr, toe: slopeToe(line.attr).slice().reverse(), ...(Array.isArray(line.attr.toeHs) ? { toeHs: line.attr.toeHs.slice().reverse() } : {}) };   // подошва откоса — в ту же сторону
   if (line.tdep) line.tdep = line.latlngs.map((_, k) => line.tdep[n - 1 - k] != null ? line.tdep[n - 1 - k] : '');
+  if (Array.isArray(line.pd) && line.pd.length) { const C2 = chainLine(line), L2 = C2.G.reduce((a, b) => a + b, 0); line.pd = line.pd.map(q => ({ ...q, s: +Math.max(0, L2 - q.s).toFixed(3) })).sort((a, b) => a.s - b.s); }   // проектные отметки профиля — за трассой
   if (line.attr && (line.attr.ozSat === 'L' || line.attr.ozSat === 'R')) line.attr = { ...line.attr, ozSat: line.attr.ozSat === 'L' ? 'R' : 'L' };   // провод-спутник газопровода остаётся на своей стороне
   save(); redrawAll(); showCard('line', line);
   toast(`L${line.no || ''}: начало и конец поменялись местами${(data.points || []).some(p => (p.attr || {}).pk === line.id) ? ' — подписи пикет-смещения теперь от нового начала' : ''} — ↶ вернёт`);
@@ -11812,6 +11814,322 @@ function ozForm(l) {                                                    // ка�
     const r = ozWidth(l);
     toast(r ? `Охранная зона: ${r.what} — ${planNum(r.a, 1)} м слева, ${planNum(r.b, 1)} м справа (на листе исполнительной схемы)` : oz && +oz === 0 ? 'Охранная зона у этой линии не рисуется' : 'Ширина не задана — зона не рисуется. Впишите ширину по проекту');
   });
+}
+// Исполнительный продольный профиль сети (v6, хвост п. 11): ГОСТ Р 51872-2024, Г.2; оформление — ГОСТ 21.704 / 21.705 (База знаний, разд. 39).
+// Развёртка по оси: проект и факт (земля, элемент сети), отклонение в мм, глубина, уклон ‰ и длина, расстояния, пикеты, колодцы, пересечения.
+// Строки «проект / факт» парами — предложение «Обучения» (норма размещение не задаёт). Лист — свой DXF в мм листа и PDF той же картинкой
+const PROF_ROWS = [                                                     // [ключ, название строки, высота мм] — форма 2 ГОСТ 21.704 (Изм. 1); фактические, отклонение, глубина и пикеты — добавлены (п. 5.2.4 разрешает, ГОСТ Р 51872 Г.2)
+  ['hP', 'Проектная отметка {k}, м', 15], ['hF', 'Фактическая отметка {k}, м', 15], ['dev', 'Отклонение от проекта, мм', 12],
+  ['gP', 'Проектная отметка земли, м', 15], ['gF', 'Натурная отметка земли, м', 15],
+  ['pipe', 'Обозначение трубы и тип изоляции', 15], ['base', 'Основание', 10], ['dep', 'Глубина {d}, м', 12],
+  ['slope', 'Уклон, ‰; длина, м', 10], ['dist', 'Расстояние, м', 10], ['pk', 'Пикет', 8], ['no', 'Номер колодца, точки, угла поворота', 10]
+];
+const PROF_HEAD_MM = 60, PROF_TXT_MM = 2.5, PROF_MIN_MM = 3.2, PROF_PROF_MIN = 60, PROF_V_SCALES = [50, 100, 200, 500];
+const PROF_MAX_W = 2523, PROF_POINT_MAX = 2000;                         // самый длинный лист ГОСТ 2.301 (А0×3), точек на профиль
+const PROF_KIND_TXT = { 'верх трубы': ['верха трубы', 'до верха трубы'], 'лоток': ['низа трубы (лотка)', 'до низа трубы'], 'ось': ['оси', 'до оси'], 'земля': ['земли над сетью', ''] };
+function profInterp(arr, s) {                                           // [{s, v}] по возрастанию s → значение в s по прямой; за краями — null
+  if (!arr.length || s < arr[0].s - 0.005 || s > arr[arr.length - 1].s + 0.005) return null;   // проект хранится до мм — допуск 5 мм на краях
+  for (let i = 0; i < arr.length; i++) {
+    if (Math.abs(arr[i].s - s) < 0.005) return arr[i].v;
+    if (i && arr[i].s > s) { const a = arr[i - 1], b = arr[i], t = (s - a.s) / (b.s - a.s); return a.v + (b.v - a.v) * t; }
+  }
+  return null;
+}
+function profModel(inp) {                                               // inp: {len, verts:[{s,h,no}], pd:[{s,h,g}], ground(s), wells:[{s,top,bot,no}], cross:[{s,h,d,name}], hKind}
+  const num = v => v != null && v !== '' && isFinite(+v), len = +inp.len || 0;
+  const byS = a => a.filter(q => num(q.s) && q.s >= -0.005 && q.s <= len + 0.005).map(q => ({ ...q, s: Math.max(0, Math.min(len, +q.s)) })).sort((x, y) => x.s - y.s);
+  const fact = byS((inp.verts || []).filter(q => num(q.h)).map(q => ({ s: +q.s, v: +q.h })));
+  for (const w of inp.wells || []) if (inp.hKind === 'лоток' && num(w.bot) && !fact.some(q => Math.abs(q.s - w.s) < 0.5)) fact.push({ s: +w.s, v: +w.bot });   // лоток колодца — фактическая отметка лотка
+  fact.sort((x, y) => x.s - y.s);
+  const pdH = byS((inp.pd || []).filter(q => num(q.h)).map(q => ({ s: +q.s, v: +q.h }))), pdG = byS((inp.pd || []).filter(q => num(q.g)).map(q => ({ s: +q.s, v: +q.g })));
+  const cand = [];                                                      // точки профиля: приоритет — колодец, вершина, проектная точка, пересечение
+  for (const w of inp.wells || []) if (num(w.s)) cand.push({ s: +w.s, pr: 4, no: w.no || '', well: w });
+  for (const v of inp.verts || []) if (num(v.s)) cand.push({ s: +v.s, pr: 3, no: v.no || '' });
+  for (const q of inp.pd || []) if (num(q.s)) cand.push({ s: +q.s, pr: 2, no: '' });
+  const keep = byS(cand).sort((a, b) => a.s - b.s || b.pr - a.pr), pts = [];
+  for (const c of keep) { const last = pts[pts.length - 1]; if (last && c.s - last.s < 0.05) { if (c.pr > last.pr) { c.no = c.no || last.no; pts[pts.length - 1] = c; } else if (!last.no && c.no) last.no = c.no; continue; } pts.push(c); }
+  const cut = pts.length > PROF_POINT_MAX ? pts.length - PROF_POINT_MAX : 0; if (cut) pts.length = PROF_POINT_MAX;
+  const g = typeof inp.ground === 'function' ? inp.ground : () => null, isG = inp.hKind === 'земля';
+  for (const p of pts) {
+    p.hF = profInterp(fact, p.s); p.hP = profInterp(pdH, p.s); p.gP = profInterp(pdG, p.s);
+    const gg = isG ? p.hF : g(p.s); p.gF = num(gg) ? +gg : null;
+    if (p.well && num(p.well.top) && p.gF == null) p.gF = +p.well.top;  // люк — земля у колодца
+    p.dev = p.hF != null && p.hP != null ? Math.round((p.hF - p.hP) * 1000) : null;
+    p.dep = !isG && p.gF != null && p.hF != null ? p.gF - p.hF : null;
+  }
+  const segs = [];                                                      // уклоны — между соседними фактическими отметками (вершины, лотки колодцев)
+  for (let i = 1; i < fact.length; i++) { const a = fact[i - 1], b = fact[i], L0 = b.s - a.s; if (L0 < 0.05) continue; segs.push({ s0: a.s, s1: b.s, len: L0, i: (b.v - a.v) / L0 * 1000 }); }
+  const cross = byS((inp.cross || []).map(c => ({ ...c, s: +c.s }))).filter((c, i, A) => !A.slice(0, i).some(q => Math.abs(q.s - c.s) < 0.05 && q.name === c.name));   // через общую вершину — одно пересечение
+  const all = [...pts.flatMap(p => [p.hF, p.hP, p.gF, p.gP]), ...cross.map(c => c.h), ...(inp.wells || []).flatMap(w => [w.top, w.bot])].filter(num).map(Number);
+  const lo = all.length ? Math.min(...all) : 0, hi = all.length ? Math.max(...all) : 1;
+  return { len, pts, segs, cross, wells: (inp.wells || []).filter(w => num(w.s)), lo, hi, UG: Math.floor(lo - 1), n: { fact: fact.length, pd: pdH.length + pdG.length, ground: pts.filter(p => p.gF != null).length }, cut };
+}
+function profRowName(row, hKind) {
+  const k = PROF_KIND_TXT[hKind] || ['сети', 'до сети'];
+  return row[1].replace('{k}', k[0]).replace('{d}', k[1] || 'заложения');
+}
+function profSheetSize(wNeed, hNeed) {                                  // наименьший лист ГОСТ 2.301 (альбомный), куда входит; null — шире самого длинного
+  for (const [name, a, b] of SHEETS) { const W = Math.max(a, b), H = Math.min(a, b); if (W >= wNeed && H >= hNeed) return { name, W, H }; }
+  return null;
+}
+// листы и примитивы в мм листа: {k:'l', a, b, w, dash, lay} отрезок; {k:'t', x, y, h, s, rot, al, lay} текст (al: 0 слева, 1 середина, 2 справа; по высоте — середина)
+function profLayout(M, o) {                                             // o: {hs — масштаб по горизонтали (1:hs), vs — по вертикали, title, hKind, d — диаметр мм, pk(s) — подпись пикета, pk0s — метры пикетажа в начале, dir}
+  const kh = 1000 / o.hs, kv = 1000 / o.vs, rows = PROF_ROWS, gridH = rows.reduce((a, r) => a + r[2], 0);
+  const lblMax = Math.max(0, ...M.cross.map(c => ([c.name, c.d ? 'Ø' + c.d : '', c.h != null ? '000,00' : 'отметка не снята —'].join(' ').length + 2) * 2 * DXF_CHAR_W), ...M.wells.map(w => String(w.no || '').length * PROF_TXT_MM * DXF_CHAR_W + 3));   // вертикальные подписи над землёй
+  const profH = Math.max(PROF_PROF_MIN, (M.hi - M.UG + 1.5) * kv + lblMax), M0 = 20, M1 = 5, top = 22, bottom = 20;   // поля: слева 20, остальные 5; над профилем — заголовок; под сеткой — штамп 15 мм
+  const needH = M1 + top + profH + gridH + bottom + M1, span = M.len * kh, fixedW = M0 + PROF_HEAD_MM + 10 + M1;
+  let sheets = [], fmt = profSheetSize(fixedW + span, needH);
+  if (fmt) sheets = [{ s0: 0, s1: M.len, fmt }];
+  else {                                                                // длинная трасса — несколько листов одного формата (ГОСТ 21.705, 4.13)
+    const big = SHEETS.map(([name, a, b]) => ({ name, W: Math.max(a, b), H: Math.min(a, b) })).filter(f => f.H >= needH && f.W <= 1783).sort((x, y) => y.W - x.W)[0] || { name: 'нестандартный', W: 1783, H: Math.ceil(needH) };
+    const per = (big.W - fixedW) / kh, n = Math.ceil(M.len / per);
+    for (let i = 0; i < n; i++) sheets.push({ s0: i * per, s1: Math.min(M.len, (i + 1) * per), fmt: big });
+  }
+  const out = [];
+  sheets.forEach((sh, si) => {
+    const W = sh.fmt.W, H = Math.max(sh.fmt.H, Math.ceil(needH)), ox = out.length ? out[out.length - 1].ox + out[out.length - 1].W + 50 : 0, P = [];
+    const L = (ax, ay, bx, by, lay, w, dash) => P.push({ k: 'l', a: [ox + ax, ay], b: [ox + bx, by], w: w || 0.18, dash: dash || null, lay });
+    const T = (x, y, s, lay, h, rot, al) => { if (s !== '' && s != null) P.push({ k: 't', x: ox + x, y, h: h || PROF_TXT_MM, s: String(s), rot: rot || 0, al: al == null ? 0 : al, lay }); };
+    const rect = (x0, y0, x1, y1, lay, w) => { L(x0, y0, x1, y0, lay, w); L(x1, y0, x1, y1, lay, w); L(x1, y1, x0, y1, lay, w); L(x0, y1, x0, y0, lay, w); };
+    rect(0, 0, W, H, 'РАМКА', 0.18); rect(M0, M1, W - M1, H - M1, 'РАМКА', 0.5);
+    const sx0 = M0 + PROF_HEAD_MM + 5, X = s => sx0 + (s - sh.s0) * kh, inS = s => s >= sh.s0 - 1e-6 && s <= sh.s1 + 1e-6;
+    const gy0 = M1 + bottom, gy1 = gy0 + gridH, Y = h => gy1 + (h - M.UG) * kv, xEnd = X(sh.s1);
+    // штамп (форма 6 ГОСТ Р 21.101 — последующие листы): 185 × 15 мм в правом нижнем углу
+    { const x1 = W - M1, x0 = x1 - 185, y0 = M1, y1 = y0 + 15; rect(x0, y0, x1, y1, 'ШТАМП', 0.5);
+      [7, 17, 27, 42, 57, 67].forEach(dx => L(x0 + dx, y0, x0 + dx, y1, 'ШТАМП', dx === 67 ? 0.5 : 0.18)); L(x1 - 10, y0, x1 - 10, y1, 'ШТАМП', 0.5); L(x1 - 10, y0 + 8, x1, y0 + 8, 'ШТАМП', 0.18); L(x0, y0 + 5, x0 + 67, y0 + 5, 'ШТАМП', 0.18);
+      ['Изм.', 'Кол.уч', 'Лист', '№ док.', 'Подп.', 'Дата'].forEach((t, i) => T(x0 + [0, 7, 17, 27, 42, 57][i] + 0.6, y0 + 2.5, t, 'ШТАМП', 1.8));
+      T(x1 - 9.4, y0 + 11.5, 'Лист', 'ШТАМП', 1.8); T(x1 - 5, y0 + 4, String(si + 1), 'ШТАМП', 2.5, 0, 1);
+      T((x0 + 67 + x1 - 10) / 2, y0 + 7.5, o.doc || '', 'ШТАМП', 3.5, 0, 1); }
+    // заголовок, масштабы, условный горизонт (ГОСТ 21.704, п. 3.14 — слева над боковиком)
+    T(M0 + 5, H - M1 - 7, o.title + (sheets.length > 1 ? ` (лист ${si + 1} из ${sheets.length})` : ''), 'ПРОФИЛЬ_ТЕКСТ', 5);
+    T(M0 + 5, gy1 + 13, `Масштаб: гор. 1:${o.hs}, верт. 1:${o.vs}`, 'ПРОФИЛЬ_ТЕКСТ', 2.5);
+    T(M0 + 5, gy1 + 8, `Условный горизонт ${planNum(M.UG, 2)} м`, 'ПРОФИЛЬ_ТЕКСТ', 2.5);
+    { const lx = M0 + 5, ly = H - M1 - 14; let x = lx;                // условные обозначения линий
+      for (const [w, dash, t] of [[0.18, [3, 1.5], 'земля фактическая'], [0.18, null, 'земля проектная'], [0.5, null, 'сеть фактическая'], [0.18, [6, 2], 'сеть проектная']]) {
+        L(x, ly, x + 10, ly, 'ПРОФИЛЬ_ТЕКСТ', w, dash); T(x + 12, ly, t, 'ПРОФИЛЬ_ТЕКСТ', 2.5); x += 14 + t.length * 2.5 * DXF_CHAR_W + 6; } }
+    // сетка: боковик и строки
+    let y = gy1; const rowY = {};
+    for (const r of rows) { const yb = y - r[2]; rowY[r[0]] = [yb, y]; L(M0, yb, xEnd + 5, yb, 'ПРОФИЛЬ_СЕТКА'); y = yb; }
+    L(M0, gy1, xEnd + 5, gy1, 'ПРОФИЛЬ_СЕТКА'); L(M0 + PROF_HEAD_MM, gy0, M0 + PROF_HEAD_MM, gy1, 'ПРОФИЛЬ_СЕТКА'); L(xEnd + 5, gy0, xEnd + 5, gy1, 'ПРОФИЛЬ_СЕТКА');
+    for (const r of rows) { const [yb, yt] = rowY[r[0]], name = profRowName(r, o.hKind), per = Math.floor((PROF_HEAD_MM - 2) / (2.2 * DXF_CHAR_W)), words = name.split(' '), ln = [];
+      for (const w of words) { const last = ln[ln.length - 1]; if (last != null && (last + ' ' + w).length <= per) ln[ln.length - 1] = last + ' ' + w; else ln.push(w); }
+      ln.slice(0, Math.max(1, Math.floor((yt - yb) / 3))).forEach((t, i, a) => T(M0 + 1, (yb + yt) / 2 + ((a.length - 1) / 2 - i) * 2.9, t, 'ПРОФИЛЬ_СЕТКА', 2.2)); }
+    // точки: ординаты и значения (текст вдоль ординаты — снизу вверх); тесные — подписываются через одну, без наложений
+    const pts = M.pts.filter(p => inS(p.s)), lastX = {};
+    const val = (key, p) => key === 'dev' ? (p.dev == null ? '' : (p.dev > 0 ? '+' : p.dev < 0 ? '-' : '') + Math.abs(p.dev)) : key === 'no' ? p.no : p[key] == null ? '' : planNum(p[key], 2);
+    for (const p of pts) {
+      const x = X(p.s), tops = [p.hF, p.gF, p.hP, p.gP].filter(v => v != null), yTop = tops.length ? Y(Math.max(...tops)) : gy1;
+      L(x, gy1, x, yTop, 'ПРОФИЛЬ_СЕТКА');                               // ордината до верхней из отметок
+      for (const key of ['gP', 'gF', 'hP', 'hF', 'dev', 'dep', 'no']) {
+        const t = val(key, p); if (!t) continue; const [yb, yt] = rowY[key];
+        if (lastX[key] != null && x - lastX[key] < PROF_MIN_MM) continue; // тесно — не налезаем на соседнюю подпись
+        if (t.length * PROF_TXT_MM * DXF_CHAR_W > yt - yb - 3) continue;   // снизу — засечка 1,2 мм
+        T(x - 0.5, (yb + yt) / 2, t, 'ПРОФИЛЬ_ТЕКСТ', PROF_TXT_MM, 90, 1); lastX[key] = x;
+        L(x, yb, x, yb + 1.2, 'ПРОФИЛЬ_СЕТКА'); }
+    }
+    for (const [key, txt] of [['pipe', o.pipe], ['base', o.base]]) { const [yb, yt] = rowY[key], t = String(txt || '').trim() || '—', xm = (sx0 + xEnd) / 2;
+      if (t.length * PROF_TXT_MM * DXF_CHAR_W <= xEnd - sx0 - 2) T(xm, (yb + yt) / 2, t, 'ПРОФИЛЬ_ТЕКСТ', PROF_TXT_MM, 0, 1); }
+    // расстояния между соседними точками — по середине, если влезает
+    { const [yb, yt] = rowY.dist; for (let i = 0; i < pts.length; i++) { const x = X(pts[i].s); L(x, yb, x, yt, 'ПРОФИЛЬ_СЕТКА');
+        if (!i) continue; const d = pts[i].s - pts[i - 1].s, t = planNum(d, 2), x0 = X(pts[i - 1].s); if (t.length * PROF_TXT_MM * DXF_CHAR_W + 1 <= x - x0) T((x0 + x) / 2, (yb + yt) / 2, t, 'ПРОФИЛЬ_ТЕКСТ', PROF_TXT_MM, 0, 1); } }
+    // пикеты — каждые 100 м пикетажа
+    { const [yb, yt] = rowY.pk, d = o.dir < 0 ? -1 : 1, base = o.pk0s || 0;
+      const k0 = Math.ceil(Math.min(base + d * sh.s0, base + d * sh.s1) / PICKET_STEP_M - 1e-9), k1 = Math.floor(Math.max(base + d * sh.s0, base + d * sh.s1) / PICKET_STEP_M + 1e-9);
+      for (let k = k0; k <= k1 && k - k0 < 500; k++) { const s = (k * PICKET_STEP_M - base) * d, x = X(s); L(x, yb, x, yt, 'ПРОФИЛЬ_СЕТКА'); T(x + 0.8, (yb + yt) / 2, 'ПК ' + k, 'ПРОФИЛЬ_ТЕКСТ', PROF_TXT_MM); } }
+    // уклоны: наклонная черта по направлению, над ней ‰, под ней длина (ГОСТ 21.705, прим. 1 к п. 9.3)
+    { const [yb, yt] = rowY.slope, ym = (yb + yt) / 2;
+      for (const g of M.segs) { const a = Math.max(g.s0, sh.s0), b = Math.min(g.s1, sh.s1); if (b - a < 1e-6) continue;
+        const xa = X(a), xb = X(b), up = g.i > 0.05, dn = g.i < -0.05; L(xa, yb, xa, yt, 'ПРОФИЛЬ_СЕТКА'); L(xb, yb, xb, yt, 'ПРОФИЛЬ_СЕТКА');
+        L(xa, up ? yb + 1 : dn ? yt - 1 : ym, xb, up ? yt - 1 : dn ? yb + 1 : ym, 'ПРОФИЛЬ_ТЕКСТ');
+        const ti = planNum(Math.abs(g.i), 1), tl = planNum(g.len, 2), room = xb - xa - 1;
+        const tw = Math.max(ti.length, tl.length) * 2 * DXF_CHAR_W;
+        if (!(up || dn)) { if (tw <= room) { T((xa + xb) / 2, ym + 2.2, ti, 'ПРОФИЛЬ_ТЕКСТ', 2, 0, 1); T((xa + xb) / 2, ym - 2.2, tl, 'ПРОФИЛЬ_ТЕКСТ', 2, 0, 1); } continue; }
+        const w0 = xb - xa, yAt = x => up ? yb + 1 + (yt - yb - 2) * (x - xa) / w0 : yt - 1 - (yt - yb - 2) * (x - xa) / w0;   // черта: высота в точке x
+        const cU = up ? xa + w0 * 0.3 : xa + w0 * 0.7, cL = up ? xa + w0 * 0.7 : xa + w0 * 0.3;   // над чертой свободен верхний угол, под ней — нижний
+        const fitU = tw + 1 <= w0 && [cU - tw / 2, cU + tw / 2].every(x => yAt(x) < yt - 3.4), fitL = tw + 1 <= w0 && [cL - tw / 2, cL + tw / 2].every(x => yAt(x) > yb + 3.4);
+        if (fitU && fitL) { T(cU, yt - 2, ti, 'ПРОФИЛЬ_ТЕКСТ', 2, 0, 1); T(cL, yb + 2, tl, 'ПРОФИЛЬ_ТЕКСТ', 2, 0, 1); } } }
+    // профиль: земля (факт — штрих, проект — сплошная тонкая), сеть (факт — основная, проект — штриховая), труба двумя линиями при Ø ≥ 2 мм в масштабе
+    const poly = (key, lay, w, dash, dh) => { let prev = null; for (const p of pts) { const v = p[key]; if (v == null) { prev = null; continue; } const q = [X(p.s), Y(v + (dh || 0))]; if (prev) L(prev[0], prev[1], q[0], q[1], lay, w, dash); prev = q; } };
+    poly('gF', 'ПРОФИЛЬ_ЗЕМЛЯ', 0.18, [3, 1.5]); poly('gP', 'ПРОФИЛЬ_ЗЕМЛЯ', 0.18, null);
+    poly('hP', 'ПРОФИЛЬ_ПРОЕКТ', 0.18, [6, 2]); poly('hF', 'ПРОФИЛЬ_СЕТЬ', 0.5, null);
+    const D = +o.d > 0 ? +o.d / 1000 : 0;
+    if (D * kv >= 2 && o.hKind !== 'земля') { const sh2 = o.hKind === 'лоток' ? [D] : o.hKind === 'ось' ? [-D / 2, D / 2] : [-D]; if (o.hKind === 'ось') { poly('hF', 'ПРОФИЛЬ_СЕТЬ', 0.5, null, sh2[0]); poly('hF', 'ПРОФИЛЬ_СЕТЬ', 0.5, null, sh2[1]); } else poly('hF', 'ПРОФИЛЬ_СЕТЬ', 0.5, null, sh2[0]); }
+    const topAt = s => { const v = [gAt(s), profInterp(M.pts.filter(p => p.hF != null).map(p => ({ s: p.s, v: p.hF })), s), profInterp(M.pts.filter(p => p.hP != null).map(p => ({ s: p.s, v: p.hP })), s)].filter(q => q != null); return v.length ? Y(Math.max(...v)) : gy1; };
+    const lblX = [], lblAt = x => { let xx = x; while (lblX.some(q => Math.abs(q - xx) < 3)) xx += 3; lblX.push(xx); return xx; };   // вертикальные подписи над профилем — не друг на друге
+    const gAt = s => { const gs = M.pts.filter(p => p.gF != null || p.gP != null).map(p => ({ s: p.s, v: Math.max(p.gF ?? -Infinity, p.gP ?? -Infinity) })); return profInterp(gs, s); };   // верх земли — подписи над ней, не через линию земли
+    // колодцы — контур от лотка до люка, номер над люком и над землёй
+    for (const w of M.wells) { if (!inS(w.s) || w.top == null) continue; const x = X(w.s), y1 = Y(+w.top), y0 = Y(w.bot != null ? +w.bot : (profInterp(M.pts.filter(p => p.hF != null).map(p => ({ s: p.s, v: p.hF })), w.s) ?? +w.top - 1.5));
+      rect(x - 1.2, y0, x + 1.2, y1, 'ПРОФИЛЬ_КОЛОДЦЫ', 0.35); const yl = Math.max(y1, gAt(w.s) != null ? Y(gAt(w.s)) : y1); if (w.no) T(lblAt(x), yl + 1.5 + String(w.no).length * PROF_TXT_MM * DXF_CHAR_W / 2, w.no, 'ПРОФИЛЬ_КОЛОДЦЫ', PROF_TXT_MM, 90, 1); }
+    // пересечения с другими сетями — кружок на их отметке (если известна) и подпись вдоль ординаты
+    for (const c of M.cross) { if (!inS(c.s)) continue; const x = X(c.s);
+      if (c.h != null) { const r = Math.max(0.8, (+c.d > 0 ? +c.d / 1000 : 0) * kv / 2), yc = Y(+c.h), n = 16;
+        for (let i = 0; i < n; i++) { const a0 = i / n * 2 * Math.PI, a1 = (i + 1) / n * 2 * Math.PI; L(x + r * Math.cos(a0), yc + r * Math.sin(a0), x + r * Math.cos(a1), yc + r * Math.sin(a1), 'ПРОФИЛЬ_ПЕРЕСЕЧЕНИЯ', 0.25); }
+        const t = [c.name, c.d ? 'Ø' + c.d : '', planNum(+c.h, 2)].filter(Boolean).join(' '), yl = Math.max(yc + r, topAt(c.s)), xl = lblAt(x); if (yl > yc + r) L(x, yc + r, x, yl + 0.5, 'ПРОФИЛЬ_ПЕРЕСЕЧЕНИЯ'); T(xl, yl + 1.5 + t.length * 2 * DXF_CHAR_W / 2, t, 'ПРОФИЛЬ_ПЕРЕСЕЧЕНИЯ', 2, 90, 1); }
+      else { const g0 = gAt(c.s), yg = g0 != null ? Y(g0) : Math.max(gy1 + 6, topAt(c.s) + 3);   // отметка не снята — крестик на земле (над сетью), подпись над ним
+        L(x - 1, yg - 1, x + 1, yg + 1, 'ПРОФИЛЬ_ПЕРЕСЕЧЕНИЯ'); L(x - 1, yg + 1, x + 1, yg - 1, 'ПРОФИЛЬ_ПЕРЕСЕЧЕНИЯ');
+        const t = (c.name || 'сеть') + ' — отметка не снята'; T(lblAt(x), yg + 2.5 + t.length * 2 * DXF_CHAR_W / 2, t, 'ПРОФИЛЬ_ПЕРЕСЕЧЕНИЯ', 2, 90, 1); } }
+    out.push({ W, H, ox, fmt: sh.fmt.name, prims: P });
+  });
+  return out;
+}
+function profDxfText(sheets) {                                          // свой DXF R12: единица — мм листа, все листы рядом слева направо
+  const E = [], put = (...kv) => { for (let i = 0; i < kv.length; i += 2) E.push(String(kv[i]), kv[i] === 1 ? dxfStr(kv[i + 1]) : String(kv[i + 1])); };
+  const lays = new Map([['РАМКА', 7], ['ШТАМП', 7], ['ПРОФИЛЬ_СЕТКА', 7], ['ПРОФИЛЬ_ТЕКСТ', 7], ['ПРОФИЛЬ_ЗЕМЛЯ', 32], ['ПРОФИЛЬ_СЕТЬ', 5], ['ПРОФИЛЬ_ПРОЕКТ', 1], ['ПРОФИЛЬ_КОЛОДЦЫ', 7], ['ПРОФИЛЬ_ПЕРЕСЕЧЕНИЯ', 3]]), lts = new Map();
+  for (const sh of sheets) for (const p of sh.prims) {
+    if (p.k === 'l') { const lt = p.dash ? `DASH_${p.dash[0]}_${p.dash[1]}`.replace(/\./g, 'P') : null; if (lt) lts.set(lt, p.dash);
+      put(0, 'POLYLINE', 8, p.lay, ...(lt ? [6, lt] : []), 66, 1, 10, 0, 20, 0, 30, 0, 70, 0, 40, p.w, 41, p.w);
+      for (const q of [p.a, p.b]) put(0, 'VERTEX', 8, p.lay, 10, q[0].toFixed(3), 20, q[1].toFixed(3), 30, 0); put(0, 'SEQEND', 8, p.lay); }
+    else put(0, 'TEXT', 8, p.lay, 10, p.x.toFixed(3), 20, p.y.toFixed(3), 30, 0, 40, p.h, 1, p.s, 50, p.rot, 7, DXF_STYLE, 72, p.al, 11, p.x.toFixed(3), 21, p.y.toFixed(3), 31, 0, 73, 2);
+  }
+  const H = [], hp = (...kv) => { for (let i = 0; i < kv.length; i += 2) H.push(String(kv[i]), String(kv[i + 1])); };
+  const W = sheets.length ? sheets[sheets.length - 1].ox + sheets[sheets.length - 1].W : 420, Hm = Math.max(297, ...sheets.map(q => q.H));
+  hp(0, 'SECTION', 2, 'HEADER', 9, '$ACADVER', 1, 'AC1009', 9, '$DWGCODEPAGE', 3, 'ANSI_1251', 9, '$INSUNITS', 70, 4, 9, '$EXTMIN', 10, 0, 20, 0, 30, 0, 9, '$EXTMAX', 10, W, 20, Hm, 30, 0, 9, '$TEXTSTYLE', 7, DXF_STYLE, 0, 'ENDSEC');
+  hp(0, 'SECTION', 2, 'TABLES');
+  hp(0, 'TABLE', 2, 'LTYPE', 70, lts.size + 1, 0, 'LTYPE', 2, 'CONTINUOUS', 70, 0, 3, 'Solid line', 72, 65, 73, 0, 40, 0.0);
+  for (const [name, d] of lts) hp(0, 'LTYPE', 2, name, 70, 0, 3, `Штрих ${d[0]} мм, пробел ${d[1]} мм`, 72, 65, 73, 2, 40, (d[0] + d[1]).toFixed(3), 49, d[0].toFixed(3), 49, (-d[1]).toFixed(3));
+  hp(0, 'ENDTAB', 0, 'TABLE', 2, 'LAYER', 70, lays.size + 1, 0, 'LAYER', 2, '0', 70, 0, 62, 7, 6, 'CONTINUOUS');
+  for (const [n, c] of lays) hp(0, 'LAYER', 2, n, 70, 0, 62, c, 6, 'CONTINUOUS');
+  hp(0, 'ENDTAB', 0, 'TABLE', 2, 'STYLE', 70, 1, 0, 'STYLE', 2, DXF_STYLE, 70, 0, 40, 0, 41, 1, 50, 0, 71, 0, 42, 2.5, 3, 'isocpeur.ttf', 4, '', 0, 'ENDTAB', 0, 'ENDSEC');
+  return H.join('\r\n') + '\r\n0\r\nSECTION\r\n2\r\nENTITIES\r\n' + E.join('\r\n') + '\r\n0\r\nENDSEC\r\n0\r\nEOF\r\n';
+}
+function profSvg(sh) {                                                  // один лист → SVG в мм листа (Y вниз)
+  const e = t => t.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'), H = sh.H;
+  const parts = [`<svg xmlns="http://www.w3.org/2000/svg" width="${sh.W}mm" height="${H}mm" viewBox="0 0 ${sh.W} ${H}"><rect width="${sh.W}" height="${H}" fill="#fff"/><g fill="none" stroke="#000" stroke-linecap="round" font-family="Arial, Roboto, sans-serif">`];
+  for (const p of sh.prims) {
+    if (p.k === 'l') parts.push(`<line x1="${(p.a[0] - sh.ox).toFixed(2)}" y1="${(H - p.a[1]).toFixed(2)}" x2="${(p.b[0] - sh.ox).toFixed(2)}" y2="${(H - p.b[1]).toFixed(2)}" stroke-width="${p.w}"${p.dash ? ` stroke-dasharray="${p.dash.join(' ')}"` : ''}/>`);
+    else { const x = (p.x - sh.ox).toFixed(2), y = (H - p.y).toFixed(2);
+      parts.push(`<text x="${x}" y="${y}" font-size="${(p.h * 1.38).toFixed(2)}" fill="#000" stroke="none" text-anchor="${p.al === 1 ? 'middle' : p.al === 2 ? 'end' : 'start'}" dominant-baseline="central"${p.rot ? ` transform="rotate(${-p.rot} ${x} ${y})"` : ''}>${e(p.s.replace(/%%c/g, '⌀'))}</text>`); }
+  }
+  parts.push('</g></svg>');
+  return parts.join('');
+}
+const profDiam = a => { const m = String((a || {}).d || '').match(/\d+(?:[.,]\d+)?/); const v = m ? parseFloat(m[0].replace(',', '.')) : 0; return v > 0 && v <= 5000 ? v : 0; };   // диаметр, мм
+function profSegX(a, b, c, d) {                                         // пересечение отрезков в плане: [t на ab, u на cd] или null
+  const rx = b.x - a.x, ry = b.y - a.y, sx = d.x - c.x, sy = d.y - c.y, den = rx * sy - ry * sx;
+  if (Math.abs(den) < 1e-12) return null;
+  const t = ((c.x - a.x) * sy - (c.y - a.y) * sx) / den, u = ((c.x - a.x) * ry - (c.y - a.y) * rx) / den;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? [t, u] : null;
+}
+function profGround(C) {                                                // земля по точкам рельефа: TIN (рёбра до 60 м), иначе ближайшая точка рельефа в 3 м; нет — null
+  const pts = [], xs = C.P.map(p => p.x), ys = C.P.map(p => p.y), bx0 = Math.min(...xs) - 60, bx1 = Math.max(...xs) + 60, by0 = Math.min(...ys) - 60, by1 = Math.max(...ys) + 60;
+  for (const p of data.points) { if (!isFinite(+p.lat) || !isFinite(+p.lng) || !reliefOf(p)) continue; const H = pointH(p); if (H == null) continue;
+    const q = planeXY(L.latLng(p.lat, p.lng), C.zone); if (q.x < bx0 || q.x > bx1 || q.y < by0 || q.y > by1) continue; pts.push({ x: q.x, y: q.y, h: H }); if (pts.length >= 20000) break; }
+  const T = pts.length >= 3 ? delaunay(pts).filter(t => [0, 1, 2].every(k => Math.hypot(pts[t[k]].x - pts[t[(k + 1) % 3]].x, pts[t[k]].y - pts[t[(k + 1) % 3]].y) <= 60)) : [];
+  return s => {
+    const q = chainPoint(C.P, s, 0, C.G, C.closed); if (!q) return null;
+    for (const t of T) { const [a, b, c] = t.map(i => pts[i]), d = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y); if (Math.abs(d) < 1e-12) continue;
+      const l1 = ((b.y - c.y) * (q.x - c.x) + (c.x - b.x) * (q.y - c.y)) / d, l2 = ((c.y - a.y) * (q.x - c.x) + (a.x - c.x) * (q.y - c.y)) / d, l3 = 1 - l1 - l2;
+      if (l1 >= -1e-9 && l2 >= -1e-9 && l3 >= -1e-9) return l1 * a.h + l2 * b.h + l3 * c.h; }
+    let best = null; for (const p of pts) { const r = Math.hypot(p.x - q.x, p.y - q.y); if (r <= 3 && (!best || r < best.r)) best = { r, h: p.h }; }
+    return best ? best.h : null;
+  };
+}
+function profInputs(line, noGround) {                                             // данные профиля из плана: вершины, колодцы на трассе, пересечения, проект, земля
+  const C = chainLine(line), hs = line.hs || [], len = C.G.reduce((a, b) => a + b, 0), at = line.attr || {};
+  let s = 0; const cum = [0];
+  for (let i = 1; i < line.latlngs.length; i++) { s += C.G[i - 1] || 0; cum.push(s); }
+  const verts = line.latlngs.map((ll, i) => ({ s: cum[i], h: hs[i] && hasH(hs[i].h) ? Number(hs[i].h) : null, no: Array.isArray(line.nos) && line.nos[i] != null ? String(line.nos[i]) : '' }));
+  const wells = [];
+  for (const p of data.points) { if (GROUP_OF[p.type] !== 'wells' || !isFinite(+p.lat) || !isFinite(+p.lng)) continue;
+    const r = chainProject(C.P, planeXY(L.latLng(p.lat, p.lng), C.zone), C.G, C.closed); if (!r || r.out || r.d > 0.5) continue;
+    wells.push({ s: r.s, top: pointH(p), bot: wellBottom(p), no: p.no != null ? String(p.no) : '' }); }
+  const cross = [];
+  for (const o of data.lines) { if (o === line || (line.id && o.id === line.id) || !isNetLine(o) || !Array.isArray(o.latlngs) || o.latlngs.length < 2) continue;
+    const Q = o.latlngs.map(a => planeXY(L.latLng(a), C.zone)), oh = o.hs || [], sp = LINES[o.type] || {};
+    for (let i = 1; i < C.P.length; i++) for (let j = 1; j < Q.length; j++) { const X = profSegX(C.P[i - 1], C.P[i], Q[j - 1], Q[j]); if (!X) continue;
+      if ((j === 1 && X[1] < 1e-6) || (j === Q.length - 1 && X[1] > 1 - 1e-6) || (i === 1 && X[0] < 1e-6) || (i === C.P.length - 1 && X[0] > 1 - 1e-6)) continue;   // примыкание концом (ответвление, ввод) — не пересечение
+      const ha = oh[j - 1] && hasH(oh[j - 1].h) ? +oh[j - 1].h : null, hb = oh[j] && hasH(oh[j].h) ? +oh[j].h : null;
+      cross.push({ s: cum[i - 1] + X[0] * (C.G[i - 1] || 0), h: ha != null && hb != null ? ha + (hb - ha) * X[1] : null, d: profDiam(o.attr), name: (sp.index || String(sp.name || 'сеть').split(' ')[0]) + (o.no ? ' L' + o.no : '') }); } }
+  return { len, verts, wells, cross, pd: Array.isArray(line.pd) ? line.pd : [], ground: noGround ? () => null : profGround(C), hKind: at.hKind || '', d: profDiam(at), pk0s: (Number(C.pk0) || 0) * PICKET_STEP_M, dir: C.dir };
+}
+function profOpts(line, I) {
+  const sp = LINES[line.type] || {}, cap = typeof netCaption === 'function' ? netCaption(line) : '';
+  return { hs: +pref('profH', planScale) || planScale, vs: +pref('profV', 100) || 100, title: `Продольный профиль L${line.no || ''}: ${String(sp.name || 'сеть').replace(/\s*\(.*\)\s*$/, '')}${cap ? ', ' + cap : ''}`, hKind: I.hKind, d: I.d, pk0s: I.pk0s, dir: I.dir, doc: String(meta().docNo || meta().isName || '').slice(0, 60), pipe: (() => { const a = line.attr || {}; return [a.mat, I.d ? 'Ø' + I.d : '', a.mark].filter(Boolean).join(' ').slice(0, 80); })(), base: '' };
+}
+async function profSvgJpeg(svg, W, H) {                                 // лист SVG → JPEG ~200 точек на дюйм (как PDF листа плана)
+  const ppm = sheetPpm(W, H), wPx = Math.round(W * ppm), hPx = Math.round(H * ppm);
+  if (ppm < SHEET_PPM_MIN) throw new Error(`лист ${W}×${H} мм слишком большой для телефона`);
+  const img = new Image();
+  const ok = await new Promise(res => { img.onload = () => res(true); img.onerror = () => res(false); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.replace(/width="[\d.]+mm" height="[\d.]+mm"/, `width="${wPx}" height="${hPx}"`)); });
+  if (!ok || !img.naturalWidth) throw new Error('лист не нарисовался');
+  const cv = document.createElement('canvas'); cv.width = wPx; cv.height = hPx; const cx = cv.getContext('2d'); if (!cx) throw new Error('не хватило памяти');
+  cx.fillStyle = '#fff'; cx.fillRect(0, 0, wPx, hPx); cx.drawImage(img, 0, 0, wPx, hPx);
+  const blob = await new Promise(res => cv.toBlob(res, 'image/jpeg', 0.92)); if (!blob || blob.type !== 'image/jpeg') throw new Error('не хватило памяти');
+  return { jpg: new Uint8Array(await blob.arrayBuffer()), wPx, hPx, W, H };
+}
+function pdfFromJpegs(pages) {                                          // многостраничный PDF из JPEG: [{jpg, wPx, hPx, W, H}] — по листу на страницу
+  const pt = v => (v * 72 / 25.4).toFixed(2), enc = s => new TextEncoder().encode(s), n = pages.length;
+  const kids = pages.map((_, i) => `${3 + i * 3} 0 R`).join(' ');
+  const parts = [enc('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n')], offs = []; let len = parts[0].length;
+  const push = u => { parts.push(u); len += u.length; }, obj = (id, body) => { offs[id] = len; push(enc(`${id} 0 obj\n${body}\nendobj\n`)); };
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>'); obj(2, `<< /Type /Pages /Kids [${kids}] /Count ${n} >>`);
+  pages.forEach((p, i) => { const id = 3 + i * 3, content = `q ${pt(p.W)} 0 0 ${pt(p.H)} 0 0 cm /Im0 Do Q`;
+    obj(id, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pt(p.W)} ${pt(p.H)}] /Resources << /XObject << /Im0 ${id + 1} 0 R >> >> /Contents ${id + 2} 0 R >>`);
+    offs[id + 1] = len; push(enc(`${id + 1} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${p.wPx} /Height ${p.hPx} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpg.length} >>\nstream\n`)); push(p.jpg); push(enc('\nendstream\nendobj\n'));
+    obj(id + 2, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`); });
+  const size = 3 + n * 3, xref = len;
+  push(enc(`xref\n0 ${size}\n0000000000 65535 f \n` + offs.slice(1, size).map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') + `trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`));
+  const out = new Uint8Array(len); let k = 0; for (const u of parts) { out.set(u, k); k += u.length; }
+  return out;
+}
+async function profExport(line, what) {
+  let I, M, S;
+  try { I = profInputs(line); M = profModel(I); } catch (e) { toast('Профиль не собран: ' + ((e && e.message) || e)); return; }
+  if (!M.n.fact && !M.n.pd) { toast('У сети нет отметок: ни фактических у вершин (или лотков колодцев), ни проектных — профиль пустой'); return; }
+  if (M.cut) toast(`На профиль вошли первые ${PROF_POINT_MAX} точек, ещё ${M.cut} — нет: разделите трассу`);
+  const o = profOpts(line, I);
+  try { S = profLayout(M, o); } catch (e) { toast('Профиль не нарисовался: ' + ((e && e.message) || e)); return; }
+  const base = `profil_L${line.no || ''}_1-${o.hs}_1-${o.vs}_${today()}`;
+  if (what === 'dxf') { download(base + '.dxf', new Blob([cp1251(profDxfText(S), true)], { type: 'application/dxf' }), 'application/dxf'); toast(`Профиль: ${S.length} ${S.length === 1 ? 'лист' : 'листа'} ${S.map(s => s.fmt).join(', ')}, единица DXF — мм листа`); return; }
+  try {
+    const pages = []; for (const sh of S) pages.push(await profSvgJpeg(profSvg(sh), sh.W, sh.H));
+    download(base + '.pdf', new Blob([pdfFromJpegs(pages)], { type: 'application/pdf' }), 'application/pdf');
+    toast(`PDF профиля: ${pages.length} ${pages.length === 1 ? 'лист' : 'листа'} (${S.map(s => s.fmt).join(', ')})`);
+  } catch (e) { toast('PDF профиля не получился: ' + ((e && e.message) || e)); }
+}
+function profForm(line) {                                               // карточка линии → «Построения» → «Продольный профиль»
+  if ((LINES[line.type] || {}).closed || line.latlngs.length < 2) { toast('Профиль строится по открытой линии сети'); return; }
+  let M; try { M = profModel(profInputs(line)); } catch (e) { toast('Профиль не собран: ' + ((e && e.message) || e)); return; }
+  const hsOpt = [...new Set([200, 500, 1000, 2000, +pref('profH', planScale) || planScale])].sort((a, b) => a - b).map(v => `<option value="${v}"${+pref('profH', planScale) === v ? ' selected' : ''}>1:${v}</option>`).join('');
+  const vsOpt = PROF_V_SCALES.map(v => `<option value="${v}"${+pref('profV', 100) === v ? ' selected' : ''}>1:${v}</option>`).join('');
+  const kind = (line.attr || {}).hKind, ok = M.n.fact || M.n.pd;
+  showSheet(`<div class="sh-head"><b>Продольный профиль · L${esc(String(line.no || ''))}</b><button class="x" data-close>×</button></div><div class="form">
+    <div class="meas-verdict ${ok ? 'ok' : 'mid'}"><div>Длина ${esc(mText(M.len, 2))} м. Фактических отметок сети: <b>${M.n.fact}</b>${kind ? ' (' + esc(kind) + ')' : ' — <b>не указано, что это</b> (Изменить → «Отметки вершин — это»)'}; проектных: <b>${M.n.pd}</b>; земля найдена в <b>${M.n.ground}</b> из ${M.pts.length} точек; колодцев на трассе: ${M.wells.length}; пересечений с сетями: ${M.cross.length}.</div></div>
+    <div class="row2" style="display:flex;gap:8px;margin-top:8px"><label style="flex:1">Масштаб по горизонтали<select id="profH">${hsOpt}</select></label><label style="flex:1">По вертикали<select id="profV">${vsOpt}</select></label></div>
+    <div class="hint">ГОСТ 21.704: гор. 1:200–1:5000, верт. 1:100–1:500; теплосеть — верт. 1:50 или 1:100. Для исполнительной — как в проекте. Земля — по точкам рельефа рядом с трассой.</div>
+    <div class="acts"><button class="btn" id="profPd">Проектные отметки</button><button class="btn" id="profDxf"${ok ? '' : ' disabled'}>DXF</button><button class="btn primary" id="profPdf"${ok ? '' : ' disabled'}>PDF</button></div></div>`);
+  const keep = () => { setPref('profH', +$('profH').value); setPref('profV', +$('profV').value); };
+  $('profPd').onclick = () => { keep(); profDesignSheet(line); };
+  $('profDxf').onclick = () => { keep(); profExport(line, 'dxf'); };
+  $('profPdf').onclick = () => { keep(); profExport(line, 'pdf'); };
+}
+function profDesignSheet(line, draft) {                                 // проектные отметки у вершин: сети и земли; «по уклону» — черновик в таблицу, в линию — только «Сохранить»
+  const I = profInputs(line, true), fmt = chainLine(line).fmt, pd = Array.isArray(draft) ? draft : I.pd, at = s => pd.find(q => Math.abs(+q.s - s) < 0.05) || {}, kind = PROF_KIND_TXT[(line.attr || {}).hKind] || ['сети'];
+  const cell = (k, i, v) => `<td><input data-k="${k}" data-i="${i}" inputmode="decimal" value="${v != null && v !== '' && isFinite(+v) ? String(v).replace('.', ',') : ''}" placeholder="—" style="width:76px;min-height:40px;padding:6px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)"></td>`;
+  const rows = I.verts.map((v, i) => { const q = at(v.s); return `<tr><td>${i + 1}</td><td>${esc(pkLabel(v.s, I.pk0s / PICKET_STEP_M, I.dir, fmt))}</td><td>${v.h == null ? '—' : planNum(v.h, 2)}</td>${cell('h', i, q.h)}${cell('g', i, q.g)}</tr>`; }).join('');
+  showSheet(`<div class="sh-head"><b>Проектные отметки · L${esc(String(line.no || ''))}</b><button class="x" data-close>×</button></div>
+    <div style="overflow-x:auto"><table class="sat-tab" id="pdTab"><tr><th>№</th><th>пикет</th><th>факт ${esc(kind[0])}</th><th>проект ${esc(kind[0])}</th><th>проект земли</th></tr>${rows}</table></div>
+    <div class="hint" style="margin-top:8px">Из рабочего проекта, у вершин трассы. Пусто — нет проектной отметки. Отклонение в профиле — факт минус проект, в мм.</div>
+    <div class="acts"><button class="btn" id="pdSlope">По уклону…</button><button class="btn primary" id="pdSave">Сохранить</button></div>`);
+  const read = () => { const out = []; let bad = false;
+    I.verts.forEach((v, i) => { const g = k => { const el = document.querySelector(`#pdTab input[data-k="${k}"][data-i="${i}"]`), t = el ? el.value.trim() : ''; if (!t) return null; const n = parseNum(t); if (!isFinite(n) || Math.abs(n) > 9000) { bad = true; return null; } return n; };
+      const h = g('h'), gr = g('g'); if (h != null || gr != null) out.push({ s: +v.s.toFixed(3), h, g: gr }); });
+    return bad ? null : out; };
+  $('pdSave').onclick = () => { const out = read(); if (!out) { toast('Отметка — число в метрах, например 152,34'); return; }
+    if (out.length) line.pd = out; else delete line.pd; save(); toast(out.length ? `Проектных отметок: ${out.length}` : 'Проектные отметки убраны'); profForm(line); };
+  $('pdSlope').onclick = () => {
+    const keepRows = read();
+    if (!keepRows) { toast('В таблице есть ошибка в отметке — исправьте её, потом считайте по уклону'); return; }
+    openForm('Проект по уклону', [
+      { key: 'h0', label: `Проектная отметка ${kind[0]} у вершины 1, м`, placeholder: '152,34', half: true },
+      { key: 'i', label: 'Уклон, ‰ (минус — вниз по ходу линии)', placeholder: '-5', half: true }
+    ], v => { const h0 = parseNum(v.h0), i = parseNum(v.i);
+      if (!isFinite(h0) || !isFinite(i) || Math.abs(i) > 1000) { toast('Отметка — метры, уклон — промилле от −1000 до 1000'); return false; }
+      const g0 = new Map(keepRows.map(q => [q.s.toFixed(3), q.g]));
+      const draft2 = I.verts.map(q => ({ s: +q.s.toFixed(3), h: +(h0 + i / 1000 * q.s).toFixed(3), g: g0.get(q.s.toFixed(3)) ?? null }));
+      setTimeout(() => profDesignSheet(line, draft2), 0); toast('Посчитано по уклону — проверьте и нажмите «Сохранить»');
+    }, 'Посчитать');
+  };
 }
 function isForm() {
   const m = meta(), val = k => m[k] || '';
