@@ -2053,7 +2053,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 147;
+const APP_BUILD = 148;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -7424,6 +7424,7 @@ function buildMenu(kind, obj) {
   const items = [{ id: 'seglen', text: (obj.attr || {}).segLen ? '📏 Убрать подписи длин участков' : '📏 Подписать длины участков (на плане и в DXF)' }, { id: 'sumlbl', text: (obj.attr || {}).sumLbl ? '✕ Убрать подпись площади / длины' : (closed || (typeof divRing === 'function' && divRing(obj)) ? '▱ Подписать площадь контура (на плане и в DXF)' : '⟷ Подписать длину линии (на плане и в DXF)') }, ...(isSlope ? [{ id: 'toe', text: slopeToe(obj.attr) ? '⟂ Подошва — по другой линии (заменить)' : '⟂ Подошва — по другой линии (откос по двум линиям)' }, ...(slopeToe(obj.attr) ? [{ id: 'toeflip', text: '⇅ Бровку и подошву — поменять местами' }, { id: 'toeoff', text: '✕ Убрать подошву (штрихи — по заложению)' }] : [])] : []),
     ...(isFence ? [{ id: 'fflip', text: '⇆ Знак ограды — на другую сторону' }] : []),
     ...(isWire ? [{ id: 'sag', text: '⌒ Провис и габарит провода в пролёте (где крестик)' }] : []),
+    ...(typeof ozForm === 'function' && (NET_LINE_KINDS.has(sp0.kind) || obj.type === 'sleeve') ? [{ id: 'oz', text: '┆ Охранная зона (пунктир на листе исполнительной схемы)' }] : []),
     { id: 'par', text: '∥ Параллельная линия на расстоянии (и со сдвигом по высоте)' }, { id: 'vsign', text: '⊙ Знак в каждой вершине (столбы, опоры)' }, { id: 'pkpt', text: '📍 Точка на пикете и смещении (для выноса)' }, { id: 'band', text: '▤ Точки в полосе от линии — ведомость (профиль)' },
     ...(closed ? [] : [{ id: 'ext', text: '⟷ Продлить или обрезать до другой линии' }, { id: 'split', text: '✂ Разрезать в крестике' }, { id: 'join', text: '⊕ Соединить с другой линией' }]),
     { id: 'rev', text: '⇄ Развернуть направление' }, { id: 'move', text: '⇲ Сдвинуть или копировать' },
@@ -7437,6 +7438,7 @@ function buildMenu(kind, obj) {
     if (a === 'toeflip') slopeFlip(obj);
     if (a === 'toeoff') { const { toe, ...rest } = obj.attr || {}; obj.attr = rest; save(); redrawAll(); showCard('line', obj); }
     if (a === 'fflip') { obj.attr = { ...(obj.attr || {}), flip: !(obj.attr || {}).flip }; save(); redrawAll(); showCard('line', obj); toast('Засечки и столбики — на другой стороне'); }
+    if (a === 'oz') ozForm(obj);
     if (a === 'par') parallelForm(obj);
     if (a === 'sag') sagForm(obj);
     if (a === 'vsign') openPicker('point', id => vertexSigns(obj, id));
@@ -7785,6 +7787,7 @@ function reverseLine(line) {
   if (Array.isArray(line.nos)) line.nos = line.latlngs.map((_, k) => line.nos[n - 1 - k] != null ? line.nos[n - 1 - k] : null);   // номера снятых точек — за своими вершинами
   if (slopeToe(line.attr)) line.attr = { ...line.attr, toe: slopeToe(line.attr).slice().reverse(), ...(Array.isArray(line.attr.toeHs) ? { toeHs: line.attr.toeHs.slice().reverse() } : {}) };   // подошва откоса — в ту же сторону
   if (line.tdep) line.tdep = line.latlngs.map((_, k) => line.tdep[n - 1 - k] != null ? line.tdep[n - 1 - k] : '');
+  if (line.attr && (line.attr.ozSat === 'L' || line.attr.ozSat === 'R')) line.attr = { ...line.attr, ozSat: line.attr.ozSat === 'L' ? 'R' : 'L' };   // провод-спутник газопровода остаётся на своей стороне
   save(); redrawAll(); showCard('line', line);
   toast(`L${line.no || ''}: начало и конец поменялись местами${(data.points || []).some(p => (p.attr || {}).pk === line.id) ? ' — подписи пикет-смещения теперь от нового начала' : ''} — ↶ вернёт`);
 }
@@ -7844,17 +7847,20 @@ function transformLine(line, f, zone, act, what) {
   const ll2 = xyLL(f(line.latlngs.map(a => planeXY(L.latLng(a), zone))), zone);
   const sideK = (LINES[line.type] || {}).kind, flipSide = what.flip && (sideK === 'fence' || sideK === 'relief');   // засечки оград, бергштрихи, штрихи откосов — по флажку стороны
   const flipped = a => ({ ...(a || {}), flip: (a && a.flip) ? 0 : 1 });
+  const satFlip = a => what.flip && a && (a.ozSat === 'L' || a.ozSat === 'R') ? { ...a, ozSat: a.ozSat === 'L' ? 'R' : 'L' } : a;   // зеркало: провод-спутник — на зеркальную сторону
   const circ = line.attr && line.attr.circle ? tr([line.attr.circle.lat, line.attr.circle.lng]) : null;
   const toe2 = slopeToe(line.attr) ? xyLL(f(slopeToe(line.attr).map(a => planeXY(L.latLng(a), zone))), zone) : null;   // подошва откоса — тем же поворотом / отражением
   if (act === 'copy') {
     const cp = lineLike(line, ll2, true); cp.built = what.built;
     if (toe2) cp.attr = { ...(cp.attr || {}), toe: toe2 };
-    if (flipSide) cp.attr = flipped(cp.attr);                           // зеркало: штрихи — на зеркальную сторону
+    if (flipSide) cp.attr = flipped(cp.attr);
+    cp.attr = satFlip(cp.attr);                           // зеркало: штрихи — на зеркальную сторону
     if (circ) cp.attr = { ...(cp.attr || {}), circle: { ...line.attr.circle, lat: circ[0], lng: circ[1] } };
     data.lines.push(cp); save(); redrawAll(); showCard('line', cp); toast(`${what.copy} L${cp.no} — ↶ вернёт`);
     return;
   }
   if (flipSide) line.attr = flipped(line.attr);
+  line.attr = satFlip(line.attr);
   if (toe2) line.attr = { ...line.attr, toe: toe2 };
   line.latlngs = ll2; delete line.vol; delete line.hs;                   // отметки были у старых мест
   if (circ) { line.attr.circle.lat = circ[0]; line.attr.circle.lng = circ[1]; }
@@ -10012,6 +10018,7 @@ function settingsMenu() {
     { id: 'dxfidx', icon: 'В', text: 'В DXF — буквы сетей (В, К, Г…) в разрывах линий — для печати; для КРЕДО и Civil не включать: линия режется', on: pref('dxfNetIdx', false), check: true },
     { id: 'dxfpf', icon: '↗', text: 'В DXF — проект ↔ факт: отклонения точек «Разбивки» (у исполнительной схемы)', on: pref('dxfPf', true), check: true },
     { id: 'dxfcatalog', icon: '№', text: 'В DXF — каталог координат на листе (у исполнительной схемы)', on: pref('dxfCatalog', true), check: true },
+    { id: 'dxfoz', icon: '┆', text: 'В DXF — охранные зоны сетей пунктиром (у исполнительной схемы)', on: pref('dxfOz', true), check: true },
     { id: 'dxflegend', icon: '☷', text: 'В DXF — легенда: условные обозначения знаков плана (при рамке листа)', on: pref('dxfLegend', true), check: true },
     { id: 'dxfprof', icon: '⌁', text: 'Профиль заказчика для DXF: блоки, слои, цвета (и коды знаков) →' },
     { id: 'dxfsheets', icon: '▤', text: 'В DXF — длинная трасса по листам А3 (перекрытие 50 м, «Лист N · км … — км …»), масштаб — «Масштаб плана»', on: pref('dxfRouteSheets', false), check: true },
@@ -10022,7 +10029,7 @@ function settingsMenu() {
     { id: 'dxfrel', icon: '⛰', text: 'В DXF — точки рельефа и ситуации на разных слоях (_РЕЛЬЕФ / _СИТ, для КРЕДО)', on: pref('dxfRelLayers', false), check: true },
     { header: 'Помощники' },
     { id: 'ai', icon: '✨', text: aiReady() ? 'Подсказка знака по фото: настроена' : 'Подсказка знака по фото: подключить' }
-  ], act => { MENU[act](); if (['sound', 'voice', 'volkeys', 'screen', 'netcolors', 'dxfframe', 'dxflegend', 'dxfcatalog', 'dxfpf', 'dxflinenoh', 'dxfidx', 'dxfrel', 'saglbl', 'dxflinkaxis', 'dxfctwhole', 'dxfsyms', 'dxfsheets', 'angkind', 'angunit', 'wgsfmt', 'crosssize'].includes(act)) { const sc = $('sheetPanel').scrollTop; settingsMenu(); $('sheetPanel').scrollTop = sc; } });   // переключили — окно на том же месте, а не наверху
+  ], act => { MENU[act](); if (['sound', 'voice', 'volkeys', 'screen', 'netcolors', 'dxfframe', 'dxflegend', 'dxfcatalog', 'dxfoz', 'dxfpf', 'dxflinenoh', 'dxfidx', 'dxfrel', 'saglbl', 'dxflinkaxis', 'dxfctwhole', 'dxfsyms', 'dxfsheets', 'angkind', 'angunit', 'wgsfmt', 'crosssize'].includes(act)) { const sc = $('sheetPanel').scrollTop; settingsMenu(); $('sheetPanel').scrollTop = sc; } });   // переключили — окно на том же месте, а не наверху
 }
 // смена настройки углов или формата WGS-84 — сразу перерисовать всё, где они видны
 function angApply(msg) {
@@ -10060,6 +10067,7 @@ const MENU = {
   saglbl: () => { const on = !pref('sagLbl', false); setPref('sagLbl', on); redrawAll(); toast(on ? 'Габарит провода подписан у пролётов, где посчитан провис (только на экране и в печати)' : 'Подпись габарита убрана'); },
   dxflinenoh: () => { const on = !pref('dxfLineNoH', false); setPref('dxfLineNoH', on); toast(on ? 'DXF: линии без отметок — в слоях …_БЕЗ_H, отдельно от 3D-линий' : 'DXF: линии без отметок — в своих слоях, как раньше'); },
   dxfpf: () => { const on = !pref('dxfPf', true); setPref('dxfPf', on); toast(on ? 'DXF: у исполнительной схемы — отклонения от проекта стрелками и рамками П/Д' : 'DXF: отклонения на лист не ставятся'); },
+  dxfoz: () => { const on = !pref('dxfOz', true); setPref('dxfOz', on); toast(on ? 'DXF: у исполнительной схемы — охранные зоны сетей пунктиром (ширина — в карточке линии → «Построения»)' : 'DXF: охранные зоны не рисуются'); },
   dxfcatalog: () => { const on = !pref('dxfCatalog', true); setPref('dxfCatalog', on); toast(on ? 'DXF: у исполнительной схемы — каталог «№, X, Y, H» справа от плана' : 'DXF: каталог на листе не ставится'); },
   dxflegend: () => { const on = !pref('dxfLegend', true); setPref('dxfLegend', on); toast(on ? 'DXF: легенда «Условные обозначения» справа от плана (при рамке листа)' : 'DXF: без легенды'); },
   sound: () => { soundOn = !soundOn; setPref('sound', soundOn); if (soundOn) cue('ok'); toast(soundOn ? 'Звук включён: два высоких — в допуске, низкий — брак, три падающих — потерян FIX' : 'Звук выключен, осталась вибрация'); },
@@ -10394,8 +10402,9 @@ function dxfSheetSvg(txt) {
   let border = null, poly = null;
   const emit = (e, T, red) => {
     const r = red || n(e, 62) === 1, lay = (g(e, 8) || '').trim();
-    if (e.t === 'LINE') out.push({ k: 'l', a: T(n(e, 10), n(e, 20)), b: T(n(e, 11), n(e, 21)), r, grid: lay === 'РАМКА_СЕТКА' });
-    else if (e.t === 'POLYLINE') poly = { pts: [], bul: [], closed: (n(e, 70) & 1) === 1, w: n(e, 40) * (T.s || 1), r, lay };
+    const dash = (/^DASH_([\dP]+)_([\dP]+)$/.exec((g(e, 6) || '').trim()) || []).slice(1).map(v => v.replace('P', '.')).join(' ');   // наш тип линии: штрих и пробел в мм листа
+    if (e.t === 'LINE') out.push({ k: 'l', a: T(n(e, 10), n(e, 20)), b: T(n(e, 11), n(e, 21)), r, grid: lay === 'РАМКА_СЕТКА', dash });
+    else if (e.t === 'POLYLINE') poly = { pts: [], bul: [], closed: (n(e, 70) & 1) === 1, w: n(e, 40) * (T.s || 1), r, lay, dash };
     else if (e.t === 'VERTEX' && poly) { poly.pts.push(T(n(e, 10), n(e, 20))); poly.bul.push(n(e, 42)); }
     else if (e.t === 'SEQEND' && poly) { if (!border && poly.lay === 'РАМКА' && poly.closed && !poly.w && poly.pts.length === 4) border = poly.pts; out.push({ k: 'p', ...poly }); poly = null; }
     else if (e.t === 'CIRCLE') out.push({ k: 'c', o: T(n(e, 10), n(e, 20)), rad: n(e, 40) * (T.s || 1), r });
@@ -10420,13 +10429,13 @@ function dxfSheetSvg(txt) {
   const e = t => t.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');   // управляющие и одиночные суррогаты сломали бы SVG
   const parts = [`<svg xmlns="http://www.w3.org/2000/svg" width="${Wmm}mm" height="${Hmm}mm" viewBox="0 0 ${Wmm} ${Hmm}"><rect width="${Wmm}" height="${Hmm}" fill="#fff"/><g fill="none" stroke-linecap="round" stroke-linejoin="round" font-family="Arial, Roboto, sans-serif">`];
   for (const o of out) {
-    if (o.k === 'l') parts.push(`<line x1="${X(o.a)}" y1="${Y(o.a)}" x2="${X(o.b)}" y2="${Y(o.b)}" stroke="${col(o)}" stroke-width="0.18"/>`);
+    if (o.k === 'l') parts.push(`<line x1="${X(o.a)}" y1="${Y(o.a)}" x2="${X(o.b)}" y2="${Y(o.b)}" stroke="${col(o)}" stroke-width="0.18"${o.dash ? ` stroke-dasharray="${o.dash}"` : ''}/>`);
     else if (o.k === 'p' && o.pts.length) { const P = o.pts, segs = o.closed ? P.length : P.length - 1; let d = `M${X(P[0])} ${Y(P[0])}`;
       for (let i = 0; i < segs; i++) { const a = P[i], b = P[(i + 1) % P.length], bu = o.bul[i] || 0;
         if (!bu) { d += ` L${X(b)} ${Y(b)}`; continue; }
         const c = Math.hypot(b[0] - a[0], b[1] - a[1]) * k, rad = c * (1 + bu * bu) / (4 * Math.abs(bu));   // bulge = tg(угол/4); > 0 — против часовой (Y вверх), в SVG Y вниз
         d += ` A${rad.toFixed(3)} ${rad.toFixed(3)} 0 ${Math.abs(bu) > 1 ? 1 : 0} ${bu > 0 ? 0 : 1} ${X(b)} ${Y(b)}`; }
-      parts.push(`<path d="${d}${o.closed ? ' Z' : ''}" stroke="${col(o)}" stroke-width="${Math.max(0.18, o.w * k).toFixed(2)}"/>`); }
+      parts.push(`<path d="${d}${o.closed ? ' Z' : ''}" stroke="${col(o)}" stroke-width="${Math.max(0.18, o.w * k).toFixed(2)}"${o.dash ? ` stroke-dasharray="${o.dash}"` : ''}/>`); }
     else if (o.k === 'c') parts.push(`<circle cx="${X(o.o)}" cy="${Y(o.o)}" r="${(o.rad * k).toFixed(2)}" stroke="${col(o)}" stroke-width="0.18"/>`);
     else if (o.k === 's') parts.push(`<polygon points="${o.pts.map(p => X(p) + ',' + Y(p)).join(' ')}" fill="${col(o)}" stroke="none"/>`);
     else if (o.k === 't' && o.t) { const fs = (o.h * k * 1.38).toFixed(2), anc = o.h72 === 1 || o.h72 === 4 ? 'middle' : o.h72 === 2 ? 'end' : 'start', base = o.v73 === 2 || o.h72 === 4 ? 'central' : o.v73 === 3 ? 'hanging' : 'auto';
@@ -10963,7 +10972,8 @@ function legendItems(legP, legL) {
 }
 function dxfLegend(ent, useLayer, box, legP, legL, blkCopy) {
   const items = legendItems(legP, legL); if (!items.length) return;
-  const more = legP.size + [...legL.keys()].filter(t => !isNote({ type: t })).length - items.length;
+  if (typeof dxfOzUsed !== 'undefined' && dxfOzUsed.size && typeof OZ_DASH !== 'undefined') { if (items.length >= DXF_LEG_MAX) items.pop(); items.push({ k: 'l', t: '_oz', lt: dxfLtype({}, { dash: OZ_DASH }).name, closed: false, name: 'Граница охранной зоны' }); }   // легенда полна — зона вместо последнего знака («… и ещё» посчитает его)
+  const more = legP.size + [...legL.keys()].filter(t => !isNote({ type: t })).length - items.filter(i => i.t !== '_oz').length;   // строка зоны — не знак плана
   const km = DXF_M_PER_MM, lay = useLayer('ЛЕГЕНДА'), th = DXF_LEG_TXT_MM * km, rowH = DXF_LEG_ROW_MM * km, sc = (1).toFixed(4);
   const colW = (14 + Math.max(...items.map(i => i.name.length)) * DXF_LEG_TXT_MM * DXF_CHAR_W + 6) * km, top = box[3], bottom = Math.min(box[1], top - 12 * rowH);
   const right = Math.max(box[2], ...dxfBoxes.map(b => b.x1).filter(isFinite)), xs = right + 15 * km;   // правее и подписей, что торчат за край плана
@@ -11065,7 +11075,7 @@ function dxfFrame(box, ent, useLayer) {
   // над штампом — сведения о съёмке: система координат и высот, приёмник, поверка, поправки; у исполнительной схемы — ещё допуски и надпись об отклонениях
   const notes = [`Система координат — ${planeName()}.`, `Система высот — ${heightsText()}.`,
     [m.receiver ? 'Приёмник ' + m.receiver + (m.serial ? ', зав. № ' + m.serial : '') : '', m.verif ? 'поверка ' + m.verif : '', m.ntrip ? 'поправки: ' + m.ntrip : ''].filter(Boolean).join('; '),
-    antH ? `Высота антенны ${mText(antH, 3)} м.` : '', `Съёмка выполнена ${day}.`, ...(isT ? isNoteLines(m) : []), ...(isT && typeof isPfSummary === 'function' && pref('dxfPf', true) ? isPfNotes(isPfSummary()) : [])].filter(Boolean).map((t, i) => `${i + 1}. ${t}`);   // нумерованные примечания; служебное (сборка) — не на листе
+    antH ? `Высота антенны ${mText(antH, 3)} м.` : '', `Съёмка выполнена ${day}.`, ...(isT ? isNoteLines(m) : []), ...(isT && typeof ozNotes === 'function' && typeof dxfOzUsed !== 'undefined' ? ozNotes(dxfOzUsed) : []), ...(isT && typeof isPfSummary === 'function' && pref('dxfPf', true) ? isPfNotes(isPfSummary()) : [])].filter(Boolean).map((t, i) => `${i + 1}. ${t}`);   // нумерованные примечания; служебное (сборка) — не на листе
   const NOTE_H = 2.5, NOTE_STEP = 3.9, NOTE_MAX = isT ? 40 : 5, NOTE_IN = 1, per = Math.floor((FR.stampW - 2 * NOTE_IN) / (NOTE_H * DXF_CHAR_W));   // переносим по словам, а не обрезаем: «без привязки к реперу» терять нельзя
   const lines = notes.flatMap(t => t.split(' ').reduce((acc, w) => { const last = acc[acc.length - 1]; if (last != null && (last + ' ' + w).length <= per) acc[acc.length - 1] = last + ' ' + w; else acc.push(w); return acc; }, []));
   if (lines.length > NOTE_MAX) { lines.length = NOTE_MAX; lines[NOTE_MAX - 1] = lines[NOTE_MAX - 1].slice(0, per - 1) + '…'; }   // топоплан: больше 5 строк не помещается над штампом
@@ -11192,6 +11202,7 @@ function dxfStr(v) {
   return n > DXF_STR_MAX ? t.slice(0, cut) + '…' : t;
 }
 // рамка видимого текста (TEXT или видимый ATTRIB) в метрах чертежа — с запасом на поворот: круг вокруг середины
+let dxfOzUsed = new Map();                                              // охранные зоны, нарисованные в последней выгрузке DXF
 let dxfBoxes = [], dxfLbl = [];                                         // dxfLbl — места подписей уже поставленных точек
 function dxfTxtBox(kv) {
   if (kv[1] !== 'TEXT' && kv[1] !== 'ATTRIB') return;
@@ -11288,6 +11299,8 @@ function toDxf() {
   const useLayer = (name, kind) => { if (!layers.has(name)) layers.set(name, dxfColorOfLayer(name, kind)); return name; };
   // сущности — сначала, чтобы знать слои и блоки
   const E = [], ent = (...kv) => { for (let i = 0; i < kv.length; i += 2) E.push(String(kv[i]), kv[i] === 1 ? dxfStr(kv[i + 1]) : String(kv[i + 1]).replace(/[\r\n]+/g, ' ')); dxfTxtBox(kv); };
+  const ozOn = typeof ozWidth === 'function' && typeof isTitle === 'function' && !!isTitle(meta()) && pref('dxfOz', true), ozItems = [];   // охранные зоны — только у исполнительной схемы
+  if (typeof dxfOzUsed !== 'undefined') dxfOzUsed = new Map();
   dxfBoxes = []; dxfVtxBuild(); dxfLbl = []; if (typeof alongSides === 'function') try { alongMap = alongSides(data.points, data.lines, (a, b) => sk42(a, b), isAlongLine); } catch (e) { alongMap = null; }   // перевод строки в значении сломал бы файл
   let cadSegs = null, allSegs = null;                                  // отрезки линий в координатах DXF — для мест подписей участка и площади                                                   // отрезки кадастровых линий в координатах DXF — для места номера участка
   const blocks = new Set(), blkType = new Map(), ltypes = new Map(), legP = new Map(), legL = new Map();
@@ -11343,6 +11356,7 @@ function toDxf() {
       for (const q of part) ent(0, 'VERTEX', 8, layAx, 10, f3(q.x), 20, f3(q.y), 30, zs ? q.z.toFixed(3) : 0, 70, zs ? 32 : 0);
       ent(0, 'SEQEND', 8, layAx);
     }
+    if (ozOn) { const w = ozWidth(l); if (w) ozItems.push({ V: V3, w }); }   // рисуются после всех подписей — обходят их
     if (pref('dxfSyms', true) && DXF_SYM_KINDS.has(sp.kind) && !(sp.style === 'slope' && slopeToe(l.attr)) && !['project', 'staked', 'build', 'approx'].includes(l.state)) try {   // знаки «как пером» — на своём слое: для КРЕДО его можно отключить
       const km = DXF_M_PER_MM; if (!symO) { symO = { x: V3[0].x, y: V3[0].y }; for (const p of data.points) if ((POINTS[p.type] || {}).pole || /^pole_/.test(p.type)) { const [x, y] = xyz([p.lat, p.lng]); symPoles.push(window.L.point((+x - symO.x) / km * DXF_CAP_K, -(+y - symO.y) / km * DXF_CAP_K)); } }   // опоры-знаки уже стоят блоками — второй кружок не рисуем
       const P = (sp.closed && V3.length > 2 ? V3.concat([V3[0]]) : V3).map(q => window.L.point((q.x - symO.x) / km * DXF_CAP_K, -(q.y - symO.y) / km * DXF_CAP_K));   // window.L: в toDxf своё «L» — массив строк
@@ -11411,7 +11425,8 @@ function toDxf() {
       ent(0, 'TEXT', 8, lay2, 10, mx, 20, my, 30, 0, 40, DXF_TEXT_M, 1, label, 50, deg.toFixed(2), 7, DXF_STYLE, 72, 1, 11, mx, 21, my, 31, 0);
     }
   }
-  try { ctDxf(ent, useLayer, xyz); } catch (e) { console.warn('горизонтали в DXF', e); }   // горизонтали, если показаны; ошибка в них не роняет выгрузку
+  try { ctDxf(ent, useLayer, xyz); } catch (e) { console.warn('горизонтали в DXF', e); }
+  if (ozItems.length) try { dxfOz(ent, useLayer, ltypes, box, E, ozItems); } catch (e) { console.warn('охранные зоны', e); }   // после всех подписей линий и точек — обходит их; до листов трассы и рамки   // горизонтали, если показаны; ошибка в них не роняет выгрузку
   let nSheets = 0; if (isFinite(box[0]) && pref('dxfRouteSheets', false)) try { nSheets = dxfRouteSheets(ent, useLayer, xyz); } catch (e) { console.warn('листы трассы', e); }   // трасса по листам: рамки листов, а не одна огромная
   if (typeof isTitle === 'function' && isTitle(meta()) && pref('dxfPf', true)) try { const pf = isPfSummary(); if (pf.n) dxfProjFact(ent, useLayer, pf.pairs, pf.tol, isDigits(meta())); } catch (e) { console.warn('проект и факт на листе', e); }
   if (!nSheets && isFinite(box[0]) && pref('dxfFrame', true) && pref('dxfLegend', true)) try { dxfLegend(ent, useLayer, box, legP, legL, blkCopy); } catch (e) { console.warn('легенда DXF', e); }   // легенда — справа от плана, лист её охватит
@@ -11641,6 +11656,163 @@ function isPfNotes(pf) {                                                // ра�
   return [`Проект и факт: крест — проектное положение; стрелка — смещение в сторону отклонения, число — мм; П — проектная отметка, Д — действительная, рядом отклонение в мм (+ выше проекта); вне допуска — красным и подчёркнуто.`,
     isDot(`Допуски для отклонений: в плане ${mm(t.plan)}, по высоте ${mm(t.h)}` + (t.ref ? ` (${t.ref})` : ''))];
 }
+// Охранные зоны сетей (v6, хвост п. 9): граница — пунктиром с обеих сторон сети (ГОСТ Р 51872-2024, п. 6.13; СП 126, п. 10.16).
+// Ширина — по правилам охраны (База знаний, разд. 38): газ 2 м от оси, электрокабель 1 м от крайнего кабеля, теплосеть 3 м от края канала,
+// связь 2 м, ВЛ — по напряжению из подписи. Водопровод и канализация — федеральной ширины нет: только своя (по проекту)
+const OZ_DASH = [3, 1.5];                                              // мм листа: штрих и пробел (ГОСТ 2.303 — штриховая)
+const OZ_KV = [[1, 2], [20, 10], [35, 15], [110, 20], [220, 25], [500, 30], [750, 40], [1150, 55]];   // ВЛ до U кВ включительно — м от крайних проводов (ПП РФ № 160, прил., подп. «а»)
+const OZ_RULES = {                                                      // вид сети → [в примечании, ширина м, от чего, норма]
+  gas: ['газопровода', 2, 'от оси', 'ПП РФ № 878, п. 7 «а»'],
+  el: ['электрокабеля', 1, 'от крайнего кабеля', 'ПП РФ № 160, прил., подп. «б»'],
+  heat: ['теплосети', 3, 'от края канала или изоляции', 'приказ Минстроя РФ № 197, п. 4'],
+  comm: ['линии связи', 2, 'от кабеля', 'ПП РФ № 578, п. 4 «а»']
+};
+const OZ_WHAT = { water: 'водопровода', sewer: 'канализации', heat: 'теплосети', gas: 'газопровода', el: 'электросети', comm: 'линии связи' };
+function ozKv(caption, bare) {                                          // напряжение ЛЭП: «10 кВ», «0,4 кВ», «380 В», «6(10) кВ», «35/10 кВ» → кВ (по большему); bare — голое число в поле «Напряжение» — кВ
+  const t = String(caption || '').replace(/(\d),(\d)/g, '$1.$2');
+  if (bare && /^\s*\d+(\.\d+)?\s*$/.test(t)) { const v = +t; return v > 0 && v <= 1150 ? v : null; }
+  const m = t.match(/(\d+(?:\.\d+)?(?:\s*[(/]\s*\d+(?:\.\d+)?\s*\)?)*)\s*(кв|kv|в|v)(?![A-Za-zА-Яа-яЁё0-9-])/i);
+  if (!m) return null;
+  const kv = /^[кk]/i.test(m[2]), v = Math.max(...(m[1].match(/\d+(?:\.\d+)?/g) || []).map(Number));
+  if (!isFinite(v) || v <= 0 || (!kv && v < 100)) return null;          // «12 В» — не ЛЭП
+  return kv ? v : v / 1000;
+}
+function ozWidth(l) {                                                   // {a — слева по ходу линии, b — справа (м от линии), key, what, rule} или null — зону не рисуем
+  const sp = LINES[l.type] || {}, at = l.attr || {}, kind = NET_KIND[l.type] || '';
+  if (!(NET_LINE_KINDS.has(sp.kind) || l.type === 'sleeve') || sp.closed || l.state === 'off' || l.state === 'project') return null;   // недействующей и проектируемой — нет
+  const num = v => v !== '' && v != null && isFinite(+v) ? +v : null, own = num(at.oz), base = Math.max(0, Math.min(50, num(at.ozBase) || 0));
+  if (own === 0) return null;                                           // «0» — не рисовать
+  const wire = sp.kind === 'power', what0 = wire ? 'ВЛ' : OZ_WHAT[kind] || String(sp.name || 'сети').replace(/\s*\(.*\)\s*$/, '').toLowerCase();
+  if (own > 0 && own <= 500) return { a: own, b: own, key: 'own|' + what0 + '|' + own, what: what0, rule: `${planNum(own, own % 1 ? 1 : 0)} м (по проекту)` };
+  if (wire) {
+    const kv = ozKv(at.volt, true) ?? ozKv(l.caption) ?? (l.type === 'lep_lv' ? 0.4 : null), row = kv == null ? null : OZ_KV.find(([u]) => kv <= u + 1e-9);
+    if (!row) return null;                                              // напряжение не подписано — ширину не угадываем
+    const w = row[1] + base, cls = kv <= 1 ? 'до 1 кВ' : `${planNum(kv, kv % 1 ? 1 : 0)} кВ`;
+    return { a: w, b: w, key: 'vl|' + row[1] + '|' + cls, what: 'ВЛ ' + cls, rule: `${row[1]} м от крайних проводов (ПП РФ № 160, прил., подп. «а»)` };
+  }
+  const r = OZ_RULES[sp.kind === 'air' ? 'comm' : kind];
+  if (!r) return null;                                                  // водопровод, канализация, спецсети — только своя ширина
+  if (kind === 'gas' && (at.ozSat === 'L' || at.ozSat === 'R')) {       // ПЭ с медным проводом-спутником: 3 м со стороны провода, 2 м с другой (п. 7 «б»)
+    const s = 3 + base, o = 2 + base;
+    return { a: at.ozSat === 'L' ? s : o, b: at.ozSat === 'L' ? o : s, key: 'gas-sat', what: 'газопровода с проводом-спутником', rule: '3 м со стороны провода, 2 м с другой (ПП РФ № 878, п. 7 «б»)' };
+  }
+  return { a: r[1] + base, b: r[1] + base, key: kind || 'comm', what: r[0], rule: `${r[1]} м ${r[2]} (${r[3]})` };
+}
+function ozOffset(V, d) {                                               // параллель на d м (> 0 — слева по ходу): острый угол — срез, петли внутреннего угла — вырезаются
+  const P = V.filter((q, i) => i === 0 || Math.hypot(q.x - V[i - 1].x, q.y - V[i - 1].y) > 1e-6);
+  if (P.length < 2 || !d) return [];
+  const nrm = (a, b) => { const L0 = Math.hypot(b.x - a.x, b.y - a.y); return { x: -(b.y - a.y) / L0, y: (b.x - a.x) / L0 }; };
+  const out = [];
+  for (let i = 0; i < P.length; i++) {
+    const n1 = i > 0 ? nrm(P[i - 1], P[i]) : null, n2 = i < P.length - 1 ? nrm(P[i], P[i + 1]) : null;
+    if (!n1 || !n2) { const n = n1 || n2; out.push({ x: P[i].x + n.x * d, y: P[i].y + n.y * d }); continue; }
+    const mx = n1.x + n2.x, my = n1.y + n2.y, ml = Math.hypot(mx, my), ch = ml / 2;   // ch — косинус половины угла поворота
+    if (ch < 0.5) out.push({ x: P[i].x + n1.x * d, y: P[i].y + n1.y * d }, { x: P[i].x + n2.x * d, y: P[i].y + n2.y * d });   // поворот круче 120° — срез, а не длинный ус
+    else out.push({ x: P[i].x + mx / ml * d / ch, y: P[i].y + my / ml * d / ch });
+  }
+  return out.length > 3000 ? out : ozUnloop(out, Math.abs(d));
+}
+function ozSegX(a, b, c, d) {                                           // точка пересечения отрезков ab и cd (без касания концами) или null
+  const r = { x: b.x - a.x, y: b.y - a.y }, s = { x: d.x - c.x, y: d.y - c.y }, den = r.x * s.y - r.y * s.x;
+  if (Math.abs(den) < 1e-12) return null;
+  const t = ((c.x - a.x) * s.y - (c.y - a.y) * s.x) / den, u = ((c.x - a.x) * r.y - (c.y - a.y) * r.x) / den;
+  return t > 1e-9 && t < 1 - 1e-9 && u > 1e-9 && u < 1 - 1e-9 ? { x: a.x + r.x * t, y: a.y + r.y * t } : null;
+}
+function ozUnloop(P, d) {                                               // петля у внутреннего угла (короткие участки) — вырезаем; большие петли (сеть сама себя пересекает) — оставляем
+  const out = P.slice();
+  for (let i = 0; i + 1 < out.length; i++) for (let j = out.length - 2; j > i + 1; j--) {
+    const X = ozSegX(out[i], out[i + 1], out[j], out[j + 1]); if (!X) continue;
+    const loop = out.slice(i + 1, j + 1), xs = loop.map(q => q.x), ys = loop.map(q => q.y);
+    if (Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) > 6 * d) continue;
+    out.splice(i + 1, j - i, X); break;
+  }
+  return out;
+}
+function ozTextRects(E, m) {                                            // повёрнутые прямоугольники надписей (TEXT, видимые ATTRIB) из готовых сущностей + поле m
+  const R = []; let cur = null;
+  const fin = () => {
+    if (!cur || !(cur.t === 'TEXT' || (cur.t === 'ATTRIB' && !(+cur.g[70] & 1)))) return;
+    const g = cur.g, t = String(g[1] || '').replace(/\\U\+[0-9A-Fa-f]{4}/g, 'x'), h = +g[40] || 0; if (!t || !h) return;
+    const h72 = +g[72] || 0, v73 = +g[73] || 0, al = h72 || v73, x = +(al ? g[11] : g[10]), y = +(al ? g[21] : g[20]); if (!isFinite(x) || !isFinite(y)) return;
+    const w = t.length * h * DXF_CHAR_W, a = (+g[50] || 0) * Math.PI / 180, ux = Math.cos(a), uy = Math.sin(a);
+    const lx = h72 === 1 || h72 === 4 ? -w / 2 : h72 === 2 ? -w : 0, ly = h72 === 4 || v73 === 2 ? -h / 2 : v73 === 3 ? -h : -0.25 * h, lh = v73 === 0 && h72 !== 4 ? 1.25 * h : h;   // по базовой линии — с хвостами букв
+    const cx0 = lx + w / 2, cy0 = ly + lh / 2, hw = w / 2 + m, hh = lh / 2 + m;
+    R.push({ cx: x + cx0 * ux - cy0 * uy, cy: y + cx0 * uy + cy0 * ux, ux, uy, hw, hh, r: Math.hypot(hw, hh) });
+  };
+  for (let i = 0; i + 1 < E.length; i += 2) {
+    if (E[i] === '0') { fin(); cur = { t: E[i + 1], g: {} }; continue; }
+    if (cur && !(E[i] in cur.g)) cur.g[E[i]] = E[i + 1];
+  }
+  fin();
+  return R;
+}
+function ozClip(P, R, minLen) {                                         // куски ломаной вне надписей: подпись не перечёркивается пунктиром
+  const parts = []; let cur = null;
+  for (let i = 1; i < P.length; i++) {
+    const a = P[i - 1], b = P[i], dx = b.x - a.x, dy = b.y - a.y, cut = [];
+    const bx0 = Math.min(a.x, b.x), bx1 = Math.max(a.x, b.x), by0 = Math.min(a.y, b.y), by1 = Math.max(a.y, b.y);
+    for (const r of R) {
+      if (r.cx + r.r < bx0 || r.cx - r.r > bx1 || r.cy + r.r < by0 || r.cy - r.r > by1) continue;
+      const px = (a.x - r.cx) * r.ux + (a.y - r.cy) * r.uy, py = -(a.x - r.cx) * r.uy + (a.y - r.cy) * r.ux, qx = dx * r.ux + dy * r.uy, qy = -dx * r.uy + dy * r.ux;
+      let t0 = 0, t1 = 1, ok = true;
+      for (const [p, q, lim] of [[px, qx, r.hw], [py, qy, r.hh]]) {
+        if (Math.abs(q) < 1e-12) { if (Math.abs(p) > lim) { ok = false; break; } continue; }
+        let ta = (-lim - p) / q, tb = (lim - p) / q; if (ta > tb) [ta, tb] = [tb, ta];
+        t0 = Math.max(t0, ta); t1 = Math.min(t1, tb); if (t0 >= t1) { ok = false; break; }
+      }
+      if (ok) cut.push([t0, t1]);
+    }
+    cut.sort((u, w) => u[0] - w[0]);
+    let t = 0; const at = s => ({ x: a.x + dx * s, y: a.y + dy * s });
+    for (const [c0, c1] of cut) {
+      if (c1 <= t) continue;
+      if (c0 > t) { if (!cur) { cur = [at(t)]; parts.push(cur); } cur.push(at(c0)); }
+      cur = null; t = c1;
+    }
+    if (t < 1) { if (!cur) { cur = [at(t)]; parts.push(cur); } cur.push(b); }
+  }
+  const len = p => p.reduce((s, q, i) => i ? s + Math.hypot(q.x - p[i - 1].x, q.y - p[i - 1].y) : 0, 0);
+  return parts.filter(p => p.length >= 2 && len(p) >= (minLen || 0));
+}
+function dxfOz(ent, useLayer, ltypes, box, E, items) {                 // после всех линий и подписей: зоны обходят надписи; лист растёт под зону
+  const lay = useLayer('ОХРАННЫЕ_ЗОНЫ'), lt = dxfLtype({}, { dash: OZ_DASH }), km = DXF_M_PER_MM; ltypes.set(lt.name, lt);
+  const R = ozTextRects(E, 0.6 * km);
+  for (const { V, w } of items) {
+    for (const d of [w.a, -w.b]) for (const part of ozClip(ozOffset(V, d), R, 1.5 * km)) {
+      dxfOzUsed.set(w.key, w);
+      ent(0, 'POLYLINE', 8, lay, 6, lt.name, 66, 1, 10, 0, 20, 0, 30, 0, 70, 0);
+      for (const q of part) { ent(0, 'VERTEX', 8, lay, 10, f3(q.x), 20, f3(q.y), 30, 0); box[0] = Math.min(box[0], q.x); box[1] = Math.min(box[1], q.y); box[2] = Math.max(box[2], q.x); box[3] = Math.max(box[3], q.y); }
+      ent(0, 'SEQEND', 8, lay);
+    }
+  }
+  return lt.name;
+}
+function ozNotes(used) {                                                // примечание: какие зоны и откуда ширина
+  if (!used || !used.size) return [];
+  const parts = [...used.values()].map(w => `${w.what} — ${w.rule}`);
+  return [isDot('Границы охранных зон показаны пунктиром, ширина в каждую сторону: ' + parts.join('; '))];
+}
+function ozForm(l) {                                                    // карточка линии → «Построения» → «Охранная зона»
+  const at = l.attr || {}, gas = NET_KIND[l.type] === 'gas', w = ozWidth({ ...l, attr: { ...at, oz: '' } });
+  const sv = v => v == null ? '' : String(v).replace('.', ',');
+  openForm('Охранная зона · L' + (l.no || ''), [
+    { key: 'oz', label: 'Ширина в каждую сторону, м', value: sv(at.oz), placeholder: w ? 'по правилам: ' + w.rule : 'по проекту — впишите', hint: 'Пусто — по правилам охраны (газ 2 м, кабель 1 м, теплосеть 3 м, связь 2 м вне населённых пунктов, ВЛ — по напряжению). Если ширину задаёт проект, владелец сети (связь в городе) или это ВЛ 1–20 кВ из СИП в населённом пункте (5 м) — впишите её. 0 — зону не рисовать. Зона — на листе DXF и в PDF листа у исполнительной схемы' },
+    { key: 'ozBase', label: 'От линии до края канала или крайнего кабеля, м', value: sv(at.ozBase), placeholder: '0', hint: 'Зона считается от края канала, крайнего кабеля или провода. Если линия нарисована по оси — впишите половину ширины', half: true },
+    ...(gas ? [{ key: 'ozSat', label: 'Провод-спутник (газопровод ПЭ)', type: 'select', value: at.ozSat || '', options: [['', 'нет'], ['L', 'слева по ходу линии — там 3 м'], ['R', 'справа по ходу линии — там 3 м']], half: true }] : [])
+  ], v => {
+    const n = s => String(s == null ? '' : s).trim().replace(',', '.');
+    const oz = n(v.oz), base = n(v.ozBase);
+    if (oz && !(/^\d+(\.\d+)?$/.test(oz) && +oz <= 500)) { toast('Ширина — число метров от 0 до 500'); return false; }
+    if (base && !(/^\d+(\.\d+)?$/.test(base) && +base <= 50)) { toast('До края канала — число метров от 0 до 50'); return false; }
+    const a = { ...at }; delete a.oz; delete a.ozBase; delete a.ozSat;
+    if (oz) a.oz = +oz;
+    if (base && +base) a.ozBase = +base;
+    if (gas && (v.ozSat === 'L' || v.ozSat === 'R')) a.ozSat = v.ozSat;
+    l.attr = a; save(); showCard('line', l);
+    const r = ozWidth(l);
+    toast(r ? `Охранная зона: ${r.what} — ${planNum(r.a, 1)} м слева, ${planNum(r.b, 1)} м справа (на листе исполнительной схемы)` : oz && +oz === 0 ? 'Охранная зона у этой линии не рисуется' : 'Ширина не задана — зона не рисуется. Впишите ширину по проекту');
+  });
+}
 function isForm() {
   const m = meta(), val = k => m[k] || '';
   openForm('Исполнительная схема', [
@@ -11801,6 +11973,8 @@ function checkPlan() {
       if (pf.out) add(meta().isDev === 'agreed' ? 'info' : 'bad', `Проект ↔ факт: вне допуска — ${pf.out} из ${pf.n}`, true, meta().isDev === 'agreed' ? 'Надпись о согласовании есть — проверьте, что она про эти точки' : 'Нужна надпись о согласовании с проектировщиком (ГОСТ Р 51872-2024, 5.5): Меню → «Исполнительная схема» → «Надпись об отклонениях»');
       if (!pf.out && pf.n && meta().isDev === 'agreed') add('info', 'Проект ↔ факт: всё в допуске, а выбрана надпись «согласовано»', true, 'Можно выбрать «отклонений нет» или «в допуске»');
       if (soList().length && !pf.n) add('info', 'Проект ↔ факт: у проектных точек нет факта', true, 'Вынесите точки в «Разбивке» или снимите их с теми же номерами — тогда отклонения встанут на лист'); }
+    if (typeof ozWidth === 'function' && pref('dxfOz', true)) add('info', 'Теплосеть в канале: охранная зона считается от края канала', nets.filter(l => (LINES[l.type] || {}).double && NET_KIND[l.type] === 'heat' && !((l.attr || {}).ozBase > 0) && (l.attr || {}).oz == null && ozWidth(l)).map(ln), 'Карточка линии → «Построения» → «Охранная зона»: впишите расстояние от линии до края канала (половину ширины), иначе зона уже нормы');
+    if (typeof ozWidth === 'function' && pref('dxfOz', true)) add('info', 'Охранная зона не нарисуется: ширина не задана', nets.filter(l => !(LINES[l.type] || {}).closed && !['off', 'project'].includes(l.state) && (l.attr || {}).oz !== 0 && !ozWidth(l)).map(ln), 'Водопровод, канализация, ЛЭП без напряжения в подписи: карточка линии → «Построения» → «Охранная зона» — ширина по проекту (0 — не рисовать)');
     add('warn', 'Исполнительная схема: не выбрана надпись об отклонениях', !meta().isDev, 'Меню → «Исполнительная схема» → «Надпись об отклонениях»');
     add('info', 'Исполнительная схема: участники не вписаны — на листе пустые строки подписей', !IS_SIGNERS.some(([k]) => String(meta()[k] || '').trim()), 'Меню → «Исполнительная схема»');
   }
