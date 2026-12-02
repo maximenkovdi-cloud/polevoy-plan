@@ -2063,7 +2063,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 165;
+const APP_BUILD = 166;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -7461,6 +7461,7 @@ function buildMenu(kind, obj) {
   const sp0 = LINES[obj.type] || {}, isSlope = sp0.style === 'slope', isFence = sp0.kind === 'fence', isWire = sp0.kind === 'power' || sp0.kind === 'air';
   const items = [{ id: 'seglen', text: (obj.attr || {}).segLen ? '📏 Убрать подписи длин участков' : '📏 Подписать длины участков (на плане и в DXF)' }, { id: 'sumlbl', text: (obj.attr || {}).sumLbl ? '✕ Убрать подпись площади / длины' : (closed || (typeof divRing === 'function' && divRing(obj)) ? '▱ Подписать площадь контура (на плане и в DXF)' : '⟷ Подписать длину линии (на плане и в DXF)') }, ...(isSlope ? [{ id: 'toe', text: slopeToe(obj.attr) ? '⟂ Подошва — по другой линии (заменить)' : '⟂ Подошва — по другой линии (откос по двум линиям)' }, ...(slopeToe(obj.attr) ? [{ id: 'toeflip', text: '⇅ Бровку и подошву — поменять местами' }, { id: 'toeoff', text: '✕ Убрать подошву (штрихи — по заложению)' }] : [])] : []),
     ...(isFence ? [{ id: 'fflip', text: '⇆ Знак ограды — на другую сторону' }] : []),
+    ...(isFence && typeof ozSiteForm === 'function' ? [{ id: 'ozsite', text: '┆ Площадка трубопровода: охранная зона 50 или 100 м от ограды' }] : []),
     ...(isWire ? [{ id: 'sag', text: '⌒ Провис и габарит провода в пролёте (где крестик)' }] : []),
     ...(typeof ozForm === 'function' && (NET_LINE_KINDS.has(sp0.kind) || obj.type === 'sleeve') ? [{ id: 'oz', text: '┆ Охранная зона (пунктир на листе исполнительной схемы)' }] : []),
     { id: 'par', text: '∥ Параллельная линия на расстоянии (и со сдвигом по высоте)' }, { id: 'vsign', text: '⊙ Знак в каждой вершине (столбы, опоры)' }, { id: 'pkpt', text: '📍 Точка на пикете и смещении (для выноса)' }, { id: 'band', text: '▤ Точки в полосе от линии — ведомость (профиль)' }, ...(typeof profForm === 'function' && isNetLine(obj) && !closed ? [{ id: 'prof', text: '⌇ Продольный профиль сети, схема ГНБ — проект и факт (DXF, PDF)' }] : []),
@@ -7477,6 +7478,7 @@ function buildMenu(kind, obj) {
     if (a === 'toeoff') { const { toe, ...rest } = obj.attr || {}; obj.attr = rest; save(); redrawAll(); showCard('line', obj); }
     if (a === 'fflip') { obj.attr = { ...(obj.attr || {}), flip: !(obj.attr || {}).flip }; save(); redrawAll(); showCard('line', obj); toast('Засечки и столбики — на другой стороне'); }
     if (a === 'oz') ozForm(obj);
+    if (a === 'ozsite') ozSiteForm(obj);
     if (a === 'par') parallelForm(obj);
     if (a === 'sag') sagForm(obj);
     if (a === 'vsign') openPicker('point', id => vertexSigns(obj, id));
@@ -11595,7 +11597,7 @@ function toDxf() {
       for (const q of part) ent(0, 'VERTEX', 8, layAx, 10, f3(q.x), 20, f3(q.y), 30, zs ? q.z.toFixed(3) : 0, 70, zs ? 32 : 0);
       ent(0, 'SEQEND', 8, layAx);
     }
-    if (ozOn) { const w = ozWidth(l); if (w) ozItems.push({ V: V3, w }); }   // рисуются после всех подписей — обходят их
+    if (ozOn) { const w = ozWidth(l) || (typeof ozSite === 'function' ? ozSite(l, V3) : null); if (w) ozItems.push({ V: V3, w }); }   // рисуются после всех подписей — обходят их
     if (pref('dxfSyms', true) && DXF_SYM_KINDS.has(sp.kind) && !(sp.style === 'slope' && slopeToe(l.attr)) && !['project', 'staked', 'build', 'approx'].includes(l.state)) try {   // знаки «как пером» — на своём слое: для КРЕДО его можно отключить
       const km = DXF_M_PER_MM; if (!symO) { symO = { x: V3[0].x, y: V3[0].y }; for (const p of data.points) if ((POINTS[p.type] || {}).pole || /^pole_/.test(p.type)) { const [x, y] = xyz([p.lat, p.lng]); symPoles.push(window.L.point((+x - symO.x) / km * DXF_CAP_K, -(+y - symO.y) / km * DXF_CAP_K)); } }   // опоры-знаки уже стоят блоками — второй кружок не рисуем
       const P = (sp.closed && V3.length > 2 ? V3.concat([V3[0]]) : V3).map(q => window.L.point((q.x - symO.x) / km * DXF_CAP_K, -(q.y - symO.y) / km * DXF_CAP_K));   // window.L: в toDxf своё «L» — массив строк
@@ -11945,6 +11947,30 @@ function ozWidth(l) {                                                   // {a �
 // Кабель технологической связи вдоль магистрального трубопровода (v7). Правила охраны магистральных трубопроводов 1992 г., п. 1.2: линии технологической связи входят в состав трубопровода;
 // своей ширины зоны для кабеля Правила не дают, по ПП РФ № 578 п. 4 «а» — 2 м. Принято в программе (вывод, не норма — База знаний, разд. 41): там, где 2-метровая зона кабеля
 // лежит внутри охранной зоны трубопровода, отдельно она не рисуется — иначе два пунктира ложатся друг на друга.
+// Площадки магистрального трубопровода (Правила охраны 1992 г., п. 4.1): зона — замкнутая линия, отстоящая от границ территории на 100 м (перекачивающие и наливные станции,
+// резервуарные парки, компрессорные и газораспределительные станции, узлы измерения, эстакады, пункты подогрева) или на 50 м (ёмкости конденсата, амбары аварийного выпуска).
+// Граница территории — ограда, замкнутая привязкой (первая и последняя вершины совпадают).
+const OZ_SITE = { 100: 'станции, резервуарного парка, узла измерения', 50: 'ёмкостей конденсата, амбара аварийного выпуска' }, OZ_SITE_CLOSE_M = 0.1;
+function ozSiteRing(V) {                                                // замкнутый контур без повтора первой вершины или null, если ограда не замкнута
+  const P = V.filter((q, i) => i === 0 || Math.hypot(q.x - V[i - 1].x, q.y - V[i - 1].y) > 1e-6);
+  if (P.length < 4 || Math.hypot(P[0].x - P[P.length - 1].x, P[0].y - P[P.length - 1].y) > OZ_SITE_CLOSE_M) return null;
+  return P.slice(0, -1);
+}
+function ozRingOffset(R, r) {                                           // контур R → замкнутая линия снаружи на r м (угол круче 120° — срез, как у ozOffset)
+  const n = R.length; if (n < 3 || !(r > 0)) return [];
+  let A = 0; for (let i = 0; i < n; i++) { const a = R[i], b = R[(i + 1) % n]; A += a.x * b.y - b.x * a.y; }
+  const d = A > 0 ? -r : r, out = [];                                   // обход против часовой — внутри слева, наружу — вправо (d < 0)
+  const nrm = (a, b) => { const L0 = Math.hypot(b.x - a.x, b.y - a.y); return { x: -(b.y - a.y) / L0, y: (b.x - a.x) / L0 }; };
+  for (let i = 0; i < n; i++) { const p = R[i], n1 = nrm(R[(i + n - 1) % n], p), n2 = nrm(p, R[(i + 1) % n]), mx = n1.x + n2.x, my = n1.y + n2.y, ml = Math.hypot(mx, my), ch = ml / 2;
+    if (ch < 0.5) out.push({ x: p.x + n1.x * d, y: p.y + n1.y * d }, { x: p.x + n2.x * d, y: p.y + n2.y * d });
+    else out.push({ x: p.x + mx / ml * d / ch, y: p.y + my / ml * d / ch }); }
+  out.push({ ...out[0] }); return out.length > 3000 ? out : ozUnloop(out, r);   // вогнутый угол площадки даёт петлю — вырезаем, как у ozOffset
+}
+function ozInPoly(q, R) { let c = false; for (let i = 0, j = R.length - 1; i < R.length; j = i++) { const a = R[i], b = R[j]; if ((a.y > q.y) !== (b.y > q.y) && q.x < (b.x - a.x) * (q.y - a.y) / (b.y - a.y) + a.x) c = !c; } return c; }
+function ozSite(l, V) {                                                 // ограда-граница площадки: {r, key, what, rule, ring} или null
+  const sp = LINES[l.type] || {}, r = +((l.attr || {}).ozSite); if (sp.kind !== 'fence' || !OZ_SITE[r]) return null;
+  const ring = ozSiteRing(V); return ring ? { a: r, b: r, site: true, ring, key: 'site|' + r, what: 'площадки трубопровода — ' + OZ_SITE[r], rule: `${r} м от границы территории (Правила охраны магистральных трубопроводов 1992 г., п. 4.1)` } : null;
+}
 function ozDist(q, V) {                                                 // расстояние от точки до ломаной
   let best = Infinity;
   for (let i = 1; i < V.length; i++) { const a = V[i - 1], b = V[i], dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy, t = L2 ? Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / L2)) : 0; best = Math.min(best, Math.hypot(q.x - a.x - t * dx, q.y - a.y - t * dy)); }
@@ -11952,7 +11978,7 @@ function ozDist(q, V) {                                                 // ра�
 }
 function ozOutside(P, zones, step) {                                    // куски ломаной P вне зон [{V, r}] (ближе r к ломаной V — внутри); step — шаг проверки вдоль P
   if (!zones.length || P.length < 2) return P.length >= 2 ? [P] : [];
-  const inside = q => zones.some(z => ozDist(q, z.V) < z.r - 1e-9), parts = []; let cur = null;
+  const inside = q => zones.some(z => (z.poly && ozInPoly(q, z.V)) || ozDist(q, z.poly ? z.Vc || [...z.V, z.V[0]] : z.V) < z.r - 1e-9), parts = []; let cur = null;   // poly — площадка: внутри контура и ближе r к нему
   const edge = (a, b) => { let lo = a, hi = b; for (let k = 0; k < 20; k++) { const m = { x: (lo.x + hi.x) / 2, y: (lo.y + hi.y) / 2 }; if (inside(m) === inside(lo)) lo = m; else hi = m; } return { x: (lo.x + hi.x) / 2, y: (lo.y + hi.y) / 2 }; };   // граница зоны между точкой «внутри» и «снаружи» — делением пополам
   for (let i = 1; i < P.length; i++) { const a = P[i - 1], b = P[i], L = Math.hypot(b.x - a.x, b.y - a.y), n = Math.max(1, Math.ceil(L / (step > 0 ? step : L || 1)));
     let prev = a, pin = inside(a); if (!pin && !cur) { cur = [a]; parts.push(cur); }
@@ -12040,14 +12066,21 @@ function ozClip(P, R, minLen) {                                         // ку�
 }
 function dxfOz(ent, useLayer, ltypes, box, E, items) {                 // после всех линий и подписей: зоны обходят надписи; лист растёт под зону
   const lay = useLayer('ОХРАННЫЕ_ЗОНЫ'), lt = dxfLtype({}, { dash: OZ_DASH }), km = DXF_M_PER_MM; ltypes.set(lt.name, lt);
-  const R = ozTextRects(E, 0.6 * km), mains = items.filter(it => it.w.main).map(it => ({ V: it.V, r: Math.max(it.w.a, it.w.b) }));
-  for (const { V, w } of items) {
-    for (const d of [w.a, -w.b]) for (const piece of (w.part && mains.length ? ozOutside(ozOffset(V, d), mains, 0.5 * km) : [ozOffset(V, d)])) for (const part of ozClip(piece, R, 1.5 * km)) {
+  const R = ozTextRects(E, 0.6 * km), mains = items.filter(it => it.w.main || it.w.site).map(it => it.w.site ? { V: it.w.ring, Vc: [...it.w.ring, it.w.ring[0]], r: it.w.a, poly: true, src: it.V } : { V: it.V, r: Math.max(it.w.a, it.w.b), src: it.V });
+  // Многониточный трубопровод (Правила охраны магистральных трубопроводов, п. 4.1): зона — «от осей крайних трубопроводов». Границы зон соседних ниток, попавшие внутрь зоны
+  // другой нитки, не рисуются — остаётся общий контур коридора. Своя зона нитки себя не режет (у среза острого угла её граница ближе ширины зоны).
+  for (const { V, w } of items) { const others = w.main || w.site ? mains.filter(z => z.src !== V) : mains, cutBy = w.part ? mains : w.main || w.site ? others : []; let corridor = false, drew = false;
+    for (const d of (w.site ? [w.a] : [w.a, -w.b])) { const off = w.site ? ozRingOffset(w.ring, w.a) : ozOffset(V, d), threads = cutBy.filter(z => !z.poly), sites = cutBy.filter(z => z.poly);
+      let pieces = threads.length ? ozOutside(off, threads, 0.5 * km) : [off];
+      if (w.main && threads.length && !(pieces.length === 1 && pieces[0].length === off.length)) corridor = true;   // нитку резали зоны других ниток — это коридор
+      if (sites.length) pieces = pieces.flatMap(p => ozOutside(p, sites, 0.5 * km));
+      for (const piece of pieces) for (const part of ozClip(piece, R, 1.5 * km)) {
       if (w.part && !mains.length) dxfOzUsed.set('comm', { ...w, key: 'comm', what: OZ_RULES.comm[0], rule: w.rule.split(';')[0] }); else dxfOzUsed.set(w.key, w);
-      ent(0, 'POLYLINE', 8, lay, 6, lt.name, 66, 1, 10, 0, 20, 0, 30, 0, 70, 0);
+      drew = true; ent(0, 'POLYLINE', 8, lay, 6, lt.name, 66, 1, 10, 0, 20, 0, 30, 0, 70, 0);
       for (const q of part) { ent(0, 'VERTEX', 8, lay, 10, f3(q.x), 20, f3(q.y), 30, 0); box[0] = Math.min(box[0], q.x); box[1] = Math.min(box[1], q.y); box[2] = Math.max(box[2], q.x); box[3] = Math.max(box[3], q.y); }
       ent(0, 'SEQEND', 8, lay);
-    }
+    } }
+    if (corridor && drew) dxfOzUsed.set('corridor', { key: 'corridor', what: 'многониточного трубопровода', rule: 'от осей крайних ниток (Правила охраны магистральных трубопроводов 1992 г., п. 4.1)' });
   }
   return lt.name;
 }
@@ -12055,6 +12088,15 @@ function ozNotes(used) {                                                // пр�
   if (!used || !used.size) return [];
   const parts = [...used.values()].map(w => `${w.what} — ${w.rule}`);
   return [isDot('Границы охранных зон показаны пунктиром, ширина в каждую сторону: ' + parts.join('; '))];
+}
+function ozSiteForm(l) {                                                // карточка ограды → «Построения» → «Площадка трубопровода»
+  const at = l.attr || {}, closed = !!ozSiteRing(l.latlngs.map(a => sk42(a[0], a[1])));
+  openForm('Площадка трубопровода · L' + (l.no || ''), [{ key: 'ozSite', label: 'Охранная зона от ограды площадки', type: 'select', value: OZ_SITE[at.ozSite] ? String(at.ozSite) : '',
+    options: [['', 'нет'], ['100', '100 м — ' + OZ_SITE[100]], ['50', '50 м — ' + OZ_SITE[50]]],
+    hint: 'Правила охраны магистральных трубопроводов, п. 4.1: зона — замкнутая линия на 100 м (или 50 м) от границ территории. ' + (closed ? 'Ограда замкнута — зона нарисуется на листе исполнительной схемы пунктиром.' : 'Сейчас ограда НЕ замкнута: последняя вершина должна совпасть с первой (привязка) — иначе зона не рисуется.') }], v => {
+    const a = { ...at }; delete a.ozSite; if (OZ_SITE[v.ozSite]) a.ozSite = +v.ozSite; l.attr = a; save(); showCard('line', l);
+    toast(!a.ozSite ? 'Охранная зона площадки не рисуется' : closed ? `Охранная зона площадки: ${a.ozSite} м от ограды (на листе исполнительной схемы)` : 'Признак записан, но ограда не замкнута — зона не нарисуется, пока последняя вершина не совпадёт с первой');
+  });
 }
 function ozForm(l) {                                                    // карточка линии → «Построения» → «Охранная зона»
   const at = l.attr || {}, gas = NET_KIND[l.type] === 'gas', oil = l.type === 'p_n', comm = NET_KIND[l.type] === 'comm', w = ozWidth({ ...l, attr: { ...at, oz: '' } });
