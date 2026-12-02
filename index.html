@@ -2053,7 +2053,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 155;
+const APP_BUILD = 156;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -9964,6 +9964,7 @@ $('btnMenu').onclick = () => openList('Меню', [
 function exportMenu() {
   openList('Выгрузки', [
     { header: 'Главное' },
+    ...(typeof kitExport === 'function' && typeof isTitle === 'function' && isTitle(meta()) ? [{ id: 'kit', icon: '📦', text: 'Комплект для сдачи: лист PDF и DXF, каталог, профили, акты, LandXML, опись с итогом проверки' }] : []),
     { id: 'report', icon: '⇩', text: 'Архив для отчёта: KML + CSV + каталог + DXF + LandXML + акты (если заполняли) + фото' },
     { id: 'dxf', icon: '⇩', text: `DXF для AutoCAD, GeoniCS, КРЕДО (${planeName()}, отметки в Z${pref('dxfFrame', true) ? ', рамка и штамп' : ''})` },
     { id: 'sheetpdf', icon: '🖨', text: 'PDF листа для сдачи — тот же лист, что в DXF: штамп, примечания, подписи, каталог, отклонения' },
@@ -10088,6 +10089,7 @@ const MENU = {
   ctrlsheet: () => { if (!data.points.some(p => p.ctrl && p.ctrl.length)) { toast('Контрольных измерений нет — карточка точки → «✓ Контроль»'); return; } download(`kontrol_${today()}.csv`, toCtrlSheet(), 'text/csv;charset=utf-8'); },
   geojson: () => guardExport(() => download(`plan_${today()}.geojson`, toGeoJson(), 'application/geo+json')),
   landxml: () => guardExport(landXmlExport),
+  kit: () => guardExport(kitExport),
   mif: () => guardExport(() => { const { mif, mid } = toMifMid(); download(`plan_mapinfo_${today()}.zip`, makeZip([{ name: `plan_${today()}.mif`, data: mif }, { name: `plan_${today()}.mid`, data: mid }]), 'application/zip'); }),
   shp: () => guardExport(() => { const files = toShpFiles(); if (!files.length) { toast('На плане пока нет объектов'); return; } download(`plan_shp_${today()}.zip`, makeZip(files), 'application/zip'); }),
   tracer: () => { if (!data.lines.some(l => isNetLine(l) && (l.tdep || []).some(hasH))) { toast('Глубин по прибору нет — карточка сети → «Вершины»'); return; } download(`trassoiskatel_${today()}.csv`, toTracerSheet(), 'text/csv;charset=utf-8'); },
@@ -12530,8 +12532,70 @@ function actForm(kind) {                                                // да�
     toast('Акт в Word — по образцу 344/пр. Проверьте, распечатайте, подпишите');
   }, 'Сделать акт (Word)');
 }
+// Комплект для сдачи (v7, п. 2–3): одна кнопка — лист PDF и DXF, каталог, профили, акты, LandXML и опись с итогом проверки
+const KIT_PROF_MAX = 12, KIT_SHEET_PAGES = 24;                          // профилей и частей листа в одном комплекте: больше — память телефона
+async function sheetPdfData(quiet) {                                    // PDF листа байтами: одним листом или частями А1 (не больше KIT_SHEET_PAGES); why — причина, если лист не собрать; quiet — без сообщений о ходе
+  if (!pref('dxfFrame', true)) return { why: 'выключена рамка листа и штамп (Настройки → «В DXF — рамка листа и штамп»)' };
+  if (pref('dxfRouteSheets', false)) return { why: 'включена «длинная трасса по листам» — она пока только в DXF' };
+  if (sheetPdfBusy) return { why: 'PDF листа уже делается — дождитесь и повторите' };
+  const r = dxfSheetSvg(new TextDecoder('windows-1251').decode(toDxf())); if (!r) return { why: 'на плане нечего выводить или лист больше 5 м' };
+  if (sheetPpm(r.W, r.H) >= SHEET_PPM_MIN) return { data: pdfFromJpegs([await profSvgJpeg(r.svg, r.W, r.H)]), pages: 1, note: `лист ${r.W}×${r.H} мм` };
+  const [name, pw, ph] = TILE_FORMATS[0], T = sheetTiles(r.W, r.H, pw, ph); if (T.tiles.length > KIT_SHEET_PAGES) return { why: `лист ${r.W}×${r.H} мм — это ${T.tiles.length} частей ${name}, для комплекта много: сделайте «PDF листа для сдачи» отдельно` };
+  const inner = r.svg.slice(r.svg.indexOf('>') + 1, r.svg.lastIndexOf('</svg>')), C = sheetCull(inner), pages = [];
+  sheetPdfBusy = true;
+  try { for (let i = 0; i < T.tiles.length; i++) { if (!quiet) toast(`Лист PDF: часть ${i + 1} из ${T.tiles.length}…`); pages.push(await profSvgJpeg(sheetTileSvg(C ? sheetCullFor(C, T.tiles[i]) : inner, T, T.tiles[i], i, pw, ph, `Лист ${r.W}×${r.H} мм, масштаб 1:${planScale}.`), pw, ph, TILE_PPM)); }
+    const n = pages.length, pdf = pdfFromJpegs(pages); pages.length = 0;   // страницы больше не нужны — память назад
+    return { data: pdf, pages: n, note: `лист ${r.W}×${r.H} мм частями ${name}, ${n} стр.` };
+  } finally { sheetPdfBusy = false; }
+}
+async function profPdfData(line) {                                      // PDF профиля (или схемы ГНБ) байтами; null — отметок нет
+  const I = profInputs(line), M = profModel(I); if (!M.n.fact && !M.n.pd) return null;
+  const S = profLayout(M, profOpts(line, I)), pages = []; for (const sh of S) pages.push(await profSvgJpeg(profSvg(sh), sh.W, sh.H));
+  return { data: pdfFromJpegs(pages), pages: pages.length, hdd: !!I.hdd, cut: M.cut || 0, stepBad: M.hdd ? M.stepBad.length : 0 };
+}
+function kitInventory(d) {                                              // опись комплекта: текст для 00_opis.txt — d: {object, cipher, date, files: [[имя, что это]], missing: [строки], check: [{level, text}]}
+  const bad = d.check.filter(c => c.level === 'bad'), warn = d.check.filter(c => c.level === 'warn');
+  return ['Комплект исполнительной документации', `Объект: ${d.object || '—'}`, ...(d.cipher ? [`Шифр: ${d.cipher}`] : []), `Дата: ${d.date}`, '',
+    'Состав:', ...d.files.map(([n, t], i) => `${i + 1}. ${n} — ${t}`), '',
+    ...(d.missing.length ? ['Не вошло:', ...d.missing.map(t => '- ' + t), ''] : []),
+    `Проверка перед сдачей: ошибок — ${bad.length}, предупреждений — ${warn.length}.`, ...bad.map(c => '! ' + c.text), ...warn.map(c => '? ' + c.text), '',
+    'Электронный экземпляр должен совпадать с бумажным. Подписи и печати ставятся на бумаге или электронной подписью — программа их не ставит.'].filter((t, i, a) => t !== '' || a[i - 1] !== '').join('\r\n') + '\r\n';
+}
+let kitBusy = false;
+async function kitExport() {
+  if (typeof isTitle !== 'function' || !isTitle(meta())) { toast('Комплект собирается для исполнительной схемы: Меню → «Исполнительная схема» → выберите вид документа'); return; }
+  if (kitBusy) { toast('Комплект ещё собирается — подождите'); return; }
+  kitBusy = true; toast('Собираю комплект для сдачи…');
+  try {
+    const enc = new TextEncoder(), files = [], list = [], missing = [], used = new Set(), day = today();
+    const add = (name, data, what) => { let n = name; for (let k = 2; used.has(n); k++) n = name.replace(/(\.[^.]+)$/, '_' + k + '$1'); used.add(n); files.push({ name: n, data }); list.push([n, what]); };   // две сети с одним номером — два файла, а не один поверх другого
+    try { const p = await sheetPdfData(false); if (p && p.data) add(`01_list_${day}.pdf`, p.data, `лист исполнительной схемы, PDF (${p.note})`); else missing.push('PDF листа: ' + ((p && p.why) || 'не собран')); } catch (e) { missing.push('PDF листа: ' + ((e && e.message) || e)); }
+    try { add(`02_list_${day}.dxf`, toDxf(), 'тот же лист в DXF (рабочий файл)'); } catch (e) { missing.push('DXF листа: ' + ((e && e.message) || e)); }
+    try { add(`03_katalog_${day}.txt`, toCatalog(), `каталог координат и высот (${planeName()})`); } catch (e) { missing.push('каталог координат: ' + ((e && e.message) || e)); }
+    const profLines = data.lines.filter(l => isNetLine(l) && !(LINES[l.type] || {}).closed && Array.isArray(l.latlngs) && l.latlngs.length >= 2 && ((Array.isArray(l.pd) && l.pd.length) || (l.attr || {}).hdd));
+    for (const l of profLines.slice(0, KIT_PROF_MAX)) try { toast(`Профиль L${l.no || ''}…`); const p = await profPdfData(l);
+      if (p) add(`04_${p.hdd ? 'gnb' : 'profil'}_L${String(l.no || '').replace(/[^\wА-Яа-яЁё-]+/g, '_')}_${day}.pdf`, p.data, `${p.hdd ? 'исполнительная схема перехода ГНБ' : 'продольный профиль'} L${l.no || ''}, PDF (${p.pages} стр.)`); else missing.push(`профиль L${l.no || ''}: нет отметок`);
+      if (p && p.cut) missing.push(`профиль L${l.no || ''}: вошли не все точки, ещё ${p.cut} — нет (разделите трассу)`); if (p && p.stepBad) missing.push(`схема ГНБ L${l.no || ''}: шаг точек больше нормы на ${p.stepBad} уч.`); } catch (e) { missing.push(`профиль L${l.no || ''}: ` + ((e && e.message) || e)); }
+    if (profLines.length > KIT_PROF_MAX) missing.push(`профили: вошли первые ${KIT_PROF_MAX} из ${profLines.length}`);
+    if (!profLines.length) missing.push('продольные профили: ни у одной сети нет проектных отметок и отметки «переход ГНБ»');
+    for (const kind of ['gro', 'axes']) try { const v = ((meta().acts || {})[kind]), nm = kind === 'gro' ? 'акт освидетельствования ГРО' : 'акт разбивки осей';
+      if (!v) { missing.push(nm + ': не делался (Меню → «Акты по 344/пр»)'); continue; }
+      if (!String(v.no || '').trim() || !String(v.date || '').trim()) { missing.push(nm + ': нет номера или даты — откройте акт и сделайте его заново'); continue; }
+      const blocks = [...actBlocks(kind, { ...actParties(), ...v, objName: String(meta().object || '').trim() || v.obj }), ...actAppendix(kind, v)];
+      add(`05_${kind === 'gro' ? 'akt_GRO' : 'akt_razbivki_osey'}_N${String(v.no).replace(/[^\wА-Яа-яЁё-]+/g, '_')}.docx`, new Uint8Array(await makeZip(docxFiles(blocks)).arrayBuffer()), `${nm} № ${v.no} от ${v.date}, Word (собран заново по текущим данным плана)`); } catch (e) { missing.push('акт: ' + ((e && e.message) || e)); }
+    if (soList().some(p => p.done)) try { add(`06_vynos_v_naturu_${day}.csv`, enc.encode(toSoSheet()), 'ведомость выноса в натуру') } catch (e) { missing.push('ведомость выноса: ' + ((e && e.message) || e)); }
+    try { const r = landXml(landXmlData()); add(`07_plan_${day}_landxml.xml`, enc.encode(r.xml), `LandXML: точек ${r.n.points}, линий ${r.n.lines}, треугольников поверхности ${r.n.tris}`); } catch (e) { missing.push('LandXML: ' + ((e && e.message) || e)); }
+    let check = []; try { check = checkPlan(); } catch (e) { missing.push('проверка перед сдачей не выполнилась: ' + ((e && e.message) || e)); }
+    files.unshift({ name: '00_opis.txt', data: enc.encode('\uFEFF' + kitInventory({ object: objectName(), cipher: meta().cipher, date: new Date().toLocaleDateString('ru-RU'), files: list, missing, check })) });
+    download(`komplekt_ID_${day}.zip`, makeZip(files), 'application/zip');
+    const nb = check.filter(c => c.level === 'bad').length;
+    toast(`Комплект: ${list.length} файлов и опись${missing.length ? `; не вошло — ${missing.length} (см. опись)` : ''}${nb ? `. Проверка: ошибок — ${nb}, они перечислены в описи` : ''}`);
+  } catch (e) { toast('Комплект не собран: ' + ((e && e.message) || e)); }
+  finally { kitBusy = false; }
+}
 async function reportExtras() {                                           // в архив для отчёта: LandXML и акты по последним введённым данным; сбой одного файла архив не роняет
   const out = [], enc = new TextEncoder();
+  if (typeof isTitle === 'function' && isTitle(meta())) try { const p = await sheetPdfData(true); if (p && p.data) out.push({ name: `list_${today()}.pdf`, data: p.data }); } catch (e) { console.warn('PDF листа в архив', e); }
   try { const r = landXml(landXmlData()); if (r.n.points || r.n.lines) out.push({ name: `plan_${today()}_landxml.xml`, data: enc.encode(r.xml) }); } catch (e) { console.warn('LandXML в архив', e); }
   for (const kind of ['gro', 'axes']) try { const v = ((meta().acts || {})[kind]); if (!v || !String(v.no || '').trim() || !String(v.date || '').trim()) continue;   // акт делали (с номером и датой) — собираем заново по тем же реквизитам и текущим данным плана
     const blocks = [...actBlocks(kind, { ...actParties(), ...v, objName: String(meta().object || '').trim() || v.obj }), ...actAppendix(kind, v)];
