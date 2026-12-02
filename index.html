@@ -2053,7 +2053,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 156;
+const APP_BUILD = 157;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -9967,7 +9967,7 @@ function exportMenu() {
     ...(typeof kitExport === 'function' && typeof isTitle === 'function' && isTitle(meta()) ? [{ id: 'kit', icon: '📦', text: 'Комплект для сдачи: лист PDF и DXF, каталог, профили, акты, LandXML, опись с итогом проверки' }] : []),
     { id: 'report', icon: '⇩', text: 'Архив для отчёта: KML + CSV + каталог + DXF + LandXML + акты (если заполняли) + фото' },
     { id: 'dxf', icon: '⇩', text: `DXF для AutoCAD, GeoniCS, КРЕДО (${planeName()}, отметки в Z${pref('dxfFrame', true) ? ', рамка и штамп' : ''})` },
-    { id: 'sheetpdf', icon: '🖨', text: 'PDF листа для сдачи — тот же лист, что в DXF: штамп, примечания, подписи, каталог, отклонения' },
+    { id: 'sheetpdf', icon: '🖨', text: `PDF листа для сдачи — тот же лист, что в DXF: штамп, примечания, подписи, каталог, отклонения${pref('pdfVector', true) ? ' (векторный)' : ''}` },
     { id: 'printplan', icon: '🖨', text: 'Печать плана — лист PDF: рамка, штамп, легенда (то, что на экране)' },
     { id: 'txt', icon: '⇩', text: 'Каталог TXT для КРЕДО (с кодами линий), коды знаков' },
     { header: 'Ведомости (CSV для Excel)' },
@@ -10025,6 +10025,7 @@ function settingsMenu() {
     { id: 'dxfpf', icon: '↗', text: 'В DXF — проект ↔ факт: отклонения точек «Разбивки» (у исполнительной схемы)', on: pref('dxfPf', true), check: true },
     { id: 'dxfcatalog', icon: '№', text: 'В DXF — каталог координат на листе (у исполнительной схемы)', on: pref('dxfCatalog', true), check: true },
     { id: 'dxfoz', icon: '┆', text: 'В DXF — охранные зоны сетей пунктиром (у исполнительной схемы)', on: pref('dxfOz', true), check: true },
+    { id: 'pdfvector', icon: '✒', text: 'PDF листа — векторный, чертёжным шрифтом (выключено — картинкой, как раньше)', on: pref('pdfVector', true), check: true },
     { id: 'dxflegend', icon: '☷', text: 'В DXF — легенда: условные обозначения знаков плана (при рамке листа)', on: pref('dxfLegend', true), check: true },
     { id: 'dxfprof', icon: '⌁', text: 'Профиль заказчика для DXF: блоки, слои, цвета (и коды знаков) →' },
     { id: 'dxfsheets', icon: '▤', text: 'В DXF — длинная трасса по листам А3 (перекрытие 50 м, «Лист N · км … — км …»), масштаб — «Масштаб плана»', on: pref('dxfRouteSheets', false), check: true },
@@ -10035,7 +10036,7 @@ function settingsMenu() {
     { id: 'dxfrel', icon: '⛰', text: 'В DXF — точки рельефа и ситуации на разных слоях (_РЕЛЬЕФ / _СИТ, для КРЕДО)', on: pref('dxfRelLayers', false), check: true },
     { header: 'Помощники' },
     { id: 'ai', icon: '✨', text: aiReady() ? 'Подсказка знака по фото: настроена' : 'Подсказка знака по фото: подключить' }
-  ], act => { MENU[act](); if (['sound', 'voice', 'volkeys', 'screen', 'netcolors', 'dxfframe', 'dxflegend', 'dxfcatalog', 'dxfoz', 'dxfpf', 'dxflinenoh', 'dxfidx', 'dxfrel', 'saglbl', 'dxflinkaxis', 'dxfctwhole', 'dxfsyms', 'dxfsheets', 'angkind', 'angunit', 'wgsfmt', 'crosssize'].includes(act)) { const sc = $('sheetPanel').scrollTop; settingsMenu(); $('sheetPanel').scrollTop = sc; } });   // переключили — окно на том же месте, а не наверху
+  ], act => { MENU[act](); if (['sound', 'voice', 'volkeys', 'screen', 'netcolors', 'dxfframe', 'dxflegend', 'dxfcatalog', 'dxfoz', 'pdfvector', 'dxfpf', 'dxflinenoh', 'dxfidx', 'dxfrel', 'saglbl', 'dxflinkaxis', 'dxfctwhole', 'dxfsyms', 'dxfsheets', 'angkind', 'angunit', 'wgsfmt', 'crosssize'].includes(act)) { const sc = $('sheetPanel').scrollTop; settingsMenu(); $('sheetPanel').scrollTop = sc; } });   // переключили — окно на том же месте, а не наверху
 }
 // смена настройки углов или формата WGS-84 — сразу перерисовать всё, где они видны
 function angApply(msg) {
@@ -10074,6 +10075,7 @@ const MENU = {
   saglbl: () => { const on = !pref('sagLbl', false); setPref('sagLbl', on); redrawAll(); toast(on ? 'Габарит провода подписан у пролётов, где посчитан провис (только на экране и в печати)' : 'Подпись габарита убрана'); },
   dxflinenoh: () => { const on = !pref('dxfLineNoH', false); setPref('dxfLineNoH', on); toast(on ? 'DXF: линии без отметок — в слоях …_БЕЗ_H, отдельно от 3D-линий' : 'DXF: линии без отметок — в своих слоях, как раньше'); },
   dxfpf: () => { const on = !pref('dxfPf', true); setPref('dxfPf', on); toast(on ? 'DXF: у исполнительной схемы — отклонения от проекта стрелками и рамками П/Д' : 'DXF: отклонения на лист не ставятся'); },
+  pdfvector: () => { const on = !pref('pdfVector', true); setPref('pdfVector', on); toast(on ? 'PDF листа: векторный, шрифт osifont (ISO 3098) — линии не размываются, текст выделяется, лист любого размера' : 'PDF листа: картинкой, как раньше'); },
   dxfoz: () => { const on = !pref('dxfOz', true); setPref('dxfOz', on); toast(on ? 'DXF: у исполнительной схемы — охранные зоны сетей пунктиром (ширина — в карточке линии → «Построения»)' : 'DXF: охранные зоны не рисуются'); },
   dxfcatalog: () => { const on = !pref('dxfCatalog', true); setPref('dxfCatalog', on); toast(on ? 'DXF: у исполнительной схемы — каталог «№, X, Y, H» справа от плана' : 'DXF: каталог на листе не ставится'); },
   dxflegend: () => { const on = !pref('dxfLegend', true); setPref('dxfLegend', on); toast(on ? 'DXF: легенда «Условные обозначения» справа от плана (при рамке листа)' : 'DXF: без легенды'); },
@@ -10394,7 +10396,7 @@ function printSvg(o) {
 // PDF листа (v6, этап 4): тот же лист, что в DXF (штамп формы 3, примечания, подписи, каталог, проект ↔ факт) — разбираем свой DXF и рисуем SVG в мм листа.
 // Картинкой ~200 точек на дюйм: векторный PDF с кириллицей требует встроенного шрифта (отдельное решение)
 const SHEET_PX_MAX = 24e6, SHEET_PPM_MAX = 8;                          // пикселей на лист (память телефона) и точек на мм (8 ≈ 200 dpi)
-function dxfSheetSvg(txt) {
+function dxfSheetSvg(txt, raw) {                                        // raw — вернуть элементы листа в мм (Y вниз) вместо SVG: для векторного PDF
   const L = txt.split(/\r?\n/), ents = [], blocks = {}; let sec = '', cur = null, blk = null;
   for (let i = 0; i + 1 < L.length; i += 2) {
     const c = +L[i].trim(), v = L[i + 1];
@@ -10436,6 +10438,9 @@ function dxfSheetSvg(txt) {
   const k = 1 / DXF_M_PER_MM, Wmm = Math.round((Math.max(...xs) - x0) * k), Hmm = Math.round((y1 - Math.min(...ys)) * k);
   const X = p => ((p[0] - x0) * k).toFixed(2), Y = p => ((y1 - p[1]) * k).toFixed(2), col = o => o.r ? '#d00000' : o.grid ? '#000' : '#000';
   const e = t => t.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');   // управляющие и одиночные суррогаты сломали бы SVG
+  if (raw) { const xn = p => [(p[0] - x0) * k, (y1 - p[1]) * k];           // выпуклость дуг меняет знак: ось Y перевёрнута
+    return { W: Wmm, H: Hmm, prims: out.map(o => o.k === 'l' ? { k: 'l', a: xn(o.a), b: xn(o.b), r: o.r, dash: o.dash } : o.k === 'p' ? { k: 'p', pts: o.pts.map(xn), bul: o.bul.map(b => -b), closed: o.closed, w: o.w * k, r: o.r, dash: o.dash }
+      : o.k === 'c' ? { k: 'c', o: xn(o.o), rad: o.rad * k, r: o.r } : o.k === 's' ? { k: 's', pts: o.pts.map(xn), r: o.r } : { k: 't', p: xn(o.p), h: o.h * k, t: o.t, rot: o.rot, h72: o.h72, v73: o.v73, wf: o.wf, r: o.r }) }; }
   const parts = [`<svg xmlns="http://www.w3.org/2000/svg" width="${Wmm}mm" height="${Hmm}mm" viewBox="0 0 ${Wmm} ${Hmm}"><rect width="${Wmm}" height="${Hmm}" fill="#fff"/><g fill="none" stroke-linecap="round" stroke-linejoin="round" font-family="Arial, Roboto, sans-serif">`];
   for (const o of out) {
     if (o.k === 'l') parts.push(`<line x1="${X(o.a)}" y1="${Y(o.a)}" x2="${X(o.b)}" y2="${Y(o.b)}" stroke="${col(o)}" stroke-width="0.18"${o.dash ? ` stroke-dasharray="${o.dash}"` : ''}/>`);
@@ -10455,6 +10460,107 @@ function dxfSheetSvg(txt) {
 }
 const SHEET_PPM_MIN = 2;                                               // реже 2 точек на мм (50 dpi) лист нечитаем — не делаем
 const sheetPpm = (W, H) => Math.min(SHEET_PPM_MAX, Math.sqrt(SHEET_PX_MAX / (W * H)));
+// Векторный PDF листа (v6, этап 4 — завершение): линии и дуги — вектором, надписи — встроенным чертёжным шрифтом osifont (ISO 3098, кириллица).
+// В osifont буквы «ё», «Ё» и «Э» испорчены (в знаке закрашенный прямоугольник): «ё», «Ё» в PDF заменяются на «е», «Е» (VPDF_FORCE), «Э» рисуется зеркальной «Є» (VPDF_MIRROR).
+// Шрифт: lib/osifont-lgpl3fe.ttf, © авторы osifont, GNU LGPL 3 с исключением для шрифтов (встраивание в документ разрешено) — https://github.com/hikikomori82/osifont
+const VPDF_FONT_URL = 'lib/osifont-lgpl3fe.ttf', VPDF_FORCE = { 'ё': 'е', 'Ё': 'Е' }, VPDF_MIRROR = { 'Э': 'Є' }, VPDF_SUBST = { '…': '...', '⌀': 'Ø', '−': '-', '–': '-', '—': '-', '“': '"', '”': '"', '’': "'", '′': "'", '″': '"', '„': '"', '≤': '<', '≥': '>', '≈': '~', '\u00A0': ' ', '\u202F': ' ' };
+function ttfInfo(u8) {                                                  // разбор TrueType: размер em, высота прописной, ширины знаков, таблица «знак → номер глифа» (cmap формата 4)
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), n = dv.getUint16(4), tab = {};
+  if (dv.getUint32(0) !== 0x00010000) throw new Error('это не шрифт TrueType');
+  for (let i = 0; i < n; i++) { const o = 12 + i * 16; tab[String.fromCharCode(u8[o], u8[o + 1], u8[o + 2], u8[o + 3])] = [dv.getUint32(o + 8), dv.getUint32(o + 12)]; }
+  for (const t of ['head', 'hhea', 'maxp', 'hmtx', 'cmap']) if (!tab[t]) throw new Error('в шрифте нет таблицы ' + t);
+  const head = tab.head[0], upm = dv.getUint16(head + 18), bbox = [dv.getInt16(head + 36), dv.getInt16(head + 38), dv.getInt16(head + 40), dv.getInt16(head + 42)];
+  const hhea = tab.hhea[0], ascent = dv.getInt16(hhea + 4), descent = dv.getInt16(hhea + 6), nH = dv.getUint16(hhea + 34), numGlyphs = dv.getUint16(tab.maxp[0] + 4), hmtx = tab.hmtx[0];
+  if (!(upm > 0) || !nH) throw new Error('шрифт повреждён: нет размера em или ширин знаков');
+  const adv = g => dv.getUint16(hmtx + 4 * Math.min(g, nH - 1));
+  const cm = tab.cmap[0], nSub = dv.getUint16(cm + 2); let sub = -1;
+  for (let i = 0; i < nSub; i++) { const pid = dv.getUint16(cm + 4 + i * 8), eid = dv.getUint16(cm + 6 + i * 8), off = cm + dv.getUint32(cm + 8 + i * 8); if (dv.getUint16(off) === 4 && ((pid === 3 && eid === 1) || pid === 0)) { sub = off; if (pid === 3) break; } }
+  if (sub < 0) throw new Error('в шрифте нет таблицы знаков формата 4');
+  const segX2 = dv.getUint16(sub + 6), endO = sub + 14, startO = endO + segX2 + 2, deltaO = startO + segX2, rangeO = deltaO + segX2, map = new Map();
+  for (let i = 0; i < segX2; i += 2) { const end = dv.getUint16(endO + i), start = dv.getUint16(startO + i), delta = dv.getInt16(deltaO + i), ro = dv.getUint16(rangeO + i);
+    for (let c = start; c <= end && c < 0xFFFF; c++) { let g; if (!ro) g = (c + delta) & 0xFFFF; else { const p = rangeO + i + ro + 2 * (c - start); g = p + 1 < u8.length ? dv.getUint16(p) : 0; if (g) g = (g + delta) & 0xFFFF; }
+      if (g && g < numGlyphs) map.set(c, g); } }
+  let cap = 0; if (tab['OS/2'] && dv.getUint16(tab['OS/2'][0]) >= 2 && tab['OS/2'][1] >= 90) cap = dv.getInt16(tab['OS/2'][0] + 88);
+  if (!(cap > 0)) cap = Math.round(upm * 0.7);
+  return { upm, bbox, ascent, descent, numGlyphs, cap, adv, gid: c => map.get(c) || 0, has: c => map.has(c) };
+}
+function vpdfText(info, s) {                                            // строка → куски [{gids, cps, mir}] и ширина в em; чего нет в шрифте — замена из VPDF_SUBST или «?»; mir — знак рисуется зеркально
+  const src = [...String(s).replace(/[\u0000-\u001f\u007f]/g, '')].map(c => VPDF_FORCE[c] || (!info.has(c.codePointAt(0)) && VPDF_SUBST[c]) || c).join(''), runs = []; let w = 0;   // замена может быть из нескольких знаков («…» → «...»)
+  for (const ch of src) { const m = VPDF_MIRROR[ch] && info.has(VPDF_MIRROR[ch].codePointAt(0)) ? VPDF_MIRROR[ch] : ''; let cp = (m || ch).codePointAt(0); if (cp > 0xFFFF || !info.has(cp)) cp = 63;
+    const g = info.gid(cp), a = info.adv(g) / info.upm, last = runs[runs.length - 1];
+    if (m || !last || last.mir) runs.push({ gids: [g], cps: [m ? ch.codePointAt(0) : cp], mir: !!m, w: a }); else { last.gids.push(g); last.cps.push(cp); last.w += a; }
+    w += a; }
+  return { runs, w };
+}
+function vpdfArc(a, b, bu) {                                            // дуга a → b с выпуклостью bu (tg четверти угла; знак — в координатах листа): куски Безье [[c1, c2, конец]…]
+  const dx = b[0] - a[0], dy = b[1] - a[1], c = Math.hypot(dx, dy); if (c < 1e-9 || !bu) return [[a, b, b]];
+  const r = c * (1 + bu * bu) / (4 * Math.abs(bu)), h = (c / 2) * (1 - bu * bu) / (2 * bu), cx = (a[0] + b[0]) / 2 - dy / c * h, cy = (a[1] + b[1]) / 2 + dx / c * h;
+  const sweep = 4 * Math.atan(bu), n = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 2) - 1e-9)), d = sweep / n, k = 4 / 3 * Math.tan(d / 4), out = []; let t = Math.atan2(a[1] - cy, a[0] - cx);
+  for (let i = 0; i < n; i++) { const t1 = t + d, p0 = [cx + r * Math.cos(t), cy + r * Math.sin(t)], p1 = i === n - 1 ? b : [cx + r * Math.cos(t1), cy + r * Math.sin(t1)];
+    out.push([[p0[0] - k * r * Math.sin(t), p0[1] + k * r * Math.cos(t)], [p1[0] + k * r * Math.sin(t1), p1[1] - k * r * Math.cos(t1)], p1]); t = t1; }
+  return out;
+}
+function pdfVector(sheet, font, tile) {                                 // sheet: {prims, W, H} в мм листа (Y вниз); font: {info, bytes} → PDF: одна страница в размер листа; tile: {name, pw, ph, title} — частями на страницах pw×ph
+  const { prims, W, H } = sheet, info = font.info, f = v => isFinite(v) ? (Math.round(v * 1000) / 1000).toString() : '0', pt = 72 / 25.4, used = new Map(), S = [];
+  const capR = info.cap / info.upm, hex = g => g.toString(16).padStart(4, '0');
+  S.push(`${f(pt)} 0 0 ${f(-pt)} 0 ${f(H * pt)} cm 1 J 1 j 0 G 0 g`);
+  let col = false, dash = '', lw = -1;
+  const setCol = r => { if (!!r !== col) { col = !!r; S.push(col ? '0.816 0 0 RG 0.816 0 0 rg' : '0 G 0 g'); } };
+  const setLine = (w, d) => { if (w !== lw) { lw = w; S.push(f(w) + ' w'); } const ds = d && /[1-9]/.test(d) ? String(d) : ''; if (ds !== dash) { dash = ds; S.push(ds ? `[${ds}] 0 d` : '[] 0 d'); } };
+  const txt = o => { const T = vpdfText(info, o.t); if (!T.runs.length) return '';   // надпись: куски текста с матрицей на каждый
+    const fs = o.h / capR, wf = o.wf > 0 ? o.wf : 1, wmm = T.w * fs * wf, th = (o.rot || 0) * Math.PI / 180, cs = Math.cos(th), sn = Math.sin(th);
+    const ax = o.h72 === 1 || o.h72 === 4 ? 0.5 : o.h72 === 2 ? 1 : 0, dn = o.v73 === 2 || o.h72 === 4 ? o.h / 2 : o.v73 === 3 ? o.h : 0;   // доля ширины влево и сдвиг базовой линии вниз (середина, верх)
+    let pen = -wmm * ax; const x0 = o.p[0] + sn * dn, y0 = o.p[1] + cs * dn, ops = [];   // перо идёт вдоль базовой линии: направление (cos, −sin) в координатах листа
+    for (const r of T.runs) { const adv = r.w * fs * wf, at = r.mir ? pen + adv : pen, sx = r.mir ? -1 : 1;   // зеркальный знак: ось X назад, начало — у правого края знака
+      for (let i = 0; i < r.gids.length; i++) used.set(r.gids[i], r.cps[i]);
+      ops.push(`${f(sx * fs * wf * cs)} ${f(-sx * fs * wf * sn)} ${f(-fs * sn)} ${f(-fs * cs)} ${f(x0 + cs * at)} ${f(y0 - sn * at)} Tm <${r.gids.map(hex).join('')}> Tj`); pen += adv; }
+    return 'BT /F1 1 Tf ' + ops.join(' ') + ' ET'; };
+  for (const o of prims) {
+    if (o.k === 'l') { setCol(o.r); setLine(0.18, o.dash); S.push(`${f(o.a[0])} ${f(o.a[1])} m ${f(o.b[0])} ${f(o.b[1])} l S`); }
+    else if (o.k === 'p' && o.pts.length) { setCol(o.r); setLine(Math.max(0.18, o.w || 0), o.dash); const P = o.pts, n = o.closed ? P.length : P.length - 1; let d = `${f(P[0][0])} ${f(P[0][1])} m`;
+      for (let i = 0; i < n; i++) { const a = P[i], b = P[(i + 1) % P.length], bu = (o.bul && o.bul[i]) || 0;
+        if (!bu) d += ` ${f(b[0])} ${f(b[1])} l`; else for (const [c1, c2, e] of vpdfArc(a, b, bu)) d += ` ${f(c1[0])} ${f(c1[1])} ${f(c2[0])} ${f(c2[1])} ${f(e[0])} ${f(e[1])} c`; }
+      S.push(d + (o.closed ? ' s' : ' S')); }
+    else if (o.k === 'c') { setCol(o.r); setLine(0.18, ''); const [x, y] = o.o, r = o.rad, a = [x + r, y], m = [x - r, y]; let d = `${f(a[0])} ${f(a[1])} m`;
+      for (const [c1, c2, e] of vpdfArc(a, m, 1).concat(vpdfArc(m, a, 1))) d += ` ${f(c1[0])} ${f(c1[1])} ${f(c2[0])} ${f(c2[1])} ${f(e[0])} ${f(e[1])} c`; S.push(d + ' s'); }
+    else if (o.k === 's' && o.pts.length >= 3) { setCol(o.r); S.push(o.pts.map((p, i) => `${f(p[0])} ${f(p[1])} ${i ? 'l' : 'm'}`).join(' ') + ' f'); }
+    else if (o.k === 't' && o.t) { const q = txt(o); if (q) { setCol(o.r); S.push(q); } }
+  }
+  const enc = new TextEncoder(), k1 = 1000 / info.upm, pages = [];
+  if (tile) { const { pw, ph } = tile, T = sheetTiles(W, H, pw, ph), m = TILE_MARGIN, n = T.tiles.length, yb = m + T.ch, k = Math.min(3, (TILE_LABEL - 2) / T.rows, 30 / T.cols), gx = pw - m - T.cols * k, gy = yb + 1;
+    T.tiles.forEach((t, i) => { const P = [`q ${f(m * pt)} ${f((ph - m - t.h) * pt)} ${f(t.w * pt)} ${f(t.h * pt)} re W n 1 0 0 1 ${f((m - t.x) * pt)} ${f((ph - m - H + t.y) * pt)} cm /X Do Q`,   // вырез листа: то же содержимое, сдвинутое под окно страницы
+      `${f(pt)} 0 0 ${f(-pt)} 0 ${f(ph * pt)} cm 0 G 0 g 0.12 w [2 2] 0 d ${f(m)} ${f(m)} ${f(t.w)} ${f(t.h)} re S [] 0 d`,
+      txt({ t: `Часть ${i + 1} из ${n} (ряд ${t.r + 1}, столбец ${t.c + 1}). ${tile.title || ''} Соседние части перекрываются не менее чем на ${TILE_OVERLAP} мм.`, p: [m, yb + 5.2], h: 2.4 })];
+      if (k >= 1) for (const q of T.tiles) P.push(`${f(gx + q.c * k)} ${f(gy + q.r * k)} ${f(k)} ${f(k)} re ${q === t ? 'B' : 'S'}`);   // схема раскладки: текущая часть закрашена
+      pages.push(P.join('\n')); }); }
+  const gl = [...used.keys()].sort((a, b) => a - b), Wd = gl.map(g => `${g} [${Math.round(info.adv(g) * k1)}]`).join(' ');
+  const bf = []; for (let i = 0; i < gl.length; i += 100) { const part = gl.slice(i, i + 100); bf.push(`${part.length} beginbfchar\n` + part.map(g => `<${hex(g)}> <${used.get(g).toString(16).padStart(4, '0')}>`).join('\n') + '\nendbfchar'); }
+  const cmap = `/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n${bf.join('\n')}\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend`;
+  const pageNo = i => i ? 9 + 2 * i : 3, contNo = i => 10 + 2 * i, pw = tile ? tile.pw : W, ph = tile ? tile.ph : H, res = '/Font << /F1 5 0 R >>' + (tile ? ' /XObject << /X 4 0 R >>' : '');
+  const page = i => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${f(pw * pt)} ${f(ph * pt)}] /Resources << ${res} >> /Contents ${tile ? contNo(i) : 4} 0 R >>`;
+  const objs = [                                                         // 1–9 — как у одной страницы; у частей объект 4 — общий лист (Form XObject), страницы 2… и их содержимое — с 10-го
+    '<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${(tile ? pages : [0]).map((q, i) => pageNo(i) + ' 0 R').join(' ')}] /Count ${tile ? pages.length : 1} >>`,
+    page(0),
+    { stream: enc.encode(S.join('\n')), extra: tile ? ` /Type /XObject /Subtype /Form /BBox [0 0 ${f(W * pt)} ${f(H * pt)}] /Resources << /Font << /F1 5 0 R >> >>` : '' },
+    '<< /Type /Font /Subtype /Type0 /BaseFont /Osifont /Encoding /Identity-H /DescendantFonts [6 0 R] /ToUnicode 9 0 R >>',
+    `<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Osifont /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 7 0 R /DW 1000 /W [${Wd}] /CIDToGIDMap /Identity >>`,
+    `<< /Type /FontDescriptor /FontName /Osifont /Flags 4 /FontBBox [${info.bbox.map(v => Math.round(v * k1)).join(' ')}] /ItalicAngle 0 /Ascent ${Math.round(info.ascent * k1)} /Descent ${Math.round(info.descent * k1)} /CapHeight ${Math.round(info.cap * k1)} /StemV 80 /FontFile2 8 0 R >>`,
+    { stream: font.bytes, extra: ` /Length1 ${font.bytes.length}` }, { stream: enc.encode(cmap) }];
+  pages.forEach((c, i) => { if (i) objs.push(page(i)); objs.push({ stream: enc.encode(c) }); });   // 10 — содержимое первой страницы, дальше парами «страница, содержимое»
+  const parts = [enc.encode('%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n')], offs = []; let len = parts[0].length;
+  const push = u => { parts.push(u); len += u.length; };
+  objs.forEach((o, i) => { offs.push(len);
+    if (typeof o === 'string') push(enc.encode(`${i + 1} 0 obj\n${o}\nendobj\n`));
+    else { push(enc.encode(`${i + 1} 0 obj\n<< /Length ${o.stream.length}${o.extra || ''} >>\nstream\n`)); push(o.stream); push(enc.encode('\nendstream\nendobj\n')); } });
+  const xref = len; push(enc.encode(`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') + `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`));
+  const out = new Uint8Array(len); let p = 0; for (const u of parts) { out.set(u, p); p += u.length; }
+  return out;
+}
+let vpdfFont = null;
+async function vpdfFontLoad() {                                         // шрифт — один раз за сеанс; нет файла или сети — null (PDF будет картинкой, как раньше)
+  if (vpdfFont) return vpdfFont;
+  try { const r = await fetch(VPDF_FONT_URL); if (!r.ok) return null; const bytes = new Uint8Array(await r.arrayBuffer()); vpdfFont = { bytes, info: ttfInfo(bytes) }; return vpdfFont; } catch (e) { console.warn('шрифт для PDF', e); return null; }
+}
 // PDF большого листа частями (v7, п. 1): лист, который не помещается в один PDF, режется на страницы А1/А2/А3 с перекрытием; на каждой — номер части и схема раскладки
 const TILE_FORMATS = [['А1', 841, 594], ['А2', 594, 420], ['А3', 420, 297]], TILE_MARGIN = 5, TILE_LABEL = 8, TILE_OVERLAP = 10, TILE_MAX = 80;
 function sheetTiles(W, H, pw, ph) {                                     // части листа W×H мм на страницах pw×ph: [{x, y, w, h, r, c}], поле страницы — без полей и полосы подписи
@@ -10513,6 +10619,18 @@ async function sheetPdfTiles(r, fmt) {                                  // r —
 async function sheetPdf() {
   if (!pref('dxfFrame', true)) { toast('Включите в настройках «В DXF — рамка листа и штамп»: PDF делается с того же листа'); return; }
   if (pref('dxfRouteSheets', false)) { toast('Трасса по листам А3 — пока только в DXF. Выключите «длинная трасса по листам», чтобы получить один лист PDF'); return; }
+  let vfail = '';
+  if (pref('pdfVector', true)) try { const font = await vpdfFontLoad(), sh = font && dxfSheetSvg(new TextDecoder('windows-1251').decode(toDxf()), true);
+    const save = fmt => { const T = fmt && sheetTiles(sh.W, sh.H, fmt[1], fmt[2]), lat = fmt && (fmt[0] === 'А1' ? 'A1' : fmt[0] === 'А2' ? 'A2' : 'A3');
+      try { download(`sheet_${sh.W}x${sh.H}${fmt ? `_${T.tiles.length}x${lat}` : ''}_1-${planScale}_${today()}.pdf`, new Blob([pdfVector(sh, font, fmt && { name: fmt[0], pw: fmt[1], ph: fmt[2], title: `Лист ${sh.W}×${sh.H} мм, масштаб 1:${planScale}.` })], { type: 'application/pdf' }), 'application/pdf');
+        toast(fmt ? `PDF листа ${sh.W}×${sh.H} мм частями: ${T.tiles.length} стр. ${fmt[0]} (${T.rows} × ${T.cols}), векторный; на каждой — номер части и схема раскладки` : `PDF листа ${sh.W}×${sh.H} мм — векторный, чертёжным шрифтом; тот же лист, что в DXF`);
+      } catch (e) { toast('PDF листа не получился: ' + ((e && e.message) || e)); } };
+    if (sh && sheetPpm(sh.W, sh.H) < SHEET_PPM_MIN) {                    // большой лист: как и раньше — частями на выбор, и ещё одним листом для плоттера
+      openList(`Лист ${sh.W}×${sh.H} мм — большой. Как сделать PDF:`, [{ id: 'one', text: `Одним листом ${sh.W}×${sh.H} мм — для плоттера` }].concat(TILE_FORMATS.map(q => [q[0], sheetTiles(sh.W, sh.H, q[1], q[2]).tiles.length]).filter(q => q[1] <= TILE_MAX).map(q => ({ id: q[0], text: `Частями ${q[0]} — ${q[1]} стр.` }))), id => save(TILE_FORMATS.find(q => q[0] === id)));
+      return; }
+    if (sh) { save(); return; }
+    if (!font) vfail = ' Векторный не получился (шрифт не загрузился) — сделан картинкой.';
+  } catch (e) { console.warn('векторный PDF', e); vfail = ' Векторный не получился — сделан картинкой.'; }
   let r;
   try { r = dxfSheetSvg(new TextDecoder('windows-1251').decode(toDxf())); } catch (e) { toast('Лист не собран: ' + ((e && e.message) || e)); return; }
   if (!r) { toast('На плане нечего выводить или лист больше 5 м — PDF не получится'); return; }
@@ -10532,7 +10650,7 @@ async function sheetPdf() {
   const buf = await blob.arrayBuffer().catch(() => null);
   if (!buf) { toast('Не удалось прочитать картинку листа'); return; }
   download(`sheet_${r.W}x${r.H}_1-${planScale}_${today()}.pdf`, new Blob([pdfFromJpeg(new Uint8Array(buf), wPx, hPx, r.W, r.H)], { type: 'application/pdf' }), 'application/pdf');
-  toast(`PDF листа ${r.W}×${r.H} мм, ${Math.round(ppm * 25.4)} точек на дюйм — тот же лист, что в DXF`);
+  toast(`PDF листа ${r.W}×${r.H} мм, ${Math.round(ppm * 25.4)} точек на дюйм — тот же лист, что в DXF.${vfail}`);
   } catch (e) { toast('PDF листа не получился: ' + ((e && e.message) || e)); }
 }
 async function printPlan(o) {
@@ -11684,10 +11802,11 @@ const IS_PF_TOLS = [   // [ключ, название, допуск в план�
   ['press', 'напорный трубопровод: ось ±100, верх трубы ±30', 100, 30, 'СП 129.13330.2019, п. 6.1.6'],
   ['grav', 'самотёчный трубопровод: лотки ±5', null, 5, 'СП 129.13330.2019, п. 6.1.6'],
   ['pit', 'дно котлована под фундаменты ±50', null, 50, 'СП 45.13330.2017, табл. 6.3, п. 5'],
-  ['grade', 'спланированная поверхность ±50', null, 50, 'СП 45.13330.2017, табл. 6.3, п. 9'],
+  ['grade', 'спланированная поверхность в нескальных грунтах ±50', null, 50, 'СП 45.13330.2017, табл. 6.3, п. 9а'],
   ['pile1', 'одиночные сваи: план ±50, головы ±30 (монолитный ростверк)', 50, 30, 'СП 45.13330.2017, табл. 12.1, пп. 4, 7'],
   ['pilecol', 'сваи-колонны: план ±30, головы ±30', 30, 30, 'СП 45.13330.2017, табл. 12.1, пп. 4, 7'],
-  ['rost', 'сборные ростверки: оси ±10, отметки ±10', 10, 10, 'СП 45.13330.2017, табл. 12.1, п. 18'],
+  ['rost', 'сборные ростверки жилых и общественных зданий: оси ±10, отметки ±5', 10, 5, 'СП 45.13330.2017, табл. 12.1, п. 18а'],   // сборка 157: отметки были ±10 — это строка «б» для промышленных (сверено «Обучением» с текстом нормы)
+  ['rostp', 'сборные ростверки промышленных зданий: оси ±20, отметки ±10', 20, 10, 'СП 45.13330.2017, табл. 12.1, п. 18б'],
   ['steel', 'стальные колонны: оси ±5, опорные поверхности ±5', 5, 5, 'СП 70.13330.2012, табл. 4.9, пп. 1, 3'],
   ['fblock', 'фундаментные блоки: совмещение с осями 12', 12, null, 'СП 70.13330.2012, табл. 6.1, п. 1'],
   ['bolts', 'анкерные болты в плане (внутри контура) 5', 5, null, 'СП 70.13330.2012, табл. 5.12, п. 10']
@@ -12537,15 +12656,22 @@ const KIT_PROF_MAX = 12, KIT_SHEET_PAGES = 24;                          // пр�
 async function sheetPdfData(quiet) {                                    // PDF листа байтами: одним листом или частями А1 (не больше KIT_SHEET_PAGES); why — причина, если лист не собрать; quiet — без сообщений о ходе
   if (!pref('dxfFrame', true)) return { why: 'выключена рамка листа и штамп (Настройки → «В DXF — рамка листа и штамп»)' };
   if (pref('dxfRouteSheets', false)) return { why: 'включена «длинная трасса по листам» — она пока только в DXF' };
+  let vfail = '';
+  if (pref('pdfVector', true)) try { const font = await vpdfFontLoad(), sh = font && dxfSheetSvg(new TextDecoder('windows-1251').decode(toDxf()), true);
+    if (sh) { const [name, pw, ph] = TILE_FORMATS[0], n = sheetPpm(sh.W, sh.H) < SHEET_PPM_MIN ? sheetTiles(sh.W, sh.H, pw, ph).tiles.length : 0;
+      if (n && n <= TILE_MAX) return { data: pdfVector(sh, font, { name, pw, ph, title: `Лист ${sh.W}×${sh.H} мм, масштаб 1:${planScale}.` }), pages: n, note: `лист ${sh.W}×${sh.H} мм частями ${name}, ${n} стр., векторный` };
+      return { data: pdfVector(sh, font), pages: 1, note: `лист ${sh.W}×${sh.H} мм, векторный` }; }
+    if (!font) vfail = '; векторный не получился (шрифт не загрузился) — картинкой';
+  } catch (e) { console.warn('векторный PDF', e); vfail = '; векторный не получился — картинкой'; }
   if (sheetPdfBusy) return { why: 'PDF листа уже делается — дождитесь и повторите' };
   const r = dxfSheetSvg(new TextDecoder('windows-1251').decode(toDxf())); if (!r) return { why: 'на плане нечего выводить или лист больше 5 м' };
-  if (sheetPpm(r.W, r.H) >= SHEET_PPM_MIN) return { data: pdfFromJpegs([await profSvgJpeg(r.svg, r.W, r.H)]), pages: 1, note: `лист ${r.W}×${r.H} мм` };
+  if (sheetPpm(r.W, r.H) >= SHEET_PPM_MIN) return { data: pdfFromJpegs([await profSvgJpeg(r.svg, r.W, r.H)]), pages: 1, note: `лист ${r.W}×${r.H} мм${vfail}` };
   const [name, pw, ph] = TILE_FORMATS[0], T = sheetTiles(r.W, r.H, pw, ph); if (T.tiles.length > KIT_SHEET_PAGES) return { why: `лист ${r.W}×${r.H} мм — это ${T.tiles.length} частей ${name}, для комплекта много: сделайте «PDF листа для сдачи» отдельно` };
   const inner = r.svg.slice(r.svg.indexOf('>') + 1, r.svg.lastIndexOf('</svg>')), C = sheetCull(inner), pages = [];
   sheetPdfBusy = true;
   try { for (let i = 0; i < T.tiles.length; i++) { if (!quiet) toast(`Лист PDF: часть ${i + 1} из ${T.tiles.length}…`); pages.push(await profSvgJpeg(sheetTileSvg(C ? sheetCullFor(C, T.tiles[i]) : inner, T, T.tiles[i], i, pw, ph, `Лист ${r.W}×${r.H} мм, масштаб 1:${planScale}.`), pw, ph, TILE_PPM)); }
     const n = pages.length, pdf = pdfFromJpegs(pages); pages.length = 0;   // страницы больше не нужны — память назад
-    return { data: pdf, pages: n, note: `лист ${r.W}×${r.H} мм частями ${name}, ${n} стр.` };
+    return { data: pdf, pages: n, note: `лист ${r.W}×${r.H} мм частями ${name}, ${n} стр.${vfail}` };
   } finally { sheetPdfBusy = false; }
 }
 async function profPdfData(line) {                                      // PDF профиля (или схемы ГНБ) байтами; null — отметок нет
