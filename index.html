@@ -2063,7 +2063,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 162;
+const APP_BUILD = 163;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -4597,7 +4597,7 @@ function editNote(line, isNew, spec) {
   openForm(spec.name, [
     { key: 'text', label: spec.style === 'dim' ? 'Своя надпись (пусто — длина на местности, сама)' : 'Текст', value: noteStr(line),
       placeholder: spec.style === 'dim' ? 'например 5,20' : spec.style === 'leader' ? 'например «бет. ж/б 0,4×0,4»' : 'например «ул. Садовая»',
-      hint: spec.style === 'dim' && line.latlngs.length > 2 ? 'У размера из нескольких сторон длины пишутся сами' : spec.style === 'text' ? 'Текст встанет посередине между точками, вдоль них' : '' },
+      hint: spec.style === 'dim' && line.latlngs.length > 2 ? 'У размера из нескольких сторон длины пишутся сами' : spec.style === 'dim' ? 'Между углами зданий впишите промер рулеткой (например 12,34) — он сверится с координатами: «Проверка перед сдачей» и ведомость «Контроль зданий»' : spec.style === 'text' ? 'Текст встанет посередине между точками, вдоль них' : '' },
     { key: 'size', label: 'Высота букв на плане', type: 'select', value: String(noteSize(line)), options: [['2', '2 мм'], ['2.5', '2,5 мм'], ['3', '3 мм'], ['4', '4 мм'], ['5', '5 мм']], half: true }
   ], v => {
     const t = String(v.text || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
@@ -10019,6 +10019,7 @@ function exportMenu() {
     { id: 'cross', icon: '⇩', text: 'Пересечения сетей' },
     { id: 'tracer', icon: '⇩', text: 'Протокол трассоискателя' },
     { id: 'ctrlsheet', icon: '⇩', text: 'Контрольные измерения' },
+    { id: 'bldctrl', icon: '⇩', text: 'Контроль зданий: промеры рулеткой между углами (СП 47, п. 5.1.17)' },
     { id: 'csv', icon: '⇩', text: `Точки (WGS-84 и ${planeName()})` },
     { header: 'Для ГИС и других программ' },
     { id: 'shp', icon: '⇩', text: `SHP: QGIS, ArcGIS, Панорама (${planeName()})` },
@@ -10133,6 +10134,7 @@ const MENU = {
   rain: () => { rainOn = !rainOn; setPref('rain', rainOn); toast(rainOn ? 'Дождь: точки ставятся только кнопками — капли и мокрая перчатка не наставят лишнего' : 'Касание карты снова ставит точку'); },
   kmz: () => exportKmz(),
   cross: () => { const n = netCrossings().length; if (!n) { toast('Пересечений сетей не найдено'); return; } download(`peresecheniya_${today()}.csv`, toCrossSheet(), 'text/csv;charset=utf-8'); },
+  bldctrl: () => { if (!bldCtrlRows().length) { toast('Промеров между углами зданий нет. Линия → «Размер, промер между точками»: две точки на углах зданий (привязка) и своя надпись — промер рулеткой, например 12,34'); return; } download(`kontrol_zdaniy_${today()}.csv`, toBldCtrlSheet(), 'text/csv;charset=utf-8'); },
   ctrlsheet: () => { if (!data.points.some(p => p.ctrl && p.ctrl.length)) { toast('Контрольных измерений нет — карточка точки → «✓ Контроль»'); return; } download(`kontrol_${today()}.csv`, toCtrlSheet(), 'text/csv;charset=utf-8'); },
   geojson: () => guardExport(() => download(`plan_${today()}.geojson`, toGeoJson(), 'application/geo+json')),
   landxml: () => guardExport(landXmlExport),
@@ -13036,6 +13038,8 @@ function checkPlan() {
       add('warn', `Опознавательные знаки трассы: между знаками (или от конца трассы до знака) больше ${SIGN_STEP_M} м`, few, 'Правила охраны магистральных трубопроводов, п. 3.1: в пределах прямой видимости, но не реже чем через 500 м, и на углах поворота. Каждая линия считается отдельно: если трасса разрезана на части, знак у стыка относится к одной из них');
       add('info', `Опознавательные знаки трассы: у угла поворота (от ${SIGN_TURN_DEG}°) нет знака ближе ${SIGN_TURN_M} м`, corner, 'Правила, п. 3.1: знаки ставят и на углах поворота. Порог угла и расстояние приняты в программе — норма чисел не даёт');
       add('info', `Опознавательные знаки: дальше ${SIGN_NEAR_M} м от любой сети — к трассе не отнесены`, far, 'Подпись километража у такого знака не ставится'); } }
+  { let bc = []; try { if (typeof bldCtrlRows === 'function') bc = bldCtrlRows(); } catch (e) { console.warn('контроль зданий', e); }
+    if (bc.length) add('warn', `Здания: промер рулеткой расходится с координатами больше ${String(BLD_CTRL_MM).replace('.', ',')} мм плана (${cmText(BLD_CTRL_MM * planScale / 1000)})`, bc.filter(r => r.ok === false).map(r => ln(r.line)), 'СП 47.13330.2016, п. 5.1.17. Проверьте промер и углы зданий; ведомость — Выгрузка → «Контроль зданий»'); }
   if (typeof actParties === 'function' && (actGroRows().length || soList().some(p => p.done))) { const ap = actParties();
     add('info', 'Акты: участники не вписаны — в актах останутся пустые строки', !['repDevSCn', 'repBuildN', 'repDesignN', 'repExecN'].some(k => String(ap[k] || '').trim()), 'Меню → «Акты по 344/пр» → «Участники объекта»: застройщик, строительный контроль, проектировщик, исполнитель'); }
   if (typeof isTitle === 'function' && isTitle(meta())) {             // исполнительная схема: створные точки, надпись об отклонениях, подписи
@@ -13306,6 +13310,37 @@ function polarCols(o) {
     own(POLAR_BASE, o.base) || own(POLAR_BASE, o.from) || '', b ? f3(b.x) : '', b ? f3(b.y) : ''];
 }
 const ctrlCols = c => c ? [f3(c.dS), c.dH == null ? '' : f3(c.dH), CTRL_MARK[c.ok]] : ['', '', ''];
+// Контроль взаимного положения зданий (v7, последний пункт). СП 47.13330.2016, п. 5.1.17: «Предельные погрешности во взаимном положении на плане закоординированных точек
+// и углов капитальных зданий (сооружений), расположенных один от другого на расстоянии до 50 м, не должны превышать 0,4 мм в масштабе плана».
+// Промер рулеткой — знак «Размер, промер между точками» из двух точек со своей надписью-числом; концы — на углах зданий.
+const BLD_CTRL_MM = 0.4, BLD_CTRL_FAR_M = 50, BLD_CTRL_SNAP_M = 0.05;
+function bldCtrlTape(t) { const m = /^\s*(\d+(?:[.,]\d+)?)\s*м?\.?\s*$/.exec(String(t == null ? '' : t)); const v = m ? Number(m[1].replace(',', '.')) : NaN; return v > 0 ? v : null; }   // «12,34», «12.34 м» → метры; иначе null
+function bldCtrlVerdict(dCoord, tape, scale) {                          // расстояние по координатам и рулеткой (м на местности), знаменатель масштаба → {diff, tol, ok, far}
+  const tol = BLD_CTRL_MM * scale / 1000, diff = Math.round((tape - dCoord) * 100) / 100, far = dCoord > BLD_CTRL_FAR_M;   // расхождение — до сантиметра: так его показывает ведомость и так вписан промер
+  return { diff, tol, far, ok: far ? null : Math.abs(diff) <= tol + 1e-9 };
+}
+function bldCtrlRows() {                                                // промеры между углами зданий: [{line, a, b, d, tape, diff, tol, ok, far}]
+  const dims = data.lines.filter(l => l.type === 'note_dim' && Array.isArray(l.latlngs) && l.latlngs.length === 2 && !(l.attr || {}).xyOf && bldCtrlTape(noteStr(l)) != null);
+  if (!dims.length) return [];                                          // промеров нет — углы зданий не нужны
+  const corners = [];
+  for (const l of data.lines) { const sp = LINES[l.type] || {}; if (sp.kind !== 'building' || !Array.isArray(l.latlngs)) continue; const lab = typeof buildingLabel === 'function' ? buildingLabel(sp, l) : '';
+    l.latlngs.forEach((ll, k) => { if (!Array.isArray(ll) || !isFinite(+ll[0]) || !isFinite(+ll[1])) return; const c = sk42(ll[0], ll[1]); corners.push({ x: c.x, y: c.y, zone: c.zone, name: `${lab ? lab + ' ' : 'здание '}L${l.no || ''}, угол ${k + 1}` }); }); }
+  const at = ll => { const c = sk42(ll[0], ll[1]); let best = null, bd = BLD_CTRL_SNAP_M; for (const q of corners) { if (q.zone !== c.zone) continue; const d = Math.hypot(q.x - c.x, q.y - c.y); if (d <= BLD_CTRL_SNAP_M && (!best || d < bd - 1e-9)) { bd = d; best = q; } } return best; };
+  const out = [];
+  for (const l of dims) { const tape = bldCtrlTape(noteStr(l));
+    const a = at(l.latlngs[0]), b = at(l.latlngs[1]); if (!a || !b || a === b) continue;
+    const d = groundDist(l.latlngs[0], l.latlngs[1]); out.push({ line: l, a: a.name, b: b.name, d, tape, ...bldCtrlVerdict(d, tape, planScale) }); }
+  return out;
+}
+function toBldCtrlSheet() {                                             // ведомость контроля взаимного положения зданий — CSV
+  const R = bldCtrlRows(), bad = R.filter(r => r.ok === false).length, f2 = v => v.toFixed(2);
+  const rows = [['Контроль взаимного положения углов зданий — промеры рулеткой против расстояний по координатам'],
+    [`СП 47.13330.2016, п. 5.1.17: предельная погрешность взаимного положения углов капитальных зданий, расположенных до ${BLD_CTRL_FAR_M} м друг от друга, — ${String(BLD_CTRL_MM).replace('.', ',')} мм в масштабе плана (1:${planScale} — ${f2(BLD_CTRL_MM * planScale / 1000).replace('.', ',')} м).`], [],
+    ['№', 'От', 'До', 'По координатам, м', 'Рулеткой, м', 'Расхождение, м', 'Допуск, м', 'Итог']];
+  R.forEach((r, i) => rows.push([i + 1, r.a, r.b, f2(r.d), f2(r.tape), f2(r.diff).replace(/^-0\.00$/, '0.00'), r.far ? '' : f2(r.tol), r.far ? `дальше ${BLD_CTRL_FAR_M} м — норма не действует` : r.ok ? 'в допуске' : 'сверх допуска']));
+  rows.push([], [`Промеров: ${R.length}; сверх допуска: ${bad}.`]);
+  return sheetJoin(rows);
+}
 // Ведомость контрольных измерений: каждое повторное измерение отдельной строкой
 function toCtrlSheet() {
   const rows = [['№ точки', 'Знак', 'X ' + planeName(), 'Y ' + planeName(), 'H', 'Дата контроля', 'ΔX, м', 'ΔY, м', 'В плане, м', 'Допуск средний, м', 'По высоте, м', 'Допуск по высоте, м', 'СКО контроля, м', 'Масштаб', 'Итог']];
