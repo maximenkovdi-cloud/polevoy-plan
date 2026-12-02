@@ -2053,7 +2053,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 152;
+const APP_BUILD = 153;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -9981,6 +9981,7 @@ function exportMenu() {
     { header: 'Для ГИС и других программ' },
     { id: 'shp', icon: '⇩', text: `SHP: QGIS, ArcGIS, Панорама (${planeName()})` },
     { id: 'geojson', icon: '⇩', text: 'GeoJSON для QGIS (WGS-84)' },
+    { id: 'landxml', icon: '⇩', text: `LandXML — точки, линии и поверхность рельефа для цифровой модели местности (${planeName()})` },
     { id: 'mif', icon: '⇩', text: `MIF/MID для MapInfo и Панорамы (${planeName()})` },
     { id: 'pnezd', icon: '⇩', text: 'Точки для Civil 3D (PNEZD)' },
     { id: 'vcsv', icon: '⇩', text: 'Вершины линий подряд — сквозная нумерация (вынос, контроллер)' },
@@ -10086,6 +10087,7 @@ const MENU = {
   cross: () => { const n = netCrossings().length; if (!n) { toast('Пересечений сетей не найдено'); return; } download(`peresecheniya_${today()}.csv`, toCrossSheet(), 'text/csv;charset=utf-8'); },
   ctrlsheet: () => { if (!data.points.some(p => p.ctrl && p.ctrl.length)) { toast('Контрольных измерений нет — карточка точки → «✓ Контроль»'); return; } download(`kontrol_${today()}.csv`, toCtrlSheet(), 'text/csv;charset=utf-8'); },
   geojson: () => guardExport(() => download(`plan_${today()}.geojson`, toGeoJson(), 'application/geo+json')),
+  landxml: () => guardExport(landXmlExport),
   mif: () => guardExport(() => { const { mif, mid } = toMifMid(); download(`plan_mapinfo_${today()}.zip`, makeZip([{ name: `plan_${today()}.mif`, data: mif }, { name: `plan_${today()}.mid`, data: mid }]), 'application/zip'); }),
   shp: () => guardExport(() => { const files = toShpFiles(); if (!files.length) { toast('На плане пока нет объектов'); return; } download(`plan_shp_${today()}.zip`, makeZip(files), 'application/zip'); }),
   tracer: () => { if (!data.lines.some(l => isNetLine(l) && (l.tdep || []).some(hasH))) { toast('Глубин по прибору нет — карточка сети → «Вершины»'); return; } download(`trassoiskatel_${today()}.csv`, toTracerSheet(), 'text/csv;charset=utf-8'); },
@@ -12468,6 +12470,59 @@ function actsMenu() {
     { id: 'gro', text: `📄 Акт освидетельствования геодезической разбивочной основы (знаков ГРО: ${actGroRows().length})` },
     { id: 'axes', text: `📄 Акт разбивки осей объекта на местности (вынесено точек: ${actSoRows().length})` }
   ], a => { if (a === 'parties') actPartiesForm(); else actForm(a); });
+}
+// LandXML 1.2 (v6, хвост п. 13): открытый формат для инженерной цифровой модели местности — разрешён для электронной ИД (приказ 344/пр, п. 5).
+// Точки (CgPoints), линии (PlanFeatures) и поверхность рельефа TIN (Surfaces). Координаты — «север восток отметка», метры, система плана
+const LANDXML_NS = 'http://www.landxml.org/schema/LandXML-1.2';
+const lxEsc = t => String(t == null ? '' : t).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[\r\n\t]+/g, ' ');
+function landXml(d) {                                                   // d: {project, crs, heights, app, ver, date, time, points:[{name, code, desc, x, y, h}], lines:[{name, desc, closed, v:[{x, y, h}]}], surface:{name, pts:[{x, y, h}], tris:[[i, j, k]]}}
+  const num = v => v != null && v !== '' && isFinite(+v), c = q => `${(+q.x).toFixed(3)} ${(+q.y).toFixed(3)}${num(q.h) ? ' ' + (+q.h).toFixed(3) : ''}`, at = (k, v) => v == null || v === '' ? '' : ` ${k}="${lxEsc(v)}"`;
+  const out = ['<?xml version="1.0" encoding="UTF-8"?>',
+    `<LandXML xmlns="${LANDXML_NS}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="${LANDXML_NS} ${LANDXML_NS}/LandXML-1.2.xsd" version="1.2"${at('date', d.date)}${at('time', d.time)} language="Russian" readOnly="false">`,
+    ' <Units><Metric areaUnit="squareMeter" linearUnit="meter" volumeUnit="cubicMeter" temperatureUnit="celsius" pressureUnit="milliBars" angularUnit="decimal degrees" directionUnit="decimal degrees"/></Units>',
+    ` <CoordinateSystem${at('name', d.crs)}${at('desc', [d.crs, d.heights ? 'высоты: ' + d.heights : ''].filter(Boolean).join('; '))}/>`,
+    ` <Project${at('name', d.project || 'План')}/>`, ` <Application${at('name', d.app || 'Полевой план')}${at('version', d.ver)}/>`];
+  const P = (d.points || []).filter(p => num(p.x) && num(p.y));
+  if (P.length) { out.push(' <CgPoints>'); const seen = new Set();
+    P.forEach((p, i) => { let nm = String(p.name == null || p.name === '' ? 'б/н-' + (i + 1) : p.name); const nm0 = nm; for (let k = 2; seen.has(nm); k++) nm = nm0 + '#' + k; seen.add(nm);   // имена точек в LandXML — без повторов
+      out.push(`  <CgPoint${at('name', nm)}${at('code', p.code)}${at('desc', p.desc)}>${c(p)}</CgPoint>`); });
+    out.push(' </CgPoints>'); }
+  const S = d.surface; let nTris = 0;
+  if (S && Array.isArray(S.pts) && Array.isArray(S.tris) && S.tris.length) { const ok = S.pts.map(q => num(q.x) && num(q.y) && num(q.h)), tr = S.tris.filter(t => t.length === 3 && t.every(i => ok[i]) && new Set(t).size === 3);
+    if (tr.length) { nTris = tr.length; out.push(' <Surfaces>', `  <Surface${at('name', S.name || 'Рельеф')}${at('desc', S.desc)}>`, '   <Definition surfType="TIN">', '    <Pnts>');
+      S.pts.forEach((q, i) => { if (ok[i]) out.push(`     <P id="${i + 1}">${c(q)}</P>`); });
+      out.push('    </Pnts>', '    <Faces>'); for (const t of tr) out.push(`     <F>${t[0] + 1} ${t[1] + 1} ${t[2] + 1}</F>`);
+      out.push('    </Faces>', '   </Definition>', '  </Surface>', ' </Surfaces>'); } }
+  const Ls = (d.lines || []).map(l => ({ ...l, v: (l.v || []).filter(q => num(q.x) && num(q.y)) })).filter(l => l.v.length >= 2);
+  if (Ls.length) { out.push(` <PlanFeatures${at('name', 'Линии плана')}>`);
+    const seenL = new Set(); Ls.forEach((l, i) => { const V = l.closed && l.v.length > 2 ? l.v.concat([l.v[0]]) : l.v; let nm = String(l.name || 'линия-' + (i + 1)); for (let k = 2; seenL.has(nm); k++) nm = String(l.name || 'линия-' + (i + 1)) + '#' + k; seenL.add(nm);
+      out.push(`  <PlanFeature${at('name', nm)}${at('desc', l.desc)}>`, '   <CoordGeom>');
+      for (let k = 1; k < V.length; k++) out.push(`    <Line><Start>${c(V[k - 1])}</Start><End>${c(V[k])}</End></Line>`);
+      out.push('   </CoordGeom>', '  </PlanFeature>'); });
+    out.push(' </PlanFeatures>'); }
+  out.push('</LandXML>');
+  return { xml: out.join('\n') + '\n', n: { points: P.length, lines: Ls.length, tris: nTris } };
+}
+function landXmlData() {                                                // план → данные LandXML в системе координат плана (как DXF: X — север, Y — восток)
+  const okLL = a => a && isFinite(+a[0]) && isFinite(+a[1]), now = new Date(), p2 = v => String(v).padStart(2, '0');
+  const points = data.points.filter(p => okLL([p.lat, p.lng])).map(p => { const q = sk42(p.lat, p.lng), sp = POINTS[p.type] || {}; return { name: p.no, code: codeOf(p.type), desc: [sp.name, p.note].filter(Boolean).join('; ').slice(0, 200), x: q.x, y: q.y, h: pointH(p) }; });
+  const lines = data.lines.filter(l => Array.isArray(l.latlngs) && l.latlngs.length >= 2 && l.latlngs.every(okLL) && !isNote(l)).map(l => { const sp = LINES[l.type] || {}, zs = lineZs(l);
+    return { name: l.no ? 'L' + l.no : '', desc: [sp.name, typeof netCaption === 'function' && NET_LINE_KINDS.has(sp.kind) ? netCaption(l) : l.caption].filter(Boolean).join(', ').slice(0, 200), closed: !!sp.closed, v: l.latlngs.map((ll, i) => { const q = sk42(ll[0], ll[1]); return { x: q.x, y: q.y, h: zs ? zs[i] : null }; }) }; });
+  let surface = null, surfErr = false;
+  try { const b = ctBuild();                                            // та же поверхность, что у горизонталей (ctBuild): без длинных рёбер и рёбер через обрывы
+    if (b.P && b.T && b.T.length) { const used = new Set(b.T.flat()), def = gkDef(b.zone);
+      const pts = b.P.map((q, k) => { if (!used.has(k)) return { x: null, y: null, h: null }; const [lng, lat] = proj4(def, 'WGS84', [q.y + b.o.y, q.x + b.o.x]), c = sk42(lat, lng); return { x: c.x, y: c.y, h: q.h }; });   // точки вне треугольников в поверхность не идут
+      surface = { name: 'Рельеф', desc: `точек ${used.size}, рёбра не длиннее ${ctMaxEdge()} м`, pts, tris: b.T }; }
+  } catch (e) { surfErr = true; console.warn('поверхность LandXML', e); }
+  const m = meta();
+  return { project: [m.object, m.cipher].filter(Boolean).join(', '), crs: planeName(), heights: heightsText(), app: 'Полевой план', ver: typeof APP_BUILD !== 'undefined' ? '1.' + APP_BUILD : '',
+    date: `${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())}`, time: `${p2(now.getHours())}:${p2(now.getMinutes())}:${p2(now.getSeconds())}`, points, lines, surface, surfErr };
+}
+function landXmlExport() {
+  let r, d0; try { d0 = landXmlData(); r = landXml(d0); } catch (e) { toast('LandXML не собран: ' + ((e && e.message) || e)); return; }
+  if (!r.n.points && !r.n.lines) { toast('На плане нет точек и линий — выгружать нечего'); return; }
+  download(`plan_${today()}_landxml.xml`, new Blob([r.xml], { type: 'application/xml' }), 'application/xml');
+  toast(`LandXML: точек ${r.n.points}, линий ${r.n.lines}, ${r.n.tris ? 'треугольников поверхности ' + r.n.tris : d0.surfErr ? 'поверхность не построилась (сбой расчёта)' : 'поверхности нет: точек рельефа с отметкой мало или они дальше друг от друга, чем «не соединять»'}`);
 }
 function isForm() {
   const m = meta(), val = k => m[k] || '';
