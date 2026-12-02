@@ -2063,7 +2063,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 163;
+const APP_BUILD = 164;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -12510,20 +12510,61 @@ function profForm(line) {                                               // ка�
   $('profDxf').onclick = () => { keep(); profExport(line, 'dxf'); };
   $('profPdf').onclick = () => { keep(); profExport(line, 'pdf'); };
 }
+// Проектные отметки профиля — не руками (v7): из проектных точек «Разбивки» у вершин и из текста проектировщика «пикет; отметка; отметка земли».
+const PD_SO_SNAP_M = 1, PD_H_MAX = 9000;                                // проектная точка «Разбивки» относится к вершине, если она ближе 1 м в плане
+function pdFromSo(verts, so) {                                          // verts: [{s, x, y}], so: [{x, y, h}] в одной плоскости → [{s, h}] — ближайшая проектная точка с отметкой у каждой вершины
+  const out = [];
+  for (const v of verts) { let best = null, bd = PD_SO_SNAP_M; for (const p of so) { if (p.h == null || p.h === '' || !isFinite(+p.h) || Math.abs(+p.h) > PD_H_MAX) continue; const d = Math.hypot(p.x - v.x, p.y - v.y); if (d <= bd) { bd = d; best = p; } }
+    if (best) out.push({ s: v.s, h: +(+best.h).toFixed(3) }); }
+  return out;
+}
+function pdParseText(txt, fmt) {                                        // строки «пикет; отметка [; отметка земли]» → {rows: [{v — пикетаж в метрах, h, g}], bad — сколько строк не разобрано}
+  const rows = [], num = t => { const q = String(t == null ? '' : t).trim().replace(',', '.'); return /^-?\d+(\.\d+)?$/.test(q) ? Number(q) : NaN; }, okH = v => isFinite(v) && Math.abs(v) <= PD_H_MAX; let bad = 0, dup = 0;
+  for (const raw of String(txt || '').split(/\r?\n/)) { const ln = raw.trim(); if (!ln || /^(\/\/|#)/.test(ln)) continue;
+    let pk, hs;
+    if (/[;\t]/.test(ln)) { const f = ln.split(/[;\t]/).map(x => x.trim().replace(/^"(.*)"$/, '$1').trim()); pk = f[0]; hs = f.slice(1, 3); }
+    else { const t = ln.split(/\s+/); let k = t.length; while (k > 0 && t.length - k < 2 && isFinite(num(t[k - 1]))) k--;   // с конца — одна или две отметки, остальное — пикет
+      if (k === 0) k = 1; pk = t.slice(0, k).join(' '); hs = t.slice(k); }
+    const v = parsePk(pk, fmt), h = hs[0] === undefined || hs[0] === '' ? null : num(hs[0]), g = hs[1] === undefined || hs[1] === '' ? null : num(hs[1]);
+    if (v == null || !isFinite(v) || (h == null && g == null) || (h != null && !okH(h)) || (g != null && !okH(g))) { bad++; continue; }
+    const same = rows.find(q => Math.abs(q.v - v) < 0.005); if (same) { if ((h != null && same.h != null && Math.abs(same.h - h) > 0.0005) || (g != null && same.g != null && Math.abs(same.g - g) > 0.0005)) dup++; if (same.h == null) same.h = h; if (same.g == null) same.g = g; continue; }   // тот же пикет второй раз: дополняет, а спор отметок — в счёт dup
+    rows.push({ v, h, g }); }
+  return { rows, bad, dup };
+}
+function pdToVerts(pts, verts) {                                        // pts: [{s, h, g}] по трассе → отметки у вершин [{s, h, g}] по прямой между точками проекта; за краями проекта — пусто
+  const col = k => pts.filter(q => q[k] != null && isFinite(q.s)).map(q => ({ s: q.s, v: q[k] })).sort((a, b) => a.s - b.s).filter((q, i, a) => !i || q.s - a[i - 1].s > 0.005), H = col('h'), G = col('g'), out = [];
+  for (const v of verts) { const h = profInterp(H, v.s), g = profInterp(G, v.s); if (h != null || g != null) out.push({ s: +v.s.toFixed(3), h: h == null ? null : +h.toFixed(3), g: g == null ? null : +g.toFixed(3) }); }
+  return out;
+}
 function profDesignSheet(line, draft) {                                 // проектные отметки у вершин: сети и земли; «по уклону» — черновик в таблицу, в линию — только «Сохранить»
   const I = profInputs(line, true), fmt = chainLine(line).fmt, pd = Array.isArray(draft) ? draft : I.pd, at = s => pd.find(q => Math.abs(+q.s - s) < 0.05) || {}, kind = PROF_KIND_TXT[(line.attr || {}).hKind] || ['сети'];
   const cell = (k, i, v) => `<td><input data-k="${k}" data-i="${i}" inputmode="decimal" value="${v != null && v !== '' && isFinite(+v) ? String(v).replace('.', ',') : ''}" placeholder="—" style="width:76px;min-height:40px;padding:6px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)"></td>`;
   const rows = I.verts.map((v, i) => { const q = at(v.s); return `<tr><td>${i + 1}</td><td>${esc(pkLabel(v.s, I.pk0s / PICKET_STEP_M, I.dir, fmt))}</td><td>${v.h == null ? '—' : planNum(v.h, 2)}</td>${cell('h', i, q.h)}${cell('g', i, q.g)}</tr>`; }).join('');
   showSheet(`<div class="sh-head"><b>Проектные отметки · L${esc(String(line.no || ''))}</b><button class="x" data-close>×</button></div>
     <div style="overflow-x:auto"><table class="sat-tab" id="pdTab"><tr><th>№</th><th>пикет</th><th>факт ${esc(kind[0])}</th><th>проект ${esc(kind[0])}</th><th>проект земли</th></tr>${rows}</table></div>
-    <div class="hint" style="margin-top:8px">Из рабочего проекта, у вершин трассы. Пусто — нет проектной отметки. Отклонение в профиле — факт минус проект, в мм.</div>
-    <div class="acts"><button class="btn" id="pdSlope">По уклону…</button><button class="btn primary" id="pdSave">Сохранить</button></div>`);
+    <div class="hint" style="margin-top:8px">Из рабочего проекта, у вершин трассы. Пусто — нет проектной отметки. Отклонение в профиле — факт минус проект, в мм. «Из „Разбивки“» берёт проектные точки ближе 1 м к вершине; точки, сделанные из этой же линии, несут её фактические отметки — проектом их не считайте.</div>
+    <div class="acts"><button class="btn" id="pdSo">Из «Разбивки»</button><button class="btn" id="pdTxt">Из текста…</button><button class="btn" id="pdSlope">По уклону…</button><button class="btn primary" id="pdSave">Сохранить</button></div>`);
   const read = () => { const out = []; let bad = false;
     I.verts.forEach((v, i) => { const g = k => { const el = document.querySelector(`#pdTab input[data-k="${k}"][data-i="${i}"]`), t = el ? el.value.trim() : ''; if (!t) return null; const n = parseNum(t); if (!isFinite(n) || Math.abs(n) > 9000) { bad = true; return null; } return n; };
       const h = g('h'), gr = g('g'); if (h != null || gr != null) out.push({ s: +v.s.toFixed(3), h, g: gr }); });
     return bad ? null : out; };
   $('pdSave').onclick = () => { const out = read(); if (!out) { toast('Отметка — число в метрах, например 152,34'); return; }
     if (out.length) line.pd = out; else delete line.pd; save(); toast(out.length ? `Проектных отметок: ${out.length}` : 'Проектные отметки убраны'); profForm(line); };
+  const merge = (add, what, keepRows) => { if (!keepRows) { toast('В таблице есть ошибка в отметке — исправьте её и повторите'); return; }   // новое — поверх таблицы, остальное остаётся; в линию — только «Сохранить»
+    const m = new Map(keepRows.map(q => [q.s.toFixed(3), { ...q }]));
+    for (const q of add) { const k = (+q.s).toFixed(3), o = m.get(k) || { s: +k, h: null, g: null }; if (q.h != null) o.h = q.h; if (q.g != null) o.g = q.g; m.set(k, o); }
+    setTimeout(() => profDesignSheet(line, [...m.values()].sort((a, b) => a.s - b.s)), 0); toast(`${what}: отметок у вершин — ${add.length}. Проверьте и нажмите «Сохранить»`); };
+  $('pdSo').onclick = () => { const C = chainLine(line), so = soList().filter(p => isFinite(+p.lat) && isFinite(+p.lng)).map(p => { const q = planeXY(L.latLng(p.lat, p.lng), C.zone); return { x: q.x, y: q.y, h: p.h }; });
+    const add = pdFromSo(I.verts.map((v, i) => ({ s: v.s, x: C.P[i].x, y: C.P[i].y })), so);
+    if (!add.length) { toast(so.length ? `У вершин линии (ближе ${PD_SO_SNAP_M} м) нет проектных точек «Разбивки» с отметкой` : 'В «Разбивке» нет проектных точек'); return; }
+    merge(add, 'Из «Разбивки»', read()); };
+  $('pdTxt').onclick = () => { const keepRows = read(); if (!keepRows) { toast('В таблице есть ошибка в отметке — исправьте её и повторите'); return; }   // таблицу читаем сейчас: форма ниже займёт её место на экране
+    openForm('Проектные отметки из текста', [{ key: 'txt', label: 'Строки: пикет; отметка; отметка земли', type: 'area', placeholder: fmt === 'km' ? 'км 1038+345,20; 152,34; 154,10' : '0+00; 152,34; 154,10\n0+25,5; 152,21',
+      hint: `Пикет — как на профиле (${fmt === 'km' ? 'км 1038+345,20' : '3+45,20'}) или ${fmt === 'km' ? 'километры (1038,345)' : 'метры пикетажа (345,20)'}; сначала пикет, потом отметка; отметку земли можно не писать. Линия — от ${pkLabel(0, I.pk0s / PICKET_STEP_M, I.dir, fmt)} до ${pkLabel(I.len, I.pk0s / PICKET_STEP_M, I.dir, fmt)}. К вершинам отметки пересчитываются по прямой между точками проекта: переломы проекта между вершинами не учитываются.` }], v => {
+      const R = pdParseText(v.txt, fmt); if (!R.rows.length) { toast(R.bad ? `Не разобрано строк: ${R.bad}. Нужно: пикет; отметка` : 'Вставьте строки «пикет; отметка»'); return false; }
+      const pts = R.rows.map(q => ({ s: (q.v - I.pk0s) * (I.dir < 0 ? -1 : 1), h: q.h, g: q.g })).filter(q => q.s >= -0.5 && q.s <= I.len + 0.5).map(q => ({ ...q, s: Math.max(0, Math.min(I.len, q.s)) })), add = pdToVerts(pts, I.verts);
+      if (!add.length) { toast(`Точки проекта (${R.rows.length}) не попали на линию: её пикетаж — от ${pkLabel(0, I.pk0s / PICKET_STEP_M, I.dir, fmt)} до ${pkLabel(I.len, I.pk0s / PICKET_STEP_M, I.dir, fmt)}`); return false; }
+      merge(add, `Из текста (строк ${R.rows.length}${R.bad ? ', не разобрано ' + R.bad : ''}${pts.length < R.rows.length ? ', вне линии ' + (R.rows.length - pts.length) : ''}${R.dup ? ', повтор пикета с другой отметкой ' + R.dup + ' — взята первая' : ''})`, keepRows); }, 'Перенести в таблицу'); };
   $('pdSlope').onclick = () => {
     const keepRows = read();
     if (!keepRows) { toast('В таблице есть ошибка в отметке — исправьте её, потом считайте по уклону'); return; }
