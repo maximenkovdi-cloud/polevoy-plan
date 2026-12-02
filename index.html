@@ -2063,7 +2063,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 164;
+const APP_BUILD = 165;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -11926,7 +11926,7 @@ function ozWidth(l) {                                                   // {a �
   const num = v => v !== '' && v != null && isFinite(+v) ? +v : null, own = num(at.oz), base = Math.max(0, Math.min(50, num(at.ozBase) || 0));
   if (own === 0) return null;                                           // «0» — не рисовать
   const wire = sp.kind === 'power', what0 = wire ? 'ВЛ' : OZ_WHAT[kind] || String(sp.name || 'сети').replace(/\s*\(.*\)\s*$/, '').toLowerCase();
-  if (own > 0 && own <= 500) return { a: own, b: own, key: 'own|' + what0 + '|' + own, what: what0, rule: `${planNum(own, own % 1 ? 1 : 0)} м (по проекту)` };
+  if (own > 0 && own <= 500) return { a: own, b: own, key: 'own|' + what0 + '|' + own, what: what0, rule: `${planNum(own, own % 1 ? 1 : 0)} м (по проекту)`, main: l.type === 'p_n' && !!at.ozMain };
   if (wire) {
     const kv = ozKv(at.volt, true) ?? ozKv(l.caption) ?? (l.type === 'lep_lv' ? 0.4 : null), row = kv == null ? null : OZ_KV.find(([u]) => kv <= u + 1e-9);
     if (!row) return null;                                              // напряжение не подписано — ширину не угадываем
@@ -11939,7 +11939,28 @@ function ozWidth(l) {                                                   // {a �
     const s = 3 + base, o = 2 + base;
     return { a: at.ozSat === 'L' ? s : o, b: at.ozSat === 'L' ? o : s, key: 'gas-sat', what: 'газопровода с проводом-спутником', rule: '3 м со стороны провода, 2 м с другой (ПП РФ № 878, п. 7 «б»)' };
   }
-  return { a: r[1] + base, b: r[1] + base, key: rk || 'comm', what: r[0], rule: `${r[1]} м ${r[2]} (${r[3]})` };
+  if (rk === 'comm' && at.ozPart) return { a: r[1] + base, b: r[1] + base, key: 'comm-part', part: true, what: 'кабеля технологической связи трубопровода', rule: `${r[1]} м ${r[2]} (${r[3]}); в пределах охранной зоны трубопровода отдельно не показана` };
+  return { a: r[1] + base, b: r[1] + base, key: rk || 'comm', what: r[0], rule: `${r[1]} м ${r[2]} (${r[3]})`, main: rk === 'oil' };
+}
+// Кабель технологической связи вдоль магистрального трубопровода (v7). Правила охраны магистральных трубопроводов 1992 г., п. 1.2: линии технологической связи входят в состав трубопровода;
+// своей ширины зоны для кабеля Правила не дают, по ПП РФ № 578 п. 4 «а» — 2 м. Принято в программе (вывод, не норма — База знаний, разд. 41): там, где 2-метровая зона кабеля
+// лежит внутри охранной зоны трубопровода, отдельно она не рисуется — иначе два пунктира ложатся друг на друга.
+function ozDist(q, V) {                                                 // расстояние от точки до ломаной
+  let best = Infinity;
+  for (let i = 1; i < V.length; i++) { const a = V[i - 1], b = V[i], dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy, t = L2 ? Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / L2)) : 0; best = Math.min(best, Math.hypot(q.x - a.x - t * dx, q.y - a.y - t * dy)); }
+  return V.length === 1 ? Math.hypot(q.x - V[0].x, q.y - V[0].y) : best;
+}
+function ozOutside(P, zones, step) {                                    // куски ломаной P вне зон [{V, r}] (ближе r к ломаной V — внутри); step — шаг проверки вдоль P
+  if (!zones.length || P.length < 2) return P.length >= 2 ? [P] : [];
+  const inside = q => zones.some(z => ozDist(q, z.V) < z.r - 1e-9), parts = []; let cur = null;
+  const edge = (a, b) => { let lo = a, hi = b; for (let k = 0; k < 20; k++) { const m = { x: (lo.x + hi.x) / 2, y: (lo.y + hi.y) / 2 }; if (inside(m) === inside(lo)) lo = m; else hi = m; } return { x: (lo.x + hi.x) / 2, y: (lo.y + hi.y) / 2 }; };   // граница зоны между точкой «внутри» и «снаружи» — делением пополам
+  for (let i = 1; i < P.length; i++) { const a = P[i - 1], b = P[i], L = Math.hypot(b.x - a.x, b.y - a.y), n = Math.max(1, Math.ceil(L / (step > 0 ? step : L || 1)));
+    let prev = a, pin = inside(a); if (!pin && !cur) { cur = [a]; parts.push(cur); }
+    for (let k = 1; k <= n; k++) { const q = k === n ? b : { x: a.x + (b.x - a.x) * k / n, y: a.y + (b.y - a.y) * k / n }, qin = inside(q);
+      if (qin !== pin) { const e = edge(prev, q); if (pin) { cur = [e]; parts.push(cur); } else { cur.push(e); cur = null; } }
+      prev = q; pin = qin; }
+    if (!pin && cur) cur.push(b); }
+  return parts.filter(p => p.length >= 2 && p.reduce((t, q, i) => i ? t + Math.hypot(q.x - p[i - 1].x, q.y - p[i - 1].y) : 0, 0) > 1e-6);
 }
 function ozOffset(V, d) {                                               // параллель на d м (> 0 — слева по ходу): острый угол — срез, петли внутреннего угла — вырезаются
   const P = V.filter((q, i) => i === 0 || Math.hypot(q.x - V[i - 1].x, q.y - V[i - 1].y) > 1e-6);
@@ -12019,10 +12040,10 @@ function ozClip(P, R, minLen) {                                         // ку�
 }
 function dxfOz(ent, useLayer, ltypes, box, E, items) {                 // после всех линий и подписей: зоны обходят надписи; лист растёт под зону
   const lay = useLayer('ОХРАННЫЕ_ЗОНЫ'), lt = dxfLtype({}, { dash: OZ_DASH }), km = DXF_M_PER_MM; ltypes.set(lt.name, lt);
-  const R = ozTextRects(E, 0.6 * km);
+  const R = ozTextRects(E, 0.6 * km), mains = items.filter(it => it.w.main).map(it => ({ V: it.V, r: Math.max(it.w.a, it.w.b) }));
   for (const { V, w } of items) {
-    for (const d of [w.a, -w.b]) for (const part of ozClip(ozOffset(V, d), R, 1.5 * km)) {
-      dxfOzUsed.set(w.key, w);
+    for (const d of [w.a, -w.b]) for (const piece of (w.part && mains.length ? ozOutside(ozOffset(V, d), mains, 0.5 * km) : [ozOffset(V, d)])) for (const part of ozClip(piece, R, 1.5 * km)) {
+      if (w.part && !mains.length) dxfOzUsed.set('comm', { ...w, key: 'comm', what: OZ_RULES.comm[0], rule: w.rule.split(';')[0] }); else dxfOzUsed.set(w.key, w);
       ent(0, 'POLYLINE', 8, lay, 6, lt.name, 66, 1, 10, 0, 20, 0, 30, 0, 70, 0);
       for (const q of part) { ent(0, 'VERTEX', 8, lay, 10, f3(q.x), 20, f3(q.y), 30, 0); box[0] = Math.min(box[0], q.x); box[1] = Math.min(box[1], q.y); box[2] = Math.max(box[2], q.x); box[3] = Math.max(box[3], q.y); }
       ent(0, 'SEQEND', 8, lay);
@@ -12036,19 +12057,20 @@ function ozNotes(used) {                                                // пр�
   return [isDot('Границы охранных зон показаны пунктиром, ширина в каждую сторону: ' + parts.join('; '))];
 }
 function ozForm(l) {                                                    // карточка линии → «Построения» → «Охранная зона»
-  const at = l.attr || {}, gas = NET_KIND[l.type] === 'gas', oil = l.type === 'p_n', w = ozWidth({ ...l, attr: { ...at, oz: '' } });
+  const at = l.attr || {}, gas = NET_KIND[l.type] === 'gas', oil = l.type === 'p_n', comm = NET_KIND[l.type] === 'comm', w = ozWidth({ ...l, attr: { ...at, oz: '' } });
   const sv = v => v == null ? '' : String(v).replace('.', ',');
   openForm('Охранная зона · L' + (l.no || ''), [
     { key: 'oz', label: 'Ширина в каждую сторону, м', value: sv(at.oz), placeholder: w ? 'по правилам: ' + w.rule : 'по проекту — впишите', hint: 'Пусто — по правилам охраны (газ 2 м, кабель 1 м, теплосеть 3 м, связь 2 м вне населённых пунктов, магистральный нефтепровод 25 м, ВЛ — по напряжению). Если ширину задаёт проект, владелец сети (связь в городе) или это ВЛ 1–20 кВ из СИП в населённом пункте (5 м) — впишите её. 0 — зону не рисовать. Зона — на листе DXF и в PDF листа у исполнительной схемы' },
     { key: 'ozBase', label: 'От линии до края канала или крайнего кабеля, м', value: sv(at.ozBase), placeholder: '0', hint: 'Зона считается от края канала, крайнего кабеля или провода. Если линия нарисована по оси — впишите половину ширины', half: true },
     ...(oil ? [{ key: 'ozMain', label: 'Магистральный нефтепровод', type: 'select', value: at.ozMain ? '1' : '', options: [['', 'нет — ширину вписать свою'], ['1', 'да — 25 м от оси (Правила охраны 1992 г., п. 4.1)']], half: true }] : []),
+    ...(comm ? [{ key: 'ozPart', label: 'Технологическая связь трубопровода', type: 'select', value: at.ozPart ? '1' : '', options: [['', 'нет — обычная линия связи'], ['1', 'да — в составе магистрального трубопровода']], hint: 'Правила охраны магистральных трубопроводов, п. 1.2: линии технологической связи входят в состав трубопровода. Зона кабеля 2 м рисуется только там, где она выходит за охранную зону трубопровода, — два пунктира не накладываются (так принято в программе, отдельной нормы нет). Трубопровод должен быть отмечен «магистральный» в своей карточке; если у кабеля вписана своя ширина зоны, признак не действует.' }] : []),
     ...(gas ? [{ key: 'ozSat', label: 'Провод-спутник (газопровод ПЭ)', type: 'select', value: at.ozSat || '', options: [['', 'нет'], ['L', 'слева по ходу линии — там 3 м'], ['R', 'справа по ходу линии — там 3 м']], half: true }] : [])
   ], v => {
     const n = s => String(s == null ? '' : s).trim().replace(',', '.');
     const oz = n(v.oz), base = n(v.ozBase);
     if (oz && !(/^\d+(\.\d+)?$/.test(oz) && +oz <= 500)) { toast('Ширина — число метров от 0 до 500'); return false; }
     if (base && !(/^\d+(\.\d+)?$/.test(base) && +base <= 50)) { toast('До края канала — число метров от 0 до 50'); return false; }
-    const a = { ...at }; delete a.oz; delete a.ozBase; delete a.ozSat; delete a.ozMain; if (oil && v.ozMain === '1') a.ozMain = true;
+    const a = { ...at }; delete a.oz; delete a.ozBase; delete a.ozSat; delete a.ozMain; delete a.ozPart; if (oil && v.ozMain === '1') a.ozMain = true; if (comm && v.ozPart === '1') a.ozPart = true;
     if (oz) a.oz = +oz;
     if (base && +base) a.ozBase = +base;
     if (gas && (v.ozSat === 'L' || v.ozSat === 'R')) a.ozSat = v.ozSat;
