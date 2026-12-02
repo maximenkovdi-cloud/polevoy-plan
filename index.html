@@ -2053,7 +2053,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 157;
+const APP_BUILD = 158;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -7695,14 +7695,18 @@ function chainPoint(P, s, off, G, closed) {
 }
 // «ПК 3+05,20»: pk0 — номер начального пикета трассы, dir — пикеты растут (1) или убывают (−1) по ходу рисования
 function pkLabel(s, pk0, dir, fmt) { return pkFormat((Number(pk0) || 0) * PICKET_STEP_M + (dir < 0 ? -1 : 1) * s, fmt); }
-// пикетаж v метров → «ПК 3+05,20» (пикеты по 100 м) или «км 1038+345,20» (как пишет Транснефть)
-function pkFormat(v, fmt) {
+// пикетаж v метров → «ПК 3+05,20» (пикеты по 100 м) или «км 1038+345,20» (как пишет Транснефть); настройка kmPk — «км 1038 ПК 3+45,20» (как в формах ВСН 012-88)
+function pkFormat(v, fmt, kmPk) {
+  if (kmPk == null) kmPk = typeof pref === 'function' && !!pref('kmPk', false);
   const km = fmt === 'km', U = km ? 1000 : PICKET_STEP_M, c = Math.round(Math.abs(v) * 100), n = Math.floor(c / (U * 100)), r = c - n * U * 100;
+  if (km && kmPk) { const m = Math.floor(r / 100), pk = Math.floor(m / PICKET_STEP_M); return `км ${v < 0 && c ? '−' : ''}${n} ПК ${pk}+${String(m - pk * PICKET_STEP_M).padStart(2, '0')},${String(r % 100).padStart(2, '0')}`; }
   return `${km ? 'км' : 'ПК'} ${v < 0 && c ? '−' : ''}${n}+${String(Math.floor(r / 100)).padStart(km ? 3 : 2, '0')},${String(r % 100).padStart(2, '0')}`;
 }
 const offText = off => Math.abs(off) < 0.005 ? 'на оси' : (off > 0 ? 'прав. ' : 'лев. ') + mText(Math.abs(off), 2);   // «пр.» на чертеже читают как «проектный»
 // «3+45,20», «ПК3+45.2», «345,2» → 345.2 (метры пикетажа); не число — null
 function parsePk(t, fmt) {
+  if (fmt === 'km') { const q = /^\s*(?:км)?\s*([−–-])?\s*(\d+)\s*пк\s*(\d+)\s*\+\s*(\d+(?:[.,]\d+)?)\s*$/i.exec(String(t || ''));   // «км 1038 ПК 3+45,20»
+    if (q) { const r = parseNum(q[4]); return +q[3] < 10 && r < PICKET_STEP_M ? (q[1] ? -1 : 1) * (Number(q[2]) * 1000 + Number(q[3]) * PICKET_STEP_M + r) : null; } }
   const U = fmt === 'km' ? 1000 : PICKET_STEP_M, m = (fmt === 'km' ? /^\s*(?:км)?\s*([−–-])?\s*(\d+)\s*\+\s*(\d+(?:[.,]\d+)?)\s*$/i : /^\s*(?:пк)?\s*([−–-])?\s*(\d+)\s*\+\s*(\d+(?:[.,]\d+)?)\s*$/i).exec(String(t || ''));
   if (m) { const r = parseNum(m[3]); return r < U ? (m[1] ? -1 : 1) * (Number(m[2]) * U + r) : null; }
   if (fmt === 'km') { const r = String(t || '').replace(/^\s*км/i, '').trim(), v = parseNum(r); return /\d/.test(r) && isFinite(v) ? v * 1000 : null; }   // «1038,345» — километры
@@ -7767,7 +7771,7 @@ function bandSheet(line, W) {
   };
 }
 function pkPointForm(line) {
-  const C0 = chainLine(line), len = C0.G.reduce((a, b) => a + b, 0), fm = C0.fmt, ex = fm === 'km' ? 'км 1038+345,20' : '3+45,20';
+  const C0 = chainLine(line), len = C0.G.reduce((a, b) => a + b, 0), fm = C0.fmt, ex = fm === 'km' ? (pref('kmPk', false) ? 'км 1038 ПК 3+45,20' : 'км 1038+345,20') : '3+45,20';
   openForm('Точка на пикете L' + (line.no || ''), [
     { key: 'pk', label: 'Пикет', placeholder: hasPk(line) ? pkLabel(0, C0.pk0, C0.dir, fm).replace(/^(ПК|км) /, '') : ex, half: true, hint: `Вида ${ex}${fm === 'km' ? ' или километры (1038,345)' : ' или метры пикетажа (345,20 = ПК 3+45,20)'}. Смещение «+» — вправо, глядя в сторону роста пикетов. Линия — от ${pkLabel(0, C0.pk0, C0.dir, fm)} до ${pkLabel(len, C0.pk0, C0.dir, fm)}` },
     { key: 'off', label: 'Смещение, м (+ вправо, − влево)', type: 'number', placeholder: '0', half: true }
@@ -10026,6 +10030,7 @@ function settingsMenu() {
     { id: 'dxfcatalog', icon: '№', text: 'В DXF — каталог координат на листе (у исполнительной схемы)', on: pref('dxfCatalog', true), check: true },
     { id: 'dxfoz', icon: '┆', text: 'В DXF — охранные зоны сетей пунктиром (у исполнительной схемы)', on: pref('dxfOz', true), check: true },
     { id: 'pdfvector', icon: '✒', text: 'PDF листа — векторный, чертёжным шрифтом (выключено — картинкой, как раньше)', on: pref('pdfVector', true), check: true },
+    { id: 'kmpk', icon: '⌖', text: 'Километраж писать «км 1038 ПК 3+45» (как в формах ВСН 012-88); выключено — «км 1038+345»', on: pref('kmPk', false), check: true },
     { id: 'dxflegend', icon: '☷', text: 'В DXF — легенда: условные обозначения знаков плана (при рамке листа)', on: pref('dxfLegend', true), check: true },
     { id: 'dxfprof', icon: '⌁', text: 'Профиль заказчика для DXF: блоки, слои, цвета (и коды знаков) →' },
     { id: 'dxfsheets', icon: '▤', text: 'В DXF — длинная трасса по листам А3 (перекрытие 50 м, «Лист N · км … — км …»), масштаб — «Масштаб плана»', on: pref('dxfRouteSheets', false), check: true },
@@ -10075,6 +10080,7 @@ const MENU = {
   saglbl: () => { const on = !pref('sagLbl', false); setPref('sagLbl', on); redrawAll(); toast(on ? 'Габарит провода подписан у пролётов, где посчитан провис (только на экране и в печати)' : 'Подпись габарита убрана'); },
   dxflinenoh: () => { const on = !pref('dxfLineNoH', false); setPref('dxfLineNoH', on); toast(on ? 'DXF: линии без отметок — в слоях …_БЕЗ_H, отдельно от 3D-линий' : 'DXF: линии без отметок — в своих слоях, как раньше'); },
   dxfpf: () => { const on = !pref('dxfPf', true); setPref('dxfPf', on); toast(on ? 'DXF: у исполнительной схемы — отклонения от проекта стрелками и рамками П/Д' : 'DXF: отклонения на лист не ставятся'); },
+  kmpk: () => { const on = !pref('kmPk', false); setPref('kmPk', on); redrawAll(); toast(on ? 'Километраж: «км 1038 ПК 3+45,20» — на плане, в профиле, ведомостях и актах' : 'Километраж: «км 1038+345,20»'); },
   pdfvector: () => { const on = !pref('pdfVector', true); setPref('pdfVector', on); toast(on ? 'PDF листа: векторный, шрифт osifont (ISO 3098) — линии не размываются, текст выделяется, лист любого размера' : 'PDF листа: картинкой, как раньше'); },
   dxfoz: () => { const on = !pref('dxfOz', true); setPref('dxfOz', on); toast(on ? 'DXF: у исполнительной схемы — охранные зоны сетей пунктиром (ширина — в карточке линии → «Построения»)' : 'DXF: охранные зоны не рисуются'); },
   dxfcatalog: () => { const on = !pref('dxfCatalog', true); setPref('dxfCatalog', on); toast(on ? 'DXF: у исполнительной схемы — каталог «№, X, Y, H» справа от плана' : 'DXF: каталог на листе не ставится'); },
@@ -12163,7 +12169,7 @@ function profLayout(M, o) {                                             // o: {h
     // пикеты — каждые 100 м пикетажа
     { const [yb, yt] = rowY.pk, d = o.dir < 0 ? -1 : 1, base = o.pk0s || 0;
       const k0 = Math.ceil(Math.min(base + d * sh.s0, base + d * sh.s1) / PICKET_STEP_M - 1e-9), k1 = Math.floor(Math.max(base + d * sh.s0, base + d * sh.s1) / PICKET_STEP_M + 1e-9);
-      const lo = d < 0 ? k1 : k0, kmLbl = k => { const r = ((k % 10) + 10) % 10, n = Math.floor(k / 10); return r === 0 ? 'км ' + n : k === lo ? `км ${n}+${r * 100}` : '+' + r * 100; };   // первая метка листа — с номером километра
+      const lo = d < 0 ? k1 : k0, kmLbl = k => { const r = ((k % 10) + 10) % 10, n = Math.floor(k / 10); return r === 0 ? 'км ' + n : o.kmPk ? (k === lo ? `км ${n} ПК ${r}` : 'ПК ' + r) : k === lo ? `км ${n}+${r * 100}` : '+' + r * 100; };   // первая метка листа — с номером километра
       for (let k = k0; k <= k1 && k - k0 < 500; k++) { const s = (k * PICKET_STEP_M - base) * d, x = X(s); L(x, yb, x, yt, 'ПРОФИЛЬ_СЕТКА'); T(x + 0.8, (yb + yt) / 2, o.km ? kmLbl(k) : 'ПК ' + k, 'ПРОФИЛЬ_ТЕКСТ', PROF_TXT_MM); } }
     // уклоны: наклонная черта по направлению, над ней ‰, под ней длина (ГОСТ 21.705, прим. 1 к п. 9.3)
     { const [yb, yt] = rowY.slope, ym = (yb + yt) / 2;
@@ -12368,7 +12374,7 @@ function profInputs(line, noGround) {                                           
 function profOpts(line, I) {
   const sp = LINES[line.type] || {}, cap = typeof netCaption === 'function' ? netCaption(line) : '';
   const fmtPk = chainLine(line).fmt;
-  return { km: fmtPk === 'km', pkAt: s0 => pkLabel(s0, I.pk0s / PICKET_STEP_M, I.dir, fmtPk), dLabel: [(line.attr || {}).mat, I.d ? 'Ø' + I.d : ''].filter(Boolean).join(' '),
+  return { km: fmtPk === 'km', kmPk: !!pref('kmPk', false), pkAt: s0 => pkLabel(s0, I.pk0s / PICKET_STEP_M, I.dir, fmtPk), dLabel: [(line.attr || {}).mat, I.d ? 'Ø' + I.d : ''].filter(Boolean).join(' '),
     hs: +pref('profH', planScale) || planScale, vs: +pref('profV', 100) || 100, title: `${I.hdd ? 'Исполнительная схема перехода методом ГНБ' : 'Продольный профиль'} L${line.no || ''}: ${String(sp.name || 'сеть').replace(/\s*\(.*\)\s*$/, '')}${cap ? ', ' + cap : ''}`, hKind: I.hKind, d: I.d, pk0s: I.pk0s, dir: I.dir, doc: String(meta().docNo || meta().isName || '').slice(0, 60), pipe: (() => { const a = line.attr || {}; return [a.mat, I.d ? 'Ø' + I.d : '', a.mark].filter(Boolean).join(' ').slice(0, 80); })(), base: '' };
 }
 async function profSvgJpeg(svg, W, H, maxPpm) {                         // лист SVG → JPEG ~200 точек на дюйм (как PDF листа плана); maxPpm — плотность поменьше для частей большого листа
@@ -12414,6 +12420,30 @@ async function profExport(line, what) {
     toast(`PDF профиля: ${pages.length} ${pages.length === 1 ? 'лист' : 'листа'} (${S.map(s => s.fmt).join(', ')})`);
   } catch (e) { toast('PDF профиля не получился: ' + ((e && e.message) || e)); }
 }
+// Ведомость отметок заложения (v7, п. 4): по точкам профиля — проект, факт, отклонение, земля, глубина. Образец — приложение к форме 2.29 ВСН 012-88 (ч. II):
+// «Ведомость отметок заложения трубопровода диаметром ___ мм»; отдельной формы для линейной части норма не даёт — графы те же.
+function depthSheetRows(M, o) {                                         // M — модель профиля; o: {kind, name, d, pk(s)} → строки таблицы или null, если отметок трубы нет
+  if (!M.hdd && o.kind === 'земля') return null;                        // отметки вершин сняты по земле — отметок трубы нет
+  const k = M.hdd ? ['оси трубы', 'до верха трубы'] : PROF_KIND_TXT[o.kind] || ['сети', ''], n2 = v => v == null || !isFinite(v) ? '' : (+v).toFixed(2).replace(/^-(0\.00)$/, '$1'), body = [];
+  let min = null, bad = 0;
+  for (const p of M.pts) { if (p.hF == null && p.hP == null) continue;
+    if (p.dep != null && (!min || p.dep < min.dep)) min = p;
+    body.push([body.length + 1, o.pk(p.s), n2(p.s), n2(p.hP), n2(p.hF), p.dev == null ? '' : String(p.dev), n2(p.gF), n2(p.dep), p.no || '']); }
+  if (!body.length) return null;
+  for (const p of M.pts) if (p.hF != null && p.hP == null) bad++;
+  const rows = [[`Ведомость отметок заложения${o.d ? ` трубопровода диаметром ${o.d} мм` : ''} — ${o.name}`],
+    ['Графы — по приложению к форме 2.29 ВСН 012-88 (ч. II). Отметки и глубина — в метрах, отклонение (факт минус проект) — в миллиметрах.'], [],
+    ['№', 'Пикет', 'Расстояние от начала, м', `Проектная отметка ${k[0]}, м`, `Фактическая отметка ${k[0]}, м`, 'Отклонение от проекта, мм', 'Отметка земли (дна), м', `Фактическая глубина заложения${k[1] ? ' ' + k[1] : ''}, м`, 'Номер точки'], ...body, []];
+  rows.push([min ? `Наименьшая фактическая глубина заложения: ${n2(min.dep)} м на ${o.pk(min.s)}.` : 'Глубина заложения не посчитана: рядом с трассой нет отметок земли (точек рельефа).']);
+  if (bad) rows.push([`Без проектной отметки — точек: ${bad} (карточка линии → «Построения» → «Продольный профиль» → «Проектные отметки»).`]);
+  if (M.cut) rows.push([`В ведомость вошли первые ${M.pts.length} точек, ещё ${M.cut} — нет: разделите трассу.`]);
+  return rows;
+}
+function toDepthSheet(line) {                                           // ведомость линии текстом CSV; null — отметок трубы нет
+  const I = profInputs(line), M = profModel(I), C = chainLine(line), sp = LINES[line.type] || {};
+  const rows = depthSheetRows(M, { kind: I.hKind, d: I.d || 0, name: `L${line.no || ''} ${sp.name || 'сеть'}${netCaption(line) ? ' (' + netCaption(line) + ')' : ''}${I.hdd ? ', переход ГНБ' : ''}`, pk: q => pkLabel(q, I.pk0s / PICKET_STEP_M, I.dir, C.fmt) });
+  return rows ? sheetJoin(rows) : null;
+}
 function profForm(line) {                                               // карточка линии → «Построения» → «Продольный профиль»
   if ((LINES[line.type] || {}).closed || line.latlngs.length < 2) { toast('Профиль строится по открытой линии сети'); return; }
   let M; try { M = profModel(profInputs(line)); } catch (e) { toast('Профиль не собран: ' + ((e && e.message) || e)); return; }
@@ -12424,10 +12454,13 @@ function profForm(line) {                                               // ка�
     <div class="meas-verdict ${ok ? 'ok' : 'mid'}"><div>${hdd ? `<b>Схема ГНБ</b> (СП 341, п. 11.4): план, профиль верха, оси и низа трубы, сечения на концах. ${M.stepBad.length ? `Шаг точек больше нормы на <b>${M.stepBad.length}</b> уч. ` : ''}${M.warn ? '<b>' + esc(M.warn) + '</b> ' : ''}` : ''}Длина ${esc(mText(M.len, 2))} м. Фактических отметок сети: <b>${M.n.fact}</b>${kind ? ' (' + esc(kind) + ')' : ' — <b>не указано, что это</b> (Изменить → «Отметки вершин — это»)'}; проектных: <b>${M.n.pd}</b>; земля найдена в <b>${M.n.ground}</b> из ${M.pts.length} точек; колодцев на трассе: ${M.wells.length}; пересечений с сетями: ${M.cross.length}.</div></div>
     <div class="row2" style="display:flex;gap:8px;margin-top:8px"><label style="flex:1">Масштаб по горизонтали<select id="profH">${hsOpt}</select></label><label style="flex:1">По вертикали<select id="profV">${vsOpt}</select></label></div>
     <div class="hint">ГОСТ 21.704: гор. 1:200–1:5000, верт. 1:100–1:500; теплосеть — верт. 1:50 или 1:100. Для исполнительной — как в проекте. Земля — по точкам рельефа рядом с трассой.</div>
-    <div class="acts"><button class="btn" id="profHdd">${hdd ? 'Обычный профиль' : 'Это переход ГНБ'}</button><button class="btn" id="profPd">Проектные отметки</button><button class="btn" id="profDxf"${ok ? '' : ' disabled'}>DXF</button><button class="btn primary" id="profPdf"${ok ? '' : ' disabled'}>PDF</button></div></div>`);
+    <div class="acts"><button class="btn" id="profHdd">${hdd ? 'Обычный профиль' : 'Это переход ГНБ'}</button><button class="btn" id="profPd">Проектные отметки</button><button class="btn" id="profVed"${ok ? '' : ' disabled'}>Ведомость</button><button class="btn" id="profDxf"${ok ? '' : ' disabled'}>DXF</button><button class="btn primary" id="profPdf"${ok ? '' : ' disabled'}>PDF</button></div></div>`);
   const keep = () => { setPref('profH', +$('profH').value); setPref('profV', +$('profV').value); };
   $('profHdd').onclick = () => { keep(); const a = { ...(line.attr || {}) }; if (hdd) delete a.hdd; else a.hdd = true; line.attr = a; save(); toast(hdd ? 'Обычный продольный профиль' : 'Схема ГНБ: ось трубы — по отметкам вершин или «земля минус глубина по прибору»; диаметр — из карточки сети'); profForm(line); };
   $('profPd').onclick = () => { keep(); profDesignSheet(line); };
+  $('profVed').onclick = () => { keep(); let v; try { v = toDepthSheet(line); } catch (e) { toast('Ведомость не собрана: ' + ((e && e.message) || e)); return; }
+    if (!v) { toast('Ведомость пустая: отметки вершин сняты по земле или отметок трубы нет'); return; }
+    download(`vedomost_zalozheniya_L${line.no || ''}_${today()}.csv`, v, 'text/csv;charset=utf-8'); toast('Ведомость отметок заложения — CSV для Excel: пикет, проект, факт, отклонение, земля, глубина'); };
   $('profDxf').onclick = () => { keep(); profExport(line, 'dxf'); };
   $('profPdf').onclick = () => { keep(); profExport(line, 'pdf'); };
 }
@@ -12701,6 +12734,7 @@ async function kitExport() {
     const profLines = data.lines.filter(l => isNetLine(l) && !(LINES[l.type] || {}).closed && Array.isArray(l.latlngs) && l.latlngs.length >= 2 && ((Array.isArray(l.pd) && l.pd.length) || (l.attr || {}).hdd));
     for (const l of profLines.slice(0, KIT_PROF_MAX)) try { toast(`Профиль L${l.no || ''}…`); const p = await profPdfData(l);
       if (p) add(`04_${p.hdd ? 'gnb' : 'profil'}_L${String(l.no || '').replace(/[^\wА-Яа-яЁё-]+/g, '_')}_${day}.pdf`, p.data, `${p.hdd ? 'исполнительная схема перехода ГНБ' : 'продольный профиль'} L${l.no || ''}, PDF (${p.pages} стр.)`); else missing.push(`профиль L${l.no || ''}: нет отметок`);
+      if (p) { const v = toDepthSheet(l); if (v) add(`04_vedomost_zalozheniya_L${String(l.no || '').replace(/[^\wА-Яа-яЁё-]+/g, '_')}_${day}.csv`, enc.encode(v), `ведомость отметок заложения L${l.no || ''} (CSV для Excel)`); }
       if (p && p.cut) missing.push(`профиль L${l.no || ''}: вошли не все точки, ещё ${p.cut} — нет (разделите трассу)`); if (p && p.stepBad) missing.push(`схема ГНБ L${l.no || ''}: шаг точек больше нормы на ${p.stepBad} уч.`); } catch (e) { missing.push(`профиль L${l.no || ''}: ` + ((e && e.message) || e)); }
     if (profLines.length > KIT_PROF_MAX) missing.push(`профили: вошли первые ${KIT_PROF_MAX} из ${profLines.length}`);
     if (!profLines.length) missing.push('продольные профили: ни у одной сети нет проектных отметок и отметки «переход ГНБ»');
@@ -13221,9 +13255,9 @@ function toCtrlSheet() {
 }
 // ведомость для Excel: паспорт объекта строками над таблицей
 const sheetJoin = rows => csvJoin([...passportLines().map(l => [l]), [], ...rows]);
-// \u0432\u0435\u0434\u043e\u043c\u043e\u0441\u0442\u0438 \u2014 \u0434\u043b\u044f \u0440\u0443\u0441\u0441\u043a\u043e\u0433\u043e Excel: \u0440\u0430\u0437\u0434\u0435\u043b\u0438\u0442\u0435\u043b\u044c \u00ab;\u00bb, \u0434\u0440\u043e\u0431\u043d\u0430\u044f \u0447\u0430\u0441\u0442\u044c \u0447\u0435\u0440\u0435\u0437 \u0437\u0430\u043f\u044f\u0442\u0443\u044e (\u0441 \u0442\u043e\u0447\u043a\u043e\u0439 Excel \u0441\u0447\u0438\u0442\u0430\u0435\u0442 \u0447\u0438\u0441\u043b\u043e \u0442\u0435\u043a\u0441\u0442\u043e\u043c \u0438\u043b\u0438 \u0434\u0430\u0442\u043e\u0439)
+// ведомости — для русского Excel: разделитель «;», дробная часть через запятую (с точкой Excel считает число текстом или датой)
 const xlsNum = v => { const s = String(v == null ? '' : v); return /^-?\d+\.\d+$/.test(s) ? s.replace('.', ',') : s; };
-const csvSafe = t => /^[=+@\t\r]/.test(t) || /^-(?![\d.,])/.test(t) ? "'" + t : t;   // \u0444\u043e\u0440\u043c\u0443\u043b\u0430 \u0438\u0437 \u0447\u0443\u0436\u043e\u0433\u043e DXF/KML \u0432 \u0438\u043c\u0435\u043d\u0438 \u0442\u043e\u0447\u043a\u0438 \u2014 \u0442\u0435\u043a\u0441\u0442\u043e\u043c, \u0430 \u043d\u0435 \u043a\u043e\u043c\u0430\u043d\u0434\u043e\u0439 Excel
+const csvSafe = t => /^[=+@\t\r]/.test(t) || /^-(?![\d.,])/.test(t) ? "'" + t : t;   // формула из чужого DXF/KML в имени точки — текстом, а не командой Excel
 const csvJoin = (rows, textCols) => '\ufeff' + rows.map(r => r.map((v, i) => `"${(typeof csvSafe === 'function' ? csvSafe : t => t)(textCols && textCols.has(i) ? String(v == null ? '' : v) : xlsNum(v)).replace(/"/g, '""')}"`).join(';')).join('\r\n');
 // Ведомость колодцев: номер, координаты, отметки люка и лотков, глубина, колодец
 function toWellsSheet() {
