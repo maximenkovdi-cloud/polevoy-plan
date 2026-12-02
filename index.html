@@ -2053,7 +2053,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 143;
+const APP_BUILD = 144;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -9916,6 +9916,7 @@ $('btnMenu').onclick = () => openList('Меню', [
   { header: 'Объект' },
   { id: 'project', icon: '▣', text: 'Объект: ' + (objectName() || ((projectList().find(p => p.id === projectId) || {}).name) || 'без названия') + ' — сменить, новый' },
   { id: 'passport', icon: '✎', text: objectName() ? 'Паспорт объекта (в выгрузки)' : 'Паспорт объекта: заполнить' },
+  { id: 'isch', icon: '▤', text: isTitle(meta()) ? 'Вид листа: ' + String(meta().isKind).trim() + ' — изменить' : 'Исполнительная схема: вид листа, подписи, допуски' },
   { id: 'check', icon: '✓', text: 'Проверка перед сдачей' },
   { id: 'sums', icon: 'Σ', text: 'Длина и площадь выделенных: касайтесь линий и контуров' },
   { id: 'linepts', icon: '⋯', text: 'Линия по снятым точкам (по номерам: 12, 13, 15–18)' },
@@ -10045,6 +10046,7 @@ const MENU = {
   cad: () => cadSheet(),
   project: () => projectsMenu(),
   passport: () => passportForm(),
+  isch: () => isForm(),
   check: () => checkSheet(),
   sums: () => sumStart(),
   dxfprof: () => codesMenu(),
@@ -10278,9 +10280,9 @@ function printForm() {
     { key: 'size', label: 'Лист', type: 'select', value: pref('printSize', 'A4'), options: [['A4', 'А4'], ['A3', 'А3']], half: true },
     { key: 'orient', label: 'Как лежит', type: 'select', value: pref('printOrient', 'land'), options: [['land', 'альбомно'], ['port', 'книжно']], half: true },
     { key: 'legend', label: 'Легенда (условные знаки на листе)', type: 'select', value: pref('printLegend', 1), options: [[1, 'есть'], [0, 'нет']], half: true },
-    { key: 'title', label: 'Название в штампе', value: pref('printTitle', 'Топографический план'), half: true, hint: `На лист попадает то, что вокруг середины экрана, в масштабе 1:${planScale}. Подвиньте карту, чтобы объект был в середине.` }
+    { key: 'title', label: 'Название в штампе', value: (typeof isTitle === 'function' && isTitle(meta())) || pref('printTitle', 'Топографический план'), half: true, hint: `На лист попадает то, что вокруг середины экрана, в масштабе 1:${planScale}. Подвиньте карту, чтобы объект был в середине.` }
   ], v => {
-    setPref('printSize', v.size); setPref('printOrient', v.orient); setPref('printLegend', +v.legend); setPref('printTitle', v.title || 'Топографический план');
+    setPref('printSize', v.size); setPref('printOrient', v.orient); setPref('printLegend', +v.legend); if (!(typeof isTitle === 'function' && isTitle(meta()))) setPref('printTitle', v.title || 'Топографический план');
     printPlan({ size: v.size, portrait: v.orient === 'port', legend: +v.legend === 1, title: v.title || 'Топографический план' });
   }, 'Сделать PDF');
 }
@@ -10893,7 +10895,19 @@ function dxfLegend(ent, useLayer, box, legP, legL, blkCopy) {
   dxfBoxes.push({ x0: xs, y0: ymin - rowH / 2, x1: x0 + colW, y1: top + 4 * km });   // лист — с легендой
 }
 function dxfFrame(box, ent, useLayer) {
-  const m = meta(), cust = String(m.customer || '').trim(), g27 = cust ? FR.g27H : 0, nh = FR.noteH + g27;   // графа 27 «заказчик» — только если он указан (ГОСТ Р 21.101-2026: «при необходимости»)
+  const m = meta(), cust = String(m.customer || '').trim(), g27 = cust ? FR.g27H : 0, isT = typeof isTitle === 'function' ? isTitle(m) : null;
+  const day = new Date().toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: '2-digit' });
+  // над штампом — сведения о съёмке: система координат и высот, приёмник, поверка, поправки; у исполнительной схемы — ещё допуски и надпись об отклонениях
+  const notes = [`Система координат — ${planeName()}.`, `Система высот — ${heightsText()}.`,
+    [m.receiver ? 'Приёмник ' + m.receiver + (m.serial ? ', зав. № ' + m.serial : '') : '', m.verif ? 'поверка ' + m.verif : '', m.ntrip ? 'поправки: ' + m.ntrip : ''].filter(Boolean).join('; '),
+    antH ? `Высота антенны ${mText(antH, 3)} м.` : '', `Съёмка выполнена ${day}.`, ...(isT ? isNoteLines(m) : [])].filter(Boolean).map((t, i) => `${i + 1}. ${t}`);   // нумерованные примечания; служебное (сборка) — не на листе
+  const NOTE_H = 2.5, NOTE_STEP = 3.9, NOTE_MAX = isT ? 40 : 5, NOTE_IN = 1, per = Math.floor((FR.stampW - 2 * NOTE_IN) / (NOTE_H * DXF_CHAR_W));   // переносим по словам, а не обрезаем: «без привязки к реперу» терять нельзя
+  const lines = notes.flatMap(t => t.split(' ').reduce((acc, w) => { const last = acc[acc.length - 1]; if (last != null && (last + ' ' + w).length <= per) acc[acc.length - 1] = last + ' ' + w; else acc.push(w); return acc; }, []));
+  if (lines.length > NOTE_MAX) { lines.length = NOTE_MAX; lines[NOTE_MAX - 1] = lines[NOTE_MAX - 1].slice(0, per - 1) + '…'; }   // топоплан: больше 5 строк не помещается над штампом
+  const noteBand = isT ? Math.max(FR.noteH, 7 + (lines.length - 1) * NOTE_STEP) : FR.noteH;   // топоплан — полоса прежней высоты
+  const sg = isT ? isSigners(m) : [], SG_HEAD = 5, SG_ROW = 7, sgH = sg.length ? SG_HEAD + sg.length * SG_ROW + 3 : 0;   // подписи участников (344/пр, п. 3)
+  const CHK_W = 70, CHK_H = 30, chkH = isT ? CHK_H + 3 : 0;            // место под штамп проверки — справа (ГОСТ Р 51872-2024, п. 7.4)
+  const nh = g27 + noteBand + sgH + chkH;   // графа 27 «заказчик» — только если он указан (ГОСТ Р 21.101-2026: «при необходимости»)
   const sh = dxfSheet(box, nh), k = DXF_M_PER_MM;
   if (sh.W > SHEET_MAX_MM || sh.H > SHEET_MAX_MM) return null;          // план в километры шириной — лист не нужен (скорее всего, сбойная точка)
   // лист: план — по центру области над штампом
@@ -10941,30 +10955,37 @@ function dxfFrame(box, ent, useLayer) {
   thick(ls, X(135), Y(0), X(135), Y(30)); line(ls, X(135), Y(25), X(185), Y(25));
   thick(ls, X(150), Y(15), X(150), Y(30)); thick(ls, X(165), Y(15), X(165), Y(30));
   [['Изм.', 0], ['Кол.уч', 10], ['Лист', 20], ['№ док.', 30], ['Подп.', 40], ['Дата', 55]].forEach(([t, v]) => text(ls, X(v + 0.6), Y(31.2), 1.8, t));
-  const day = new Date().toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: '2-digit' });
   [['Разраб.', m.performer, day], ['Проверил', '', ''], ['', '', ''], ['', '', ''], ['Н. контр.', '', ''], ['', '', '']].forEach(([role, who, d], i) => {
     const yy = Y(25 - i * 5 + 1.2); text(ls, X(0.6), yy, 1.8, role, 19); text(ls, X(20.6), yy, 1.8, who, 19); if (d) { const [dx, dy] = P(X(55.5), yy); ent(0, 'TEXT', 8, ls, 10, dx, 20, dy, 30, 0, 40, f3(1.8 * k), 1, d, 41, 0.85, 7, DXF_STYLE); } });   // дата — 1,8 мм (ГОСТ 2.304), сжата до 0,85, чтобы «дд.мм.гг» влезла в 10 мм   // «Н. контр.» для изысканий можно не заполнять
   text(ls, X(67), Y(47.5), 5, m.cipher || '', 116);                     // графа 1 — обозначение (шифр)
   text(ls, X(67), Y(36.5), 3.5, m.object || '', 116);                     // графа 2 — объект; графа 3 (здание) — пустая
-  text(ls, X(67), Y(8.5), 3.5, 'Топографический план', 66);                // графа 4 — наименование изображения
+  { const t4 = isT || 'Топографический план', w4 = Math.floor(66 / (3.5 * DXF_CHAR_W));   // графа 4 — наименование изображения; длинное — в две строки мельче
+    if (t4.length <= w4) text(ls, X(67), Y(8.5), 3.5, t4, 66);
+    else { const p2 = Math.floor(66 / (2.5 * DXF_CHAR_W)), cut = t4.lastIndexOf(' ', p2); const a = cut > 0 ? t4.slice(0, cut) : t4.slice(0, p2), b = t4.slice(a.length).trim(); text(ls, X(67), Y(11.8), 2.5, a, 66); text(ls, X(67), Y(8.4), 2.5, b, 66); } }
   text(ls, X(67), Y(2.8), 3.5, 'Масштаб 1:' + planScale, 66);
   text(ls, X(137), Y(-4), 2.5, sh.name === 'нестандартный' ? `Формат ${sh.W}×${sh.H}` : `Формат ${sh.name}`, 47);   // графа 26 — под рамкой
   [['Стадия', 135], ['Лист', 150], ['Листов', 165]].forEach(([t, v]) => text(ls, X(v + 0.8), Y(26.2), 1.8, t));
-  text(ls, X(140.5), Y(18.7), 2.5, 'И'); text(ls, X(174), Y(18.7), 2.5, '1');   // «И» — изыскания; графа 7 «Лист» на документе из одного листа не заполняется (ГОСТ Р 21.101-2026), «Листов» — 1
+  text(ls, X(140.5), Y(18.7), 2.5, isT ? String(m.isStage || '').trim() : 'И', 13); text(ls, X(174), Y(18.7), 2.5, '1');   // «И» — изыскания; графа 7 «Лист» на документе из одного листа не заполняется (ГОСТ Р 21.101-2026), «Листов» — 1
   text(ls, X(137), Y(8), 2.5, m.contractor || '', 47); text(ls, X(137), Y(3), 1.8, m.sro || '', 47);   // графа 9 — организация
   if (g27) {                                                             // графа 27 — краткое наименование заказчика, штриховой рамкой над штампом справа
     const dash = (ax, ay, bx, by) => { const L0 = Math.hypot(bx - ax, by - ay); for (let s = 0; s < L0; s += 4.5) { const e = Math.min(s + 3, L0); line(ls, ax + (bx - ax) * s / L0, ay + (by - ay) * s / L0, ax + (bx - ax) * e / L0, ay + (by - ay) * e / L0); } };
     dash(X(65), Y(55 + g27), X(185), Y(55 + g27)); dash(X(65), Y(55), X(65), Y(55 + g27));
     text(ls, X(67), Y(58.2), 3.5, cust, 116);
   }
-  // над штампом — сведения о съёмке: система координат и высот, приёмник, поверка, поправки
-  const notes = [`Система координат — ${planeName()}.`, `Система высот — ${heightsText()}.`,
-    [m.receiver ? 'Приёмник ' + m.receiver + (m.serial ? ', зав. № ' + m.serial : '') : '', m.verif ? 'поверка ' + m.verif : '', m.ntrip ? 'поправки: ' + m.ntrip : ''].filter(Boolean).join('; '),
-    antH ? `Высота антенны ${mText(antH, 3)} м.` : '', `Съёмка выполнена ${day}.`].filter(Boolean).map((t, i) => `${i + 1}. ${t}`);   // нумерованные примечания; служебное (сборка) — не на листе
-  const NOTE_H = 2.5, NOTE_STEP = 3.9, NOTE_MAX = 5, NOTE_IN = 1, per = Math.floor((FR.stampW - 2 * NOTE_IN) / (NOTE_H * DXF_CHAR_W));   // переносим по словам, а не обрезаем: «без привязки к реперу» терять нельзя
-  const lines = notes.flatMap(t => t.split(' ').reduce((acc, w) => { const last = acc[acc.length - 1]; if (last != null && (last + ' ' + w).length <= per) acc[acc.length - 1] = last + ' ' + w; else acc.push(w); return acc; }, []));
-  if (lines.length > NOTE_MAX) { lines.length = NOTE_MAX; lines[NOTE_MAX - 1] = lines[NOTE_MAX - 1].slice(0, per - 1) + '…'; }   // больше 5 строк не помещается над штампом
   lines.forEach((t, i) => text(ls, X(NOTE_IN), Y(55 + g27 + 3 + (lines.length - 1 - i) * NOTE_STEP), NOTE_H, t, FR.stampW));
+  if (sg.length) {                                                      // таблица подписей: участник | должность, ФИО | подпись | дата
+    const y0 = 55 + g27 + noteBand, cols = [0, 70, 135, 165, 185], top = y0 + SG_HEAD + sg.length * SG_ROW;
+    rect(ls, X(0), Y(y0), X(185), Y(top));
+    for (const c of cols.slice(1, -1)) line(ls, X(c), Y(y0), X(c), Y(top));
+    for (let i = 0; i < sg.length; i++) line(ls, X(0), Y(y0 + (i + 1) * SG_ROW), X(185), Y(y0 + (i + 1) * SG_ROW));
+    [['Участник', 0], ['Должность, фамилия, инициалы', 70], ['Подпись', 135], ['Дата', 165]].forEach(([t, c]) => text(ls, X(c + 1), Y(top - SG_HEAD + 1.4), 1.8, t, 60));
+    sg.forEach(([role, who], i) => { const yy = Y(y0 + (sg.length - 1 - i) * SG_ROW + 2.4); text(ls, X(1), yy, 1.8, role, 68); text(ls, X(71), yy, 1.8, who, 63); });
+  }
+  if (isT) {                                                            // место под штамп проверки — над подписями, справа
+    const y0 = 55 + g27 + noteBand + sgH;
+    rect(ls, X(185 - CHK_W), Y(y0), X(185), Y(y0 + CHK_H));
+    text(ls, X(185 - CHK_W + 1.5), Y(y0 + CHK_H - 4), 1.8, 'Место для штампа проверки', CHK_W - 3);
+  }
   // общая граница чертежа — по листу
   box.splice(0, 4, x0, y0, x0 + sh.W * k, y0 + sh.H * k);
   return sh;
@@ -11372,6 +11393,54 @@ function passportForm(onDone, title) {
   });
 }
 
+// Исполнительная схема (v6): вид документа в штампе, надписи об отклонениях, подписи участников, примечание с допусками. Вид не выбран — лист как раньше
+const IS_KINDS = [['', 'Топографический план (как раньше)'], ['Исполнительная схема', 'Исполнительная схема'], ['Исполнительная геодезическая схема', 'Исполнительная геодезическая схема'], ['Исполнительный чертёж', 'Исполнительный чертёж']];
+const IS_TOLS = {   // выписка допусков в примечание (База знаний, разд. 06 и 20); перед сдачей сверить с проектом — там допуски могут быть жёстче
+  net: ['Предельная погрешность определения осей трасс сетей в реальном времени (ГНСС) — 50 мм (СП 126.13330.2017, п. 10.8).'],
+  grav: ['Отметки лотков труб определены техническим нивелированием до засыпки (СП 126.13330.2017, п. 10.13–10.14).', 'Допустимые отклонения: отметки лотков ±5 мм (СП 129.13330.2019, п. 6.1.6); уклон дна траншеи ±0,0005 (СП 45.13330.2017, табл. 6.3, п. 7).'],
+  press: ['Допустимые отклонения: ось в плане ±100 мм, отметки верха труб ±30 мм (СП 129.13330.2019, п. 6.1.6).'],
+  hdd: ['Плановое положение определено по выносу оси на поверхность излучателем-зондом; высотное — локационной системой ГНБ, погрешность не более 5 % (СП 341.1325800.2017, п. 11.4.2).', 'Протокол бурения прилагается (СП 126.13330.2017, п. 10.15).'],
+  pit: ['Допустимые отклонения отметок дна котлована при окончательной разработке — ±5 см (СП 45.13330.2017, табл. 6.3, п. 5).'],
+  piles: ['Допустимые отклонения свай в плане (СП 45.13330.2017, табл. 12.1, п. 4; d — диаметр или сторона сваи): однорядное расположение — поперёк ряда ±0,2d, вдоль ряда ±0,3d; одиночные сваи — ±5 см.', 'Отметки голов свай (там же, п. 7): монолитный ростверк ±3 см, сборный ростверк ±1 см.']
+};
+const IS_TOL_OPTS = [['', 'не писать'], ['net', 'сети: оси трасс по ГНСС (СП 126)'], ['grav', 'самотёчная канализация, водосток'], ['press', 'напорный водопровод, напорная канализация'], ['hdd', 'прокладка ГНБ'], ['pit', 'котлован'], ['piles', 'свайное поле']];
+const IS_DEV_OPTS = [['', 'не писать'], ['none', 'отклонений нет'], ['tol', 'отклонения в допуске'], ['agreed', 'отклонения согласованы с проектировщиком']];
+const IS_SIGNERS = [['pDev', 'Застройщик (технический заказчик)'], ['pBuild', 'Лицо, осуществляющее строительство'], ['pDesign', 'Лицо, осуществляющее подготовку ПД'], ['pOper', 'Эксплуатирующая организация']];
+const IS_T4_MAX = 74;                                                   // графа 4: две строки по 37 знаков 2,5 мм — длиннее обрежется
+const IS_STEP_M = 50;                                                   // точки на прямых участках сети — не реже чем через 50 м (ГОСТ Р 51872-2024, Г.1.1; СП 126, п. 10.4)
+const isTitle = m => m && typeof m.isKind === 'string' && m.isKind.trim() ? (m.isKind.trim() + ' ' + String(m.isName || '').trim()).trim() : null;   // null — вид не выбран: лист как раньше; не строка (чужая копия плана) — тоже
+const isDot = t => /[.!?…]$/.test(t) ? t : t + '.';
+function isNoteLines(m) {
+  const tol = typeof m.isTol === 'string' && Object.prototype.hasOwnProperty.call(IS_TOLS, m.isTol) ? m.isTol : '', who = String(m.isDevWho || '').trim(), base = String(m.isBase || '').trim(), extra = String(m.isTolX || '').trim();
+  const dev = m.isDev === 'none' ? 'Отклонения от проекта по геометрическим параметрам отсутствуют.'
+    : m.isDev === 'tol' ? 'Отклонения от проекта не превышают допустимых' + (tol ? ' (см. выше).' : '.')
+    : m.isDev === 'agreed' ? isDot('Отклонения от проекта согласованы' + (who ? ': ' + who : '')) : '';
+  return ['Координаты и отметки — в метрах; отклонения — в миллиметрах со знаком.', base ? isDot('Разбивочная основа: ' + base) : '', ...(tol ? IS_TOLS[tol] : []), extra ? isDot(extra) : '', dev].filter(Boolean);
+}
+function isSigners(m) {                                                 // строки блока подписей: заполненные; ничего не вписано — три обязательные пустые
+  const rows = IS_SIGNERS.filter(([k]) => String(m[k] || '').trim()).map(([k, role]) => [role, String(m[k]).trim()]);
+  return rows.length ? rows : IS_SIGNERS.slice(0, 3).map(([, role]) => [role, '']);
+}
+function isForm() {
+  const m = meta(), val = k => m[k] || '';
+  openForm('Исполнительная схема', [
+    { key: 'isKind', label: 'Вид документа в штампе', type: 'select', value: val('isKind'), options: IS_KINDS, hint: 'Пока вид не выбран, лист DXF — как раньше: «Топографический план», стадия «И», без подписей участников. В PDF пока меняется только название в штампе.' },
+    { key: 'isName', label: 'Что изображено (после вида документа)', value: val('isName'), placeholder: 'например: сети водопровода В1 по ул. Ленина' },
+    { key: 'isStage', label: 'Стадия (графа 6)', value: val('isStage'), placeholder: 'пусто', half: true },
+    { key: 'isBase', label: 'Разбивочная основа', value: val('isBase'), placeholder: 'пункты ГРО, реперы, акт № …', half: true },
+    { key: 'isTol', label: 'Допуски в примечании', type: 'select', value: val('isTol'), options: IS_TOL_OPTS, hint: 'Выписка из норм. Сверьте с проектом: в рабочей документации допуски бывают жёстче.' },
+    { key: 'isTolX', label: 'Своё к примечанию (допуск из проекта и т. п.)', value: val('isTolX'), placeholder: 'необязательно' },
+    { key: 'isDev', label: 'Надпись об отклонениях', type: 'select', value: val('isDev'), options: IS_DEV_OPTS },
+    { key: 'isDevWho', label: 'Согласовано: кем, письмо № и дата', value: val('isDevWho'), placeholder: 'ООО «Проект», письмо № 12 от 01.12.2026' },
+    ...IS_SIGNERS.map(([k, role]) => ({ key: k, label: role, value: val(k), placeholder: 'должность, фамилия, инициалы' }))
+  ], v => {
+    if (v.isDev === 'agreed' && !v.isDevWho) { toast('Для согласованных отклонений впишите, кем согласовано: организация, письмо № и дата'); return false; }
+    data.meta = { ...m, ...v }; save(); syncProject();
+    const t = isTitle(data.meta);
+    toast(!t ? 'Лист DXF — как раньше: топографический план' : t.length > IS_T4_MAX ? 'Название длинное — в штампе обрежется: сократите «Что изображено»' : 'Лист DXF: «' + t + '», с подписями участников');
+  });
+}
+
 /* Объекты: активный план — запись «current» в базе; остальные — записи «p:<id>». Список — pref 'projects' */
 let projectId = pref('project', null);
 function projectList() {
@@ -11504,6 +11573,11 @@ function checkPlan() {
   const dangling = netPts.filter(({ l, v }) => !(LINES[l.type] || {}).closed && [v[0], v[v.length - 1]].some(c =>
     !anchors.some(a => near(c, a)) && !netPts.some(o => o.l !== l && o.v.some((a, i) => i && onSeg(c, o.v[i - 1], a))))).map(x => ln(x.l));
   add('warn', 'Висящие концы сетей', dangling, 'Конец сети должен приходить в колодец, опору, ввод или на другую сеть');
+  if (typeof isTitle === 'function' && isTitle(meta())) {             // исполнительная схема: створные точки, надпись об отклонениях, подписи
+    add('warn', `Сети: между точками больше ${IS_STEP_M} м`, netPts.filter(({ l, v }) => (((LINES[l.type] || {}).closed && v.length > 2) ? v.concat([v[0]]) : v).some((c, i, w) => i && Math.hypot(c.x - w[i - 1].x, c.y - w[i - 1].y) > IS_STEP_M)).map(x => ln(x.l)), `ГОСТ Р 51872-2024, Г.1.1: на прямых — не реже чем через ${IS_STEP_M} м (на незастроенной территории допустимо 100 м). Доснимите точки на створе`);
+    add('warn', 'Исполнительная схема: не выбрана надпись об отклонениях', !meta().isDev, 'Меню → «Исполнительная схема» → «Надпись об отклонениях»');
+    add('info', 'Исполнительная схема: участники не вписаны — на листе пустые строки подписей', !IS_SIGNERS.some(([k]) => String(meta()[k] || '').trim()), 'Меню → «Исполнительная схема»');
+  }
   add('info', 'Нет ни одного контрольного измерения', P.length >= 20 && !P.some(p => p.ctrl && p.ctrl.length), 'Карточка точки → «✓ Контроль» на 5–10 % точек');
   { const cl = closePairs(P, CLOSE_PT_M); add('warn', `Точки ближе ${cmText(CLOSE_PT_M)} друг к другу — сняты дважды?`, [...new Set(cl.flat())].map(pt), 'Одну из пары удалите или объедините; если это разные предметы — всё верно'); }
   add('info', `Подписи точек не помещаются на листе 1:${planScale} — лягут друг на друга`, lblClashes(P).map(pt), 'В DXF раздвиньте подписи вручную или уберите лишние; на экране — «Подписи: все»');
