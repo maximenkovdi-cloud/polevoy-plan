@@ -2053,7 +2053,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 158;
+const APP_BUILD = 159;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -4656,12 +4656,14 @@ function netFields(line, spec) {
     { key: 'tDev', label: 'Трассоискатель (модель, зав. №)', value: a.tMethod ? a.tDev || '' : pref('tracerDev', ''), placeholder: 'например RD8100, № 12345',
       hint: 'Глубину по прибору у каждой вершины — карточка сети → «Вершины». Из них — протокол трассоискателя.' });
   if (pipe) f.push({ key: 'sleeve', label: 'В футляре', type: 'select', value: a.sleeve ? 1 : 0, options: [[0, 'нет'], [1, 'да — штриховые линии по бокам']], half: true },
-    { key: 'sleeveD', label: 'Футляр (материал, Ø)', value: a.sleeveD, placeholder: 'ст. 325', half: true });
+    { key: 'sleeveD', label: 'Футляр (материал, Ø)', value: a.sleeveD, placeholder: 'ст. 325', half: true },
+    { key: 'insul', label: 'Тип изоляции', value: a.insul || '', placeholder: 'усиленная, ВУС', half: true, hint: 'Попадает в строку профиля «Обозначение трубы и тип изоляции».' },
+    { key: 'bed', label: 'Основание', value: a.bed || '', placeholder: 'песчаное 10 см', half: true, hint: 'Строка профиля «Основание».' });
   return f;
 }
 function readNetFields(v, a) {
   const next = { ...a };
-  for (const k of ['mat', 'mark', 'volt', 'owner', 'sleeveD', 'hKind', 'tMethod', 'tDev']) if (k in v) next[k] = v[k];
+  for (const k of ['mat', 'mark', 'volt', 'owner', 'sleeveD', 'hKind', 'tMethod', 'tDev', 'insul', 'bed']) if (k in v) next[k] = v[k];
   if ('trench' in v) { next.trench = v.trench === '1'; next.trenchAt = next.trench ? a.trenchAt || today() : ''; }
   for (const k of ['d', 'depth', 'year', 'tFreq']) if (k in v) { const n = v[k] === '' ? '' : parseNum(v[k]); if (n !== '' && !isFinite(n)) return null; next[k] = n; }
   if ('sleeve' in v) next.sleeve = v.sleeve === '1';
@@ -10029,7 +10031,7 @@ function settingsMenu() {
     { id: 'dxfpf', icon: '↗', text: 'В DXF — проект ↔ факт: отклонения точек «Разбивки» (у исполнительной схемы)', on: pref('dxfPf', true), check: true },
     { id: 'dxfcatalog', icon: '№', text: 'В DXF — каталог координат на листе (у исполнительной схемы)', on: pref('dxfCatalog', true), check: true },
     { id: 'dxfoz', icon: '┆', text: 'В DXF — охранные зоны сетей пунктиром (у исполнительной схемы)', on: pref('dxfOz', true), check: true },
-    { id: 'pdfvector', icon: '✒', text: 'PDF листа — векторный, чертёжным шрифтом (выключено — картинкой, как раньше)', on: pref('pdfVector', true), check: true },
+    { id: 'pdfvector', icon: '✒', text: 'PDF листа — векторный, чертёжным шрифтом: линии чёткие, «ё» печатается как «е». Выключено — прежний PDF картинкой', on: pref('pdfVector', true), check: true },
     { id: 'kmpk', icon: '⌖', text: 'Километраж писать «км 1038 ПК 3+45» (как в формах ВСН 012-88); выключено — «км 1038+345»', on: pref('kmPk', false), check: true },
     { id: 'dxflegend', icon: '☷', text: 'В DXF — легенда: условные обозначения знаков плана (при рамке листа)', on: pref('dxfLegend', true), check: true },
     { id: 'dxfprof', icon: '⌁', text: 'Профиль заказчика для DXF: блоки, слои, цвета (и коды знаков) →' },
@@ -12162,7 +12164,8 @@ function profLayout(M, o) {                                             // o: {h
         L(x, yb, x, yb + 1.2, 'ПРОФИЛЬ_СЕТКА'); }
     }
     for (const [key, txt] of [['pipe', o.pipe], ['base', o.base]].filter(([k]) => rowY[k])) { const [yb, yt] = rowY[key], t = String(txt || '').trim() || '—', xm = (sx0 + xEnd) / 2;
-      if (t.length * PROF_TXT_MM * DXF_CHAR_W <= xEnd - sx0 - 2) T(xm, (yb + yt) / 2, t, 'ПРОФИЛЬ_ТЕКСТ', PROF_TXT_MM, 0, 1); }
+      const fit = Math.floor((xEnd - sx0 - 2) / (PROF_TXT_MM * DXF_CHAR_W)), t2 = t.length <= fit ? t : fit >= 4 ? t.slice(0, fit - 1).trimEnd() + '…' : '';
+      if (t2) T(xm, (yb + yt) / 2, t2, 'ПРОФИЛЬ_ТЕКСТ', PROF_TXT_MM, 0, 1); }
     // расстояния между соседними точками — по середине, если влезает
     { const [yb, yt] = rowY.dist; for (let i = 0; i < pts.length; i++) { const x = X(pts[i].s); L(x, yb, x, yt, 'ПРОФИЛЬ_СЕТКА');
         if (!i) continue; const d = pts[i].s - pts[i - 1].s, t = planNum(d, 2), x0 = X(pts[i - 1].s); if (t.length * PROF_TXT_MM * DXF_CHAR_W + 1 <= x - x0) T((x0 + x) / 2, (yb + yt) / 2, t, 'ПРОФИЛЬ_ТЕКСТ', PROF_TXT_MM, 0, 1); } }
@@ -12375,7 +12378,7 @@ function profOpts(line, I) {
   const sp = LINES[line.type] || {}, cap = typeof netCaption === 'function' ? netCaption(line) : '';
   const fmtPk = chainLine(line).fmt;
   return { km: fmtPk === 'km', kmPk: !!pref('kmPk', false), pkAt: s0 => pkLabel(s0, I.pk0s / PICKET_STEP_M, I.dir, fmtPk), dLabel: [(line.attr || {}).mat, I.d ? 'Ø' + I.d : ''].filter(Boolean).join(' '),
-    hs: +pref('profH', planScale) || planScale, vs: +pref('profV', 100) || 100, title: `${I.hdd ? 'Исполнительная схема перехода методом ГНБ' : 'Продольный профиль'} L${line.no || ''}: ${String(sp.name || 'сеть').replace(/\s*\(.*\)\s*$/, '')}${cap ? ', ' + cap : ''}`, hKind: I.hKind, d: I.d, pk0s: I.pk0s, dir: I.dir, doc: String(meta().docNo || meta().isName || '').slice(0, 60), pipe: (() => { const a = line.attr || {}; return [a.mat, I.d ? 'Ø' + I.d : '', a.mark].filter(Boolean).join(' ').slice(0, 80); })(), base: '' };
+    hs: +pref('profH', planScale) || planScale, vs: +pref('profV', 100) || 100, title: `${I.hdd ? 'Исполнительная схема перехода методом ГНБ' : 'Продольный профиль'} L${line.no || ''}: ${String(sp.name || 'сеть').replace(/\s*\(.*\)\s*$/, '')}${cap ? ', ' + cap : ''}`, hKind: I.hKind, d: I.d, pk0s: I.pk0s, dir: I.dir, doc: String(meta().docNo || meta().isName || '').slice(0, 60), pipe: (() => { const a = line.attr || {}; return [a.mat, I.d ? 'Ø' + I.d : '', a.mark, String(a.insul || '').trim() && 'изоляция ' + String(a.insul).trim()].filter(Boolean).join(' ').slice(0, 80); })(), base: String((line.attr || {}).bed || '').trim().slice(0, 80) };
 }
 async function profSvgJpeg(svg, W, H, maxPpm) {                         // лист SVG → JPEG ~200 точек на дюйм (как PDF листа плана); maxPpm — плотность поменьше для частей большого листа
   const ppm = Math.min(sheetPpm(W, H), maxPpm > 0 ? maxPpm : Infinity), wPx = Math.round(W * ppm), hPx = Math.round(H * ppm);
@@ -12927,6 +12930,10 @@ function newProjectWizard() {
 
 /* Проверка перед сдачей: что заметит камеральщик или приёмщик геофонда */
 const DANGLE_M = 0.3;                                                  // конец сети дальше 30 см от колодца, опоры или другой сети — висит
+function pdStale(pd, verts, len) {                                      // сколько проектных отметок профиля стоит не у вершин линии (или за её концом): линию правили после ввода
+  let n = 0; for (const q of Array.isArray(pd) ? pd : []) { const s0 = +q.s; if (!isFinite(s0) || s0 > len + 0.05 || !verts.some(v => Math.abs(+v.s - s0) <= 0.05)) n++; }
+  return n;
+}
 function checkPlan() {
   const out = [], P = data.points, add = (level, text, objs, hint) => { if (objs === true || objs.length) out.push({ level, text, objs: objs === true ? [] : objs, hint }); };
   const pt = p => ({ kind: 'point', obj: p }), ln = l => ({ kind: 'line', obj: l });
@@ -12977,6 +12984,9 @@ function checkPlan() {
   const dangling = netPts.filter(({ l, v }) => !(LINES[l.type] || {}).closed && [v[0], v[v.length - 1]].some(c =>
     !anchors.some(a => near(c, a)) && !netPts.some(o => o.l !== l && o.v.some((a, i) => i && onSeg(c, o.v[i - 1], a))))).map(x => ln(x.l));
   add('warn', 'Висящие концы сетей', dangling, 'Конец сети должен приходить в колодец, опору, ввод или на другую сеть');
+  add('warn', 'Профиль: проектные отметки стоят не у вершин — линию правили после их ввода', nets.filter(l => { if (!Array.isArray(l.pd) || !l.pd.length || !Array.isArray(l.latlngs) || l.latlngs.length < 2) return false; try { const G = chainLine(l).G, verts = [{ s: 0 }]; let d = 0; for (let i = 1; i < l.latlngs.length; i++) { d += G[i - 1] || 0; verts.push({ s: d }); } return pdStale(l.pd, verts, d) > 0; } catch (e) { console.warn('проверка профиля', e); return false; } }).map(ln), 'Карточка линии → «Построения» → «Продольный профиль» → «Проектные отметки»: проверьте и сохраните заново — отклонения считаются по этим местам');
+  if (typeof actParties === 'function' && (actGroRows().length || soList().some(p => p.done))) { const ap = actParties();
+    add('info', 'Акты: участники не вписаны — в актах останутся пустые строки', !['repDevSCn', 'repBuildN', 'repDesignN', 'repExecN'].some(k => String(ap[k] || '').trim()), 'Меню → «Акты по 344/пр» → «Участники объекта»: застройщик, строительный контроль, проектировщик, исполнитель'); }
   if (typeof isTitle === 'function' && isTitle(meta())) {             // исполнительная схема: створные точки, надпись об отклонениях, подписи
     add('warn', `Сети: между точками больше ${IS_STEP_M} м`, netPts.filter(({ l, v }) => (((LINES[l.type] || {}).closed && v.length > 2) ? v.concat([v[0]]) : v).some((c, i, w) => i && Math.hypot(c.x - w[i - 1].x, c.y - w[i - 1].y) > IS_STEP_M)).map(x => ln(x.l)), `ГОСТ Р 51872-2024, Г.1.1: на прямых — не реже чем через ${IS_STEP_M} м (на незастроенной территории допустимо 100 м). Доснимите точки на створе`);
     { const pf = isPfSummary();
