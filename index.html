@@ -1715,7 +1715,7 @@ function heightsMenu() {
       <div class="hint" style="color:var(--muted);font-size:.85em">Телефон и большинство приёмников дают высоту над эллипсоидом — из неё вычитается геоид EGM2008${N != null ? ` (здесь ${mText(N, 2)} м)` : ''}.
         Если программа приёмника (eField) уже пересчитывает в Балтийскую систему, выберите «уже отметка».<br><br>
         Привязка: встаньте на репер или пункт с известной отметкой, нажмите кнопку выше, дождитесь измерения и введите отметку репера.
-        Для плана с сечением рельефа 0,5 м средняя ошибка отметок — не больше 12 см (¼ сечения при уклонах до 2°; на уклонах 2–10° — ⅓, в лесу и на болоте — в 1,5 раза больше; СП 47.13330, п. 5.1.19).</div>
+        Для плана с сечением рельефа 0,5 м средняя ошибка отметок — не больше 12 см (¼ сечения при уклонах до 2°; на уклонах 2–10° и на планах 1:2000 — ⅓, в лесу и на болоте — в 1,5 раза больше; СП 47.13330, п. 5.1.19).</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px">
         <button class="btn" id="hgtManual">Поправка вручную</button>
         ${r || hgt.dh ? '<button class="btn danger" id="hgtReset">Сбросить поправку</button>' : ''}</div>
@@ -1828,8 +1828,8 @@ function measStats(fixes) {
   return res;
 }
 // допуск по высоте — доля принятого сечения рельефа (СП 47.13330, п. 5.1.19): ¼, на уклонах 2–10° — ⅓, в лесу — в 1,5 раза больше
-function heightTol(scale, kind) {                                       // СП 47.13330.2016, п. 5.1.19; сечение — выбранное в «Горизонталях», не выбирали — 0,5 м (1:500–1:1000) или 1 м
-  const P = typeof pref === 'function' ? pref : null, set = P ? Number(P('ctStep', 0)) : 0, sect = [0.25, 0.5, 1].includes(set) ? set : scale <= 1000 ? 0.5 : 1;   // сечения — те же, что в «Горизонталях» (CT_STEPS)
+function heightTol(scale, kind) {                                       // СП 47.13330.2016, п. 5.1.19; сечение — выбранное в «Горизонталях», не выбирали — 0,5 м
+  const P = typeof pref === 'function' ? pref : null, set = P ? Number(P('ctStep', 0)) : 0, sect = [0.25, 0.5, 1].includes(set) ? set : 0.5;   // сечения — те же, что в «Горизонталях» (CT_STEPS); не выбирали — 0,5 м, как показывает их окно (и для 1:2000 — решение 02.12.2026)
   const third = !!(P && P('relSlope', false)) || (scale >= 2000 && sect === 0.5);
   return sect * (third ? 1 / 3 : 1 / 4) * (kind === 'wood' ? 1.5 : 1);
 }
@@ -2063,7 +2063,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 161;
+const APP_BUILD = 162;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
