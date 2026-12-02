@@ -571,7 +571,10 @@ const POINT_GROUPS = [
     { id: 'gru', name: 'Газораспределительная установка', svg: BOXK('К'), suffix: 'ГРУ' },
     { id: 'grp', name: 'Газорегуляторный пункт', svg: BOXK('К'), suffix: 'ГРП' },
     { id: 'chamber', name: 'Камера на теплосети', svg: '<path d="M3 7V3h4M17 3h4v4M21 17v4h-4M7 21H3v-4" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="12" r="6" fill="#fff" stroke="currentColor" stroke-width="1.6"/>' + Ln(6.2, 10, 17.8, 10) + Ln(12, 10, 12, 18) },
-    { id: 'shurf', name: 'Шурф', svg: '<rect x="7" y="7" width="10" height="10" fill="#fff" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/>' }
+    { id: 'shurf', name: 'Шурф', svg: '<rect x="7" y="7" width="10" height="10" fill="#fff" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/>' },
+    // Опознавательный знак трассы трубопровода (щит-указатель; Правила охраны магистральных трубопроводов, п. 3.1). Своего знака в ГКИНП-02-049-86 и «Правилах» 1979 г. нет —
+    // рисуется по аналогии с 206.2а «указатели дорог»: стойка 3,5 мм, флажок 1,0 мм, точка знака — нижний конец (п. 295). 1 мм = 24 / 2,7 ед.; data-vb — рамка для значка в меню (знак выше обычной рамки).
+    { id: 'tr_sign', name: 'Опознавательный знак трубопровода (щит-указатель)', sign: true, suffix: 'опозн. зн.', legNote: 'знак по аналогии, в ГКИНП-02-049-86 отсутствует', svg: '<g data-vb="-6 -22 36 36">' + Ln(12, 12, 12, -19.1) + Ln(12, -19.1, 20.9, -19.1) + '</g>' }
   ]},
   // Арматура на сетях — ГОСТ 2.785-70 (в «Правилах» и ГКИНП её нет); одобрено 01.11.2026. Знак лежит вдоль трубы, подпись «З-12 Ø150 откр.»
   { id: 'arm', title: 'Арматура', items: [
@@ -2053,7 +2056,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 159;
+const APP_BUILD = 160;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -2742,7 +2745,7 @@ drawCompass();
 
 const pointLayer = L.layerGroup().addTo(map);
 let selected = null;                          // { kind: 'point'|'line', obj }
-function symbolSvg(svg, px, color, over) { return `<svg viewBox="0 0 24 24" width="${px}" height="${px}" style="color:${color || 'var(--sym)'};display:block${over ? ';overflow:visible' : ''}">${svg}</svg>`; }   // over — на карте: стрелки проводов опоры выходят за квадрат знака
+function symbolSvg(svg, px, color, over) { const vb = !over && /data-vb="([-\d. ]+)"/.exec(svg); return `<svg viewBox="${vb ? (svg.includes('rotate(') ? '-21 -21 66 66' : vb[1]) : '0 0 24 24'}" width="${px}" height="${px}" style="color:${color || 'var(--sym)'};display:block${over ? ';overflow:visible' : ''}">${svg}</svg>`; }   // over — на карте: стрелки проводов опоры выходят за квадрат знака
 // «2026-11-01» → «01.11»
 const dayMonth = d => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d || ''); return m ? m[3] + '.' + m[2] : d || ''; };
 // дата из формы: «01.11.2026», «1.11.26» или «2026-11-01» → «2026-11-01»; пусто — пусто; иначе null
@@ -2753,8 +2756,33 @@ function parseDay(t) {
   const dt = new Date(Date.UTC(+y, +mo - 1, +d));
   return dt.getUTCMonth() === +mo - 1 && dt.getUTCDate() === +d ? dt.toISOString().slice(0, 10) : null;
 }
+const SIGN_NEAR_M = 50, SIGN_STEP_M = 500, SIGN_TURN_DEG = 15, SIGN_TURN_M = 30;   // знак относится к трассе не дальше 50 м; «не реже 500 м и на углах поворота» (Правила, п. 3.1); угол от 15° и знак в 30 м от него — принято в программе, норма чисел не даёт
+function signOnLine(p, l, ends) {                                       // место знака на линии: {s, d} или null (дальше SIGN_NEAR_M); за концом линии — только с ends (для проверки, не для километража)
+  if (!l || !Array.isArray(l.latlngs) || l.latlngs.length < 2 || !isFinite(+p.lat) || !isFinite(+p.lng)) return null;
+  const C = chainLine(l), r = chainProject(C.P, planeXY(L.latLng(p.lat, p.lng), C.zone), C.G, C.closed);
+  return r && (ends || !r.out) && r.d <= SIGN_NEAR_M ? { s: r.s, d: r.d, C } : null;
+}
+function signPk(p) {                                                    // пикетаж знака по ближайшей линии с пикетами: «км 1038+345,20» или ''
+  let best = null;
+  for (const l of data.lines) { if (!hasPk(l)) continue; let r = null; try { r = signOnLine(p, l); } catch (e) { r = null; } if (r && (!best || r.d < best.d)) best = r; }
+  return best ? pkLabel(best.s, best.C.pk0, best.C.dir, best.C.fmt) : '';
+}
+function signGaps(len, stations, turns) {                               // len — длина трассы; stations — места знаков; turns — места углов поворота → {gaps: [[s0, s1]], turns: [s]} — где знаков не хватает
+  const S = stations.filter(v => isFinite(v) && v >= -SIGN_NEAR_M && v <= len + SIGN_NEAR_M).map(v => Math.max(0, Math.min(len, v))).sort((a, b) => a - b), pts = [0, ...S, len], gaps = [];
+  for (let i = 1; i < pts.length; i++) if (pts[i] - pts[i - 1] > SIGN_STEP_M + 0.5) gaps.push([pts[i - 1], pts[i]]);
+  return { gaps, turns: turns.filter(t => !S.some(v => Math.abs(v - t) <= SIGN_TURN_M)) };
+}
+function signCheck(l, signs) {                                          // линия и её знаки → {n, gaps, turns} или null, если проверять нечего
+  const C = chainLine(l), P = C.P.slice(0, l.latlngs.length), len = C.G.slice(0, l.latlngs.length - 1).reduce((a, b) => a + b, 0), st = [], turns = [];
+  for (const p of signs) { const r = signOnLine(p, l, true); if (r) st.push(r.s); }
+  if (!st.length && !(l.attr || {}).ozMain) return null;                // знаки спрашиваем с магистрального трубопровода и с трасс, где их уже начали ставить
+  let d = 0; for (let i = 1; i + 1 < P.length; i++) { d += C.G[i - 1] || 0; if (Math.hypot(P[i].x - P[i - 1].x, P[i].y - P[i - 1].y) < 1e-6 || Math.hypot(P[i + 1].x - P[i].x, P[i + 1].y - P[i].y) < 1e-6) continue; const a = Math.atan2(P[i].y - P[i - 1].y, P[i].x - P[i - 1].x), b = Math.atan2(P[i + 1].y - P[i].y, P[i + 1].x - P[i].x);
+    if (Math.abs(angDiff(a * 180 / Math.PI, b * 180 / Math.PI)) >= SIGN_TURN_DEG) turns.push(d); }
+  return { n: st.length, ...signGaps(len, st, turns) };
+}
 function pointLabel(p) {
   const s = POINTS[p.type] || POINTS.mark;
+  if (s.sign) return [p.name, s.suffix, signPk(p)].filter(Boolean).join(' ');
   if (s.frac) { const [t, b] = fracParts(p); return t || b ? `${t}/${b}` : ''; }
   if (s.spot) return p.h == null || p.h === '' ? '' : planNum(p.h, 2);
   if (p.type === GENERIC.point && p.h != null && p.h !== '') return [p.name, planNum(p.h, 2)].filter(Boolean).join(' ');
@@ -11159,7 +11187,7 @@ function dxfRouteSheets(ent, useLayer, xyz) {
 // Легенда «Условные обозначения»: знаки, что есть на плане, — блок и название; линии — отрезок их слоя и типа линии. Столбцами справа от плана
 const DXF_LEG_MAX = 60, DXF_LEG_ROW_MM = 7, DXF_LEG_TXT_MM = 2.5;
 function legendItems(legP, legL) {
-  const nm = t => String((POINTS[t] || LINES[t] || {}).name || t).replace(/\s*\(.*\)\s*$/, '');
+  const nm = t => String((POINTS[t] || LINES[t] || {}).name || t).replace(/\s*\(.*\)\s*$/, '') + ((POINTS[t] || {}).legNote ? ' (' + POINTS[t].legNote + ')' : '');
   return [...[...legP].map(([t, blk]) => ({ k: 'p', t, blk, name: nm(t) })), ...[...legL].filter(([t]) => !isNote({ type: t })).map(([t, v]) => ({ k: 'l', t, ...v, name: nm(t) }))].slice(0, DXF_LEG_MAX);
 }
 function dxfLegend(ent, useLayer, box, legP, legL, blkCopy) {
@@ -11421,6 +11449,7 @@ function dxfFreeSide(p) {
   const dirs = [];
   for (const nb of (dxfVtx && dxfVtx.get(dxfVKey(p.lat, p.lng))) || []) dirs.push(planeInverse(L.latLng(p.lat, p.lng), L.latLng(nb)).dir);
   if ((POINTS[p.type] || {}).pole) dirs.push(...poleDirs(p.attr));   // провода опоры — тоже заняты
+  if ((POINTS[p.type] || {}).sign) { const r0 = Number(p.rot) || 0; dirs.push(r0, r0 + 40); }   // стойка и флажок знака — вверх и вправо-вверх (с поворотом знака)
   const quads = [{ n: true, e: true, az: 45 }, { n: true, e: false, az: 315 }, { n: false, e: true, az: 135 }, { n: false, e: false, az: 225 }];
   const side = typeof alongMap !== 'undefined' && alongMap ? alongMap.get(p.id) : null;
   if (side != null) return quads.map(q => ({ q, sc: dirs.length ? Math.min(...dirs.map(d => Math.abs(angDiff(d, q.az)))) : 90 })).sort((a, b) => (b.sc >= 25) - (a.sc >= 25) || azDiff(a.q.az, side) - azDiff(b.q.az, side)).map(o => o.q);   // на бордюре — в сторону подписей линии, если там не линия
@@ -11514,14 +11543,16 @@ function toDxf() {
     if (!legP.has(p.type)) legP.set(p.type, blk);
     ent(0, 'INSERT', 8, lay, 66, 1, 2, blk, 10, x, 20, y, 30, z, ...(p.rot && isFinite(+p.rot) ? [50, (-Number(p.rot)).toFixed(1)] : []));   // поворот: на экране — по часовой, в DXF — против
     const val = { НОМЕР: p.no || '', ОТМ_ПОДП: H == null ? '' : planNum(H, 2), ОТМ_НИЗ: /^w_/.test(p.type) && wellBottom(p) != null ? planNum(wellBottom(p), 2) : '', ОТМ: H == null ? '' : H.toFixed(2), КОД: codeOf(p.type), ПРИМ: [p.name, pointNote(p)].filter(Boolean).join(' '),
-      ИСТОЧНИК_H: H == null ? '' : H_SRC[p.hSrc] || 'вручную', СКО: p.q && p.q.acc != null ? f3(p.q.acc) : !p.q && p.approx != null ? f3(p.approx) : '', РЕЛЬЕФ: H == null ? '' : reliefOf(p) ? '1' : '0', ПК: (p.attr || {}).pk ? ((pointPk(p) || {}).text || '') : '', ХАР: ps0 && ps0.tree && p.attr ? (c => [...c.names, c.metric, p.attr.hist ? 'историч.' : ''].filter(Boolean).join(' '))(treeChar(p.attr)) : '' };   // порода и размеры дерева — видимой строкой   // для поверхности в GeoniCS / КРЕДО — фильтр по атрибуту
+      ИСТОЧНИК_H: H == null ? '' : H_SRC[p.hSrc] || 'вручную', СКО: p.q && p.q.acc != null ? f3(p.q.acc) : !p.q && p.approx != null ? f3(p.approx) : '', РЕЛЬЕФ: H == null ? '' : reliefOf(p) ? '1' : '0', ПК: (p.attr || {}).pk ? ((pointPk(p) || {}).text || '') : ps0 && ps0.sign ? signPk(p) : '', ХАР: ps0 && ps0.sign ? ps0.suffix : ps0 && ps0.tree && p.attr ? (c => [...c.names, c.metric, p.attr.hist ? 'историч.' : ''].filter(Boolean).join(' '))(treeChar(p.attr)) : '' };   // порода и размеры дерева — видимой строкой   // для поверхности в GeoniCS / КРЕДО — фильтр по атрибуту
     const d0 = DXF_TEXT_M, vis = ATTRS.filter(a => !a[1]).map(a => String(val[a[0]] || '')), lw = Math.max(1, ...vis.map(t => t.length)) * d0 * DXF_CHAR_W + 0.6 * d0, lh = vis.filter(Boolean).length * 1.2 * d0 + 0.4 * d0;
     const pw = (POINTS[p.type] || {}).pole ? poleDirs(p.attr) : [], km5 = DXF_M_PER_MM, near = q => { const tx0 = q.e ? +x + 0.6 * d0 : +x - lw, tx1 = q.e ? +x + lw : +x - 0.6 * d0, ty0 = q.n ? +y + 0.4 * d0 : +y - lh, ty1 = q.n ? +y + lh : +y - 0.5 * d0, hb = 0.45 * km5;   // настоящие края текста; запас — полширины наконечника
       return pw.some(w => { const t = w * Math.PI / 180; for (let k = 0; k <= 16; k++) { const d = (0.5 + 4.0 * k / 16) * km5, px = +x + Math.sin(t) * d, py = +y + Math.cos(t) * d; if (px > tx0 - hb && px < tx1 + hb && py > ty0 - hb && py < ty1 + hb) return true; } return false; }); };
     const po = q => near(q) ? 4.8 * km5 : 0;   // подпись задела бы стрелку провода — за концы стрелок
     const rectOf = q => { const o = po(q), x0 = q.e ? +x + o : +x - lw - o, y0 = q.n ? +y + o : +y - lh - o; return { x0, y0, x1: x0 + lw, y1: y0 + lh }; };
     const free = o => { const r = rectOf(o); return !dxfLbl.some(t => t.x0 < r.x1 && t.x1 > r.x0 && t.y0 < r.y1 && t.y1 > r.y0); };
-    const order = dxfFreeSide(p), q = order.find(o => !po(o) && free(o)) || order.find(free) || order[0], sx = q.e ? 1 : -1;   // сначала — рядом со знаком, без стрелок   // и не на подписи соседних точек
+    const offSegs = !(ps0 && ps0.sign) ? null : (() => { if (!allSegs) { allSegs = []; for (const q2 of data.lines) if (Array.isArray(q2.latlngs) && q2.latlngs.length >= 2 && q2.latlngs.every(okLL) && !isNote(q2)) { const P = q2.latlngs.map(ll => { const [x2, y2] = xyz(ll); return { x: +x2, y: +y2 }; }); if ((LINES[q2.type] || {}).closed && P.length > 2) P.push(P[0]); for (let i = 1; i < P.length; i++) allSegs.push([P[i - 1], P[i]]); } }
+      return o => { const r = rectOf(o); return !allSegs.some(([a, b]) => segHitsBox(a, b, r)); }; })();
+    const order0 = dxfFreeSide(p), order = offSegs ? order0.filter(o => free(o) && offSegs(o)).concat(order0) : order0, q = order.find(o => !po(o) && free(o)) || order.find(free) || order[0], sx = q.e ? 1 : -1;   // сначала — рядом со знаком, без стрелок   // и не на подписи соседних точек
     dxfLbl.push(rectOf(q));      // четверть без линий: подписи туда, не поперёк трубы
     const vt = ATTRS.filter(a => !a[1] && val[a[0]]).map(a => a[0]);   // строки подписи — только непустые: без отметки номер не уходит на пустые строки к соседнему знаку
     ATTRS.forEach(([tag, inv], k) => { const j = vt.indexOf(tag), ln = j < 0 ? k : j, ax = (Number(x) + sx * (0.6 * d0 + po(q))).toFixed(3), ay = (Number(y) + (q.n ? po(q) : -po(q)) + (q.n ? 0.4 + ((j < 0 ? 2 : vt.length - 1) - ln) * 1.2 : -0.4 - (ln + 1) * 1.2) * d0).toFixed(3);
@@ -12985,6 +13016,15 @@ function checkPlan() {
     !anchors.some(a => near(c, a)) && !netPts.some(o => o.l !== l && o.v.some((a, i) => i && onSeg(c, o.v[i - 1], a))))).map(x => ln(x.l));
   add('warn', 'Висящие концы сетей', dangling, 'Конец сети должен приходить в колодец, опору, ввод или на другую сеть');
   add('warn', 'Профиль: проектные отметки стоят не у вершин — линию правили после их ввода', nets.filter(l => { if (!Array.isArray(l.pd) || !l.pd.length || !Array.isArray(l.latlngs) || l.latlngs.length < 2) return false; try { const G = chainLine(l).G, verts = [{ s: 0 }]; let d = 0; for (let i = 1; i < l.latlngs.length; i++) { d += G[i - 1] || 0; verts.push({ s: d }); } return pdStale(l.pd, verts, d) > 0; } catch (e) { console.warn('проверка профиля', e); return false; } }).map(ln), 'Карточка линии → «Построения» → «Продольный профиль» → «Проектные отметки»: проверьте и сохраните заново — отклонения считаются по этим местам');
+  { const signs = P.filter(p => (POINTS[p.type] || {}).sign), far = [], few = [], corner = [];
+    if (signs.length || nets.some(l => (l.attr || {}).ozMain)) { const open = nets.filter(l => !(LINES[l.type] || {}).closed && Array.isArray(l.latlngs) && l.latlngs.length >= 2), own = new Map();   // каждый знак — у ближайшей сети: чужая труба рядом его не получает
+      for (const p of signs) { let best = null; for (const l of open) { let r = null; try { r = signOnLine(p, l, true); } catch (e) { r = null; } if (r && (!best || r.d < best.d)) best = { l, d: r.d }; }
+        if (best) own.set(best.l, [...(own.get(best.l) || []), p]); else far.push(pt(p)); }
+      for (const l of open) { let r = null; try { r = signCheck(l, own.get(l) || []); } catch (e) { console.warn('опознавательные знаки', e); }
+        if (r && r.gaps.length) few.push(ln(l)); if (r && r.turns.length) corner.push(ln(l)); }
+      add('warn', `Опознавательные знаки трассы: между знаками (или от конца трассы до знака) больше ${SIGN_STEP_M} м`, few, 'Правила охраны магистральных трубопроводов, п. 3.1: в пределах прямой видимости, но не реже чем через 500 м, и на углах поворота. Каждая линия считается отдельно: если трасса разрезана на части, знак у стыка относится к одной из них');
+      add('info', `Опознавательные знаки трассы: у угла поворота (от ${SIGN_TURN_DEG}°) нет знака ближе ${SIGN_TURN_M} м`, corner, 'Правила, п. 3.1: знаки ставят и на углах поворота. Порог угла и расстояние приняты в программе — норма чисел не даёт');
+      add('info', `Опознавательные знаки: дальше ${SIGN_NEAR_M} м от любой сети — к трассе не отнесены`, far, 'Подпись километража у такого знака не ставится'); } }
   if (typeof actParties === 'function' && (actGroRows().length || soList().some(p => p.done))) { const ap = actParties();
     add('info', 'Акты: участники не вписаны — в актах останутся пустые строки', !['repDevSCn', 'repBuildN', 'repDesignN', 'repExecN'].some(k => String(ap[k] || '').trim()), 'Меню → «Акты по 344/пр» → «Участники объекта»: застройщик, строительный контроль, проектировщик, исполнитель'); }
   if (typeof isTitle === 'function' && isTitle(meta())) {             // исполнительная схема: створные точки, надпись об отклонениях, подписи
