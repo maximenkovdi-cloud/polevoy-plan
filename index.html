@@ -2063,7 +2063,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 170;
+const APP_BUILD = 171;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -6914,6 +6914,7 @@ function coarseGuard(go) {                                              // go �
   if (coarse.ok || !(d > COARSE_DENOM)) { go(); return; }
   const m = mode; ask(coarseText(d), 'Поставить', true).then(y => { if (y) { coarse.ok = true; if (mode === m) go(); } });   // режим закрыли, пока висел вопрос, — точку не ставим
 }
+function hHintMore() { const n = +pref('hHint', 0) || 0; if (n >= 3) return ''; setPref('hHint', n + 1); return '. Отметку дают «По GPS» и «Измерить»; вписать руками — в карточке точки'; }   // новичку — три раза, потом не мешает
 function addAt(ll, meas, src) {
   src = meas ? 'measure' : src || 'tap';
   if (mode.editId && src === 'tap') { toast('В правке: наведите крестик и коснитесь вершины. Новая вершина — кружок на отрезке или «+»'); return; }
@@ -6942,7 +6943,7 @@ function addAt(ll, meas, src) {
     data.points.push(pt); lastPlacedId = pt.id;
     save(); drawPoints();
     if (!snap) toast((pt.type === GENERIC.point ? 'Точка поставлена' : 'Знак поставлен') + (meas ? `, ±${cmText(meas.m)}` : '') +
-      (hz ? (hz.h != null ? `, H ${mText(hz.h, 2)}` : geoidGrid ? ', отметки нет — точка вне модели геоида' : ', отметка — когда загрузится модель геоида') : src === 'tap' || src === 'center' ? ' без отметки' : ', приёмник не дал высоту'));
+      (hz ? (hz.h != null ? `, H ${mText(hz.h, 2)}` : geoidGrid ? ', отметки нет — точка вне модели геоида' : ', отметка — когда загрузится модель геоида') : src === 'tap' || src === 'center' ? ' без отметки' + hHintMore() : ', приёмник не дал высоту'));
     const ps = POINTS[pt.type] || {};
     if (ps.frac || ps.svgFor || ps.arm || ps.defect || /^w_/.test(pt.type)) editPoint(pt);   // у надписи покрытия, отметок и колодца (лотки) — сразу спросить значения
     return pt;
@@ -9968,6 +9969,7 @@ dxfStore('readonly', s => s.getAllKeys()).then(keys => {
 
 // Меню: короткий главный список; выгрузки и настройки — в своих подменю (2 касания до любой выгрузки)
 $('btnMenu').onclick = () => openList('Меню', [
+  ...(data.points.length || data.lines.length ? [] : [{ header: 'Первые шаги' }, { id: 'welcome', icon: '➊', text: 'С чего начать: четыре шага' }, { id: 'crs', icon: '⌖', text: 'Система координат: ' + planeName() }, { id: 'planscale', icon: '⊡', text: `Масштаб плана: 1:${planScale}` }, { id: 'passport', icon: '✎', text: 'Паспорт объекта: название и заказчик — в штамп и выгрузки' }]),   // у работающего пользователя меню прежнее
   { header: 'Поле' },
   { id: 'glove', icon: '✋', text: 'Крупные кнопки (перчатки)', on: gloveOn, check: true },
   { id: 'rain', icon: '☂', text: 'Дождь: касание карты не ставит точку', on: rainOn, check: true },
@@ -10013,6 +10015,19 @@ $('btnMenu').onclick = () => openList('Меню', [
   { header: ' ' },
   { id: 'clear', icon: '✕', text: 'Удалить всё с карты…', danger: true }
 ], act => MENU[act]());
+const EXPORT_DATA_IDS = ['kit', 'report', 'dxf', 'sheetpdf', 'printplan', 'txt', 'wells', 'nets', 'arms', 'defects', 'cross', 'tracer', 'ctrlsheet', 'bldctrl', 'csv', 'shp', 'geojson', 'landxml', 'mif', 'pnezd', 'vcsv', 'kmz', 'kml'];
+function exportEmpty(id, P, Ls) {                                       // почему выгрузка была бы пустой ('' — есть что выгружать); P — точки, Ls — линии
+  if (!EXPORT_DATA_IDS.includes(id)) return '';
+  if (!P.length && !Ls.length) return 'На плане пока ничего нет — выгружать нечего. Поставьте точки («Точка») или линии («Линия»)';
+  const pt = f => P.some(f);
+  if (id === 'wells' && !pt(p => /^w_/.test(p.type))) return 'Колодцев на плане нет — ведомость была бы пустой. Колодец: «Точка» → «Знак…» → «Колодцы»';
+  if (id === 'nets' && !Ls.some(isNetLine)) return 'Сетей на плане нет — ведомость была бы пустой. Сеть: «Линия» → знак трубопровода или кабеля';
+  if (id === 'arms' && !pt(p => (POINTS[p.type] || {}).arm)) return 'Арматуры на плане нет — ведомость была бы пустой. Задвижки и клапаны: «Точка» → «Знак…» → «Арматура»';
+  if (id === 'defects' && !pt(p => (POINTS[p.type] || {}).defect)) return 'Дефектов на плане нет — ведомость была бы пустой';
+  if (id === 'csv' && !P.length) return 'Точек на плане нет — ведомость точек была бы пустой. Поставьте точки («Точка»)';   // каталог TXT и PNEZD берут и вершины линий — их не трогаем
+  if (id === 'vcsv' && !Ls.length) return 'Линий на плане нет — выгружать нечего';
+  return '';
+}
 function exportMenu() {
   openList('Выгрузки', [
     { header: 'Главное' },
@@ -10045,7 +10060,7 @@ function exportMenu() {
     { id: 'import', icon: '⇧', text: 'Загрузить KML / KMZ с фото / копию плана / выписку ЕГРН (XML, ZIP)' },
     { id: 'transform', icon: '⤧', text: 'Пересчитать план по общим точкам (сдвиг, поворот, невязки)' },
     { id: 'survimport', icon: '⇧', text: 'Съёмка из файла «№ X Y H код» — знаки и линии по кодам, отчёт о неизвестных кодах' }
-  ], act => MENU[act]());
+  ], act => { const why = typeof exportEmpty === 'function' ? exportEmpty(act, data.points, data.lines) : ''; if (why) { toast(why); return; } MENU[act](); });
 }
 // настройки: переключатели — лист остаётся открытым, видно, что включилось
 function settingsMenu() {
@@ -10203,9 +10218,10 @@ const MENU = {
   dxfidx: () => { const on = !pref('dxfNetIdx', false); setPref('dxfNetIdx', on); toast(on ? 'DXF: буквы сетей — текстом в разрывах (видны в любом CAD)' : 'DXF: сети без букв — сплошной линией'); },
   dxfrel: () => { const on = !pref('dxfRelLayers', false); setPref('dxfRelLayers', on); toast(on ? 'DXF: слои точек с окончанием _РЕЛЬЕФ и _СИТ — в КРЕДО назначьте «рельефная / ситуационная» по слою' : 'DXF: слои точек прежние; рельеф — в скрытом атрибуте РЕЛЬЕФ'); },
   dxfframe: () => { const on = !pref('dxfFrame', true); setPref('dxfFrame', on); toast(on ? 'DXF — с рамкой листа, сеткой и штампом' : 'DXF — только план, без рамки (для вставки в чужой чертёж)'); },
-  about: () => alert(`Полевой план, сборка ${APP_BUILD}.
+  welcome: () => welcomeSheet(),
+  about: () => aboutSheet(`Полевой план, сборка ${APP_BUILD}.
 
-` + 'Схема, спутник и гибрид Яндекса — по условиям использования сервисов Яндекс Карт: ' + Y_TERMS + '\n\n' + 'Полевой план — карта с условными знаками для планов 1:500 (ГКИНП 02-049-86).\n\nДанные хранятся только на этом телефоне. Выгружайте KML, чтобы не потерять их.\n\nКоординаты: ГСК-2011 (по умолчанию), СК-42 или своя МСК. Пересчёт из WGS-84 по параметрам ГОСТ 32453-2017: для ГСК-2011 — сантиметры–дециметры, для СК-42 — около метра. Для RTK-работ берите плоские координаты из программы приёмника.') || (typeof welcomeSheet === 'function' && welcomeSheet()),   // после справки — «С чего начать»
+` + 'Схема, спутник и гибрид Яндекса — по условиям использования сервисов Яндекс Карт: ' + Y_TERMS + '\n\n' + 'Полевой план — карта с условными знаками для планов 1:500 (ГКИНП 02-049-86).\n\nДанные хранятся только на этом телефоне. Выгружайте KML, чтобы не потерять их.\n\nКоординаты: ГСК-2011 (по умолчанию), СК-42 или своя МСК. Пересчёт из WGS-84 по параметрам ГОСТ 32453-2017: для ГСК-2011 — сантиметры–дециметры, для СК-42 — около метра. Для RTK-работ берите плоские координаты из программы приёмника.'),
   rxtest: () => rxTestMenu(),
   sat: () => satSettings(),
   ykey: () => yandexKeyForm(),
@@ -14642,10 +14658,17 @@ const WELCOME_STEPS = [
   ['Точка и Линия', 'кнопки внизу. «По GPS» ставит точку там, где вы стоите, «+» — в крестик на карте. Знак выбирается кнопкой «Знак…».'],
   ['Сдать работу', 'Меню → «Выгрузки»: чертёж DXF, каталог координат, ведомости. Перед сдачей — Меню → «Проверка перед сдачей».']];
 function welcomeNeeded() { return !pref('welcomed', false) && !data.points.length && !data.lines.length && !(typeof soList === 'function' && soList().length); }
+function aboutSheet(text) {                                             // «О программе»: абзацы текста, ссылки — как ссылки; кнопка «С чего начать»
+  const par = String(text).split(/\n{2,}/).map(p => p.trim()).filter(Boolean), link = t => esc(t).replace(/https?:\/\/[^\s<]+[^\s<.,;)]/g, u => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
+  showSheet(`<div class="sh-head"><b>О программе</b><button class="x" data-close>×</button></div><div class="form">
+    ${par.map((p, i) => `<p style="margin:0 0 10px;line-height:1.45${i ? '' : ';font-weight:600'}">${link(p).replace(/\n/g, '<br>')}</p>`).join('')}
+    <div class="acts"><button class="btn primary" id="abStart">С чего начать</button></div></div>`);
+  $('abStart').onclick = () => welcomeSheet();
+}
 function welcomeSheet() {
   showSheet(`<div class="sh-head"><b>С чего начать</b><button class="x" data-close>×</button></div><div class="form">
     <ol style="margin:0 0 10px;padding-left:22px;line-height:1.45">${WELCOME_STEPS.map(([h, t]) => `<li style="margin:0 0 8px"><b>${esc(h)}</b> — ${esc(t.replace('{crs}', planeName()))}</li>`).join('')}</ol>
-    <div class="hint">Эта подсказка показывается один раз. Потом её можно открыть в Меню → «О программе».</div>
+    <div class="hint">Эта подсказка показывается один раз. Открыть снова: Меню → «О программе» → «С чего начать».</div>
     <div class="acts"><button class="btn" id="wlCrs">Система координат</button><button class="btn primary" id="wlMe">Показать, где я</button></div></div>`);
   $('wlCrs').onclick = () => { closeSheet(); MENU.crs(); };
   $('wlMe').onclick = () => { closeSheet(); $('fabMe').click(); };
