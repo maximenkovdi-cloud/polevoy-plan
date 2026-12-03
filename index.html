@@ -2062,7 +2062,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 172;
+const APP_BUILD = 173;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000;
@@ -6457,7 +6457,12 @@ function reliefBoxPick() {
   };
 }
 /* Перенос свойств: следующий колодец, задвижка, участок сети того же вида — с диаметром, материалом, владельцем прошлого */
-const CARRY = { well: ['wd', 'wm'], arm: ['d'], net: ['mat', 'd', 'mark', 'volt', 'owner', 'hKind'] };
+const CARRY = { well: ['wd', 'wm'], arm: ['d'], net: ['mat', 'd', 'mark', 'volt', 'owner', 'hKind', 'year', 'insul', 'bed'],   // с 173-й — и год, изоляция, основание: трассу ведут кусками
+  netOz: ['mat', 'd', 'mark', 'volt', 'owner', 'hKind', 'year', 'insul', 'bed', 'oz', 'ozBase', 'ozMain'] };   // своя охранная зона — только там, где программа об этом говорит (линия, законченная кнопкой «Готово»)
+function carryNote(line, prev) {                                        // что перенесено с прошлого участка — словами
+  const o = (prev.attr || {}).oz, mine = (line.attr || {}).oz, zone = o === undefined || o === '' || mine !== o ? '' : Number(o) === 0 ? ' и «охранную зону не рисовать»' : ` и охранная зона ${o} м`;
+  return `Свойства${zone} — как у L${prev.no || ''}; поправьте, если не так`;
+}
 function carryFrom(list, obj, keys) {
   const prev = list.slice().reverse().find(o => o !== obj && o.type === obj.type && o.attr && keys.some(k => o.attr[k] !== undefined && o.attr[k] !== ''));
   if (!prev) return null;
@@ -8235,8 +8240,8 @@ function finishMode() {
     if (mode.hs && mode.hs.some(Boolean)) line.hs = mode.hs.slice();
     if (mode.wait) line.wait = new Date().toISOString();
     if (mode.built) line.built = 'tape';
-    const prev = NET_LINE_KINDS.has((LINES[line.type] || {}).kind) ? carryFrom(data.lines, line, CARRY.net) : null;   // материал, диаметр, владелец — как у прошлого участка этой сети
-    if (prev) toast(`Свойства — как у L${prev.no || ''}; поправьте, если не так`);
+    const prev = NET_LINE_KINDS.has((LINES[line.type] || {}).kind) ? carryFrom(data.lines, line, CARRY.netOz || CARRY.net) : null;   // материал, диаметр, владелец, изоляция, своя охранная зона — как у прошлого участка этой сети
+    if (prev) toast(typeof carryNote === 'function' ? carryNote(line, prev) : `Свойства — как у L${prev.no || ''}; поправьте, если не так`);
     setMode(null);
     data.lines.push(line); save();                                    // сохранена сразу: закрытая форма не теряет линию
     if (line.type === GENERIC.line) { showCard('line', line); openPicker('line', id => changeType('line', line, id), 'Закройте — останется простой линией'); return; }
