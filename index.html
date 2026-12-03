@@ -2063,7 +2063,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 176;
+const APP_BUILD = 177;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000;
@@ -13184,12 +13184,98 @@ async function profPdfData(line) {                                      // PDF �
   const S = profLayout(M, profOpts(line, I)), pages = []; for (const sh of S) pages.push(await profSvgJpeg(profSvg(sh), sh.W, sh.H));
   return { data: pdfFromJpegs(pages), pages: pages.length, hdd: !!I.hdd, cut: M.cut || 0, stepBad: M.hdd ? M.stepBad.length : 0 };
 }
+// XML: объявление, один корневой элемент, все теги закрыты по порядку, атрибуты в кавычках, нет «голых» & и <. → '' или что не так
+function xmlProblem(text) {
+  const t = String(text).replace(/^\uFEFF/, ''); if (!/^<\?xml[^>]*\?>/.test(t)) return 'нет объявления <?xml …?>';
+  if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(t)) return 'управляющий символ в тексте';
+  const stack = []; let roots = 0, i = t.indexOf('?>') + 2;
+  while (i < t.length) {
+    const lt = t.indexOf('<', i), chunk = t.slice(i, lt < 0 ? t.length : lt);
+    if (/&(?!(amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/.test(chunk)) return 'знак & не заменён на &amp;';
+    if (!stack.length && chunk.trim()) return 'текст вне корневого элемента';
+    if (lt < 0) break;
+    if (t.startsWith('<!--', lt)) { const e = t.indexOf('-->', lt + 4); if (e < 0) return 'не закрыт комментарий'; i = e + 3; continue; }
+    if (t.startsWith('<![CDATA[', lt)) { const e = t.indexOf(']]>', lt + 9); if (e < 0) return 'не закрыт CDATA'; i = e + 3; continue; }
+    if (t.startsWith('<?', lt)) { const e = t.indexOf('?>', lt + 2); if (e < 0) return 'не закрыта инструкция <? ?>'; i = e + 2; continue; }
+    const gt = t.indexOf('>', lt); if (gt < 0) return 'не закрыт тег';
+    const tag = t.slice(lt + 1, gt), m = /^(\/?)([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)$/.exec(tag);
+    if (!m) return 'испорчен тег <' + tag.slice(0, 30) + '>';
+    if (/&(?!(amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/.test(m[3])) return 'знак & в атрибуте не заменён на &amp;';
+    if (m[1]) { if (m[3] || m[4]) return 'испорчен закрывающий тег </' + m[2] + '>'; const top = stack.pop(); if (top !== m[2]) return `тег <${top || '—'}> закрыт как </${m[2]}>`; }
+    else { if (!stack.length && ++roots > 1) return 'больше одного корневого элемента'; if (!m[4]) stack.push(m[2]); }
+    i = gt + 1;
+  }
+  return stack.length ? `не закрыт тег <${stack[stack.length - 1]}>` : roots ? '' : 'нет корневого элемента';
+}
+// DXF (текст): пары «код — значение», секции и полилинии закрыты, числа в координатах — числа, слои и блоки объявлены, в конце EOF
+function dxfProblem(text) {
+  const L = String(text).split(/\r?\n/); if (L.length && L[L.length - 1] === '') L.pop();
+  if (L.length < 4 || L.length % 2) return 'нечётное число строк — пары «код — значение» сбиты';
+  let sec = 0, poly = 0, last = '', table = '', inBlocks = false; const layers = new Set(), blocks = new Set(), usedL = new Set(), usedB = new Set();
+  for (let i = 0; i < L.length; i += 2) {
+    const cs = L[i].trim(), v = L[i + 1]; if (!/^-?\d+$/.test(cs)) return `строка ${i + 1}: вместо кода группы «${cs.slice(0, 20)}»`;
+    const c = +cs;
+    if ((c >= 10 && c <= 59) || (c >= 210 && c <= 239)) { if (v.trim() === '' || !isFinite(Number(v))) return `строка ${i + 2}: вместо числа «${v.trim().slice(0, 20)}» (код ${c})`; }
+    else if ((c >= 60 && c <= 79) || (c >= 90 && c <= 99)) { if (!/^\s*-?\d+\s*$/.test(v)) return `строка ${i + 2}: вместо целого числа «${v.trim().slice(0, 20)}» (код ${c})`; }
+    if (c === 0) { last = v.trim();
+      if (last === 'SECTION') { if (sec) return `строка ${i + 2}: секция открыта внутри секции`; sec = 1; }
+      else if (last === 'ENDSEC') { if (!sec) return `строка ${i + 2}: ENDSEC без SECTION`; if (poly) return 'полилиния не закрыта SEQEND до конца секции'; sec = 0; inBlocks = false; table = ''; }
+      else if (last === 'POLYLINE') { if (poly) return `строка ${i + 2}: полилиния начата внутри полилинии`; poly = 1; }
+      else if (last === 'SEQEND') poly = 0;
+      else if (last === 'VERTEX' && !poly) return `строка ${i + 2}: вершина вне полилинии`;
+      else if (last === 'TABLE' || last === 'ENDTAB') table = ''; }
+    else if (c === 2) { const n = v.trim();
+      if (last === 'SECTION' && n === 'BLOCKS') inBlocks = true;
+      if (last === 'TABLE') table = n; else if (last === 'LAYER' && table === 'LAYER') layers.add(n); else if (last === 'BLOCK' && inBlocks) blocks.add(n); else if (last === 'INSERT') usedB.add(n); }
+    else if (c === 8 && last !== 'LAYER') usedL.add(v.trim());
+  }
+  if (sec) return 'секция не закрыта ENDSEC'; if (poly) return 'полилиния не закрыта SEQEND';
+  if (L[L.length - 2].trim() !== '0' || L[L.length - 1].trim() !== 'EOF') return 'в конце файла нет EOF';
+  if (layers.size) for (const n of usedL) if (n !== '0' && !layers.has(n)) return `слой «${n}» не объявлен в таблице слоёв`;
+  for (const n of usedB) if (!blocks.has(n)) return `блок «${n}» вставлен, но не описан`;
+  return '';
+}
+// PDF: заголовок, конец файла и таблица ссылок на своём месте
+function pdfProblem(u8) {
+  const dec = b => Array.from(b, c => String.fromCharCode(c)).join(''), head = dec(u8.subarray(0, 8)), tail = dec(u8.subarray(Math.max(0, u8.length - 64)));
+  if (!head.startsWith('%PDF-')) return 'нет заголовка %PDF';
+  const m = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(tail); if (!m) return 'нет конца файла (startxref … %%EOF)';
+  const at = +m[1]; if (!(at > 0 && at < u8.length) || dec(u8.subarray(at, at + 4)) !== 'xref') return 'таблица ссылок (xref) не на своём месте';
+  return '';
+}
+// таблица CSV: кавычки парные, нет «NaN» и «undefined» в ячейках
+function csvProblem(text) {
+  const t = String(text).replace(/^\uFEFF/, ''); if (!t.trim()) return 'файл пуст';
+  if ((t.match(/"/g) || []).length % 2) return 'непарная кавычка — строки таблицы съедут';
+  const bad = /(^|[;,\t\r\n"])(NaN|undefined|Infinity|-Infinity|\[object Object\])(?=$|[;,\t\r\n"])/.exec(t); if (bad) return `в ячейке «${bad[2]}» вместо значения`;
+  return '';
+}
+// один файл комплекта → '' или что в нём не так (строение файла); неизвестный вид — не проверяется (null)
+async function fileProblem(name, data) {
+  const u8 = data instanceof Uint8Array ? data : data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : new TextEncoder().encode(String(data)), ext = (/\.([a-z0-9]+)$/i.exec(name) || ['', ''])[1].toLowerCase();
+  if (!u8.length) return 'файл пуст';
+  if (ext === 'dxf') return dxfProblem(new TextDecoder('windows-1251').decode(u8));
+  if (ext === 'pdf') return pdfProblem(u8);
+  if (ext === 'xml') { const x = new TextDecoder().decode(u8), p = xmlProblem(x); return p || (/landxml/i.test(name) && !/<LandXML[\s>\/]/.test(x) ? 'корневой элемент — не LandXML' : ''); }
+  if (ext === 'csv') return csvProblem(new TextDecoder().decode(u8));
+  if (ext === 'txt') return /\b(NaN|undefined)\b/.test(new TextDecoder(u8[0] === 0xEF ? 'utf-8' : 'windows-1251').decode(u8)) ? 'в тексте «NaN» или «undefined» вместо значения' : '';
+  if (ext === 'docx') { let parts; try { parts = await readZip(u8); } catch (e) { return 'архив документа не читается: ' + ((e && e.message) || e); }
+    for (const need of ['[Content_Types].xml', '_rels/.rels', 'word/document.xml']) { if (!parts[need]) return 'нет части ' + need; const p = xmlProblem(new TextDecoder().decode(parts[need])); if (p) return need + ': ' + p; }
+    return /<w:body[\s>]/.test(new TextDecoder().decode(parts['word/document.xml'])) ? '' : 'в документе нет текста (w:body)'; }
+  return null;
+}
+async function kitSelfCheck(files) {                                    // [{name, data}] → {n — проверено, bad: [[имя, что не так]]}
+  const bad = []; let n = 0;
+  for (const f of files) { let p = null; try { p = await fileProblem(f.name, f.data); } catch (e) { p = 'самопроверка не выполнилась: ' + ((e && e.message) || e); } if (p == null) continue; n++; if (p) bad.push([f.name, p]); }
+  return { n, bad };
+}
 function kitInventory(d) {                                              // опись комплекта: текст для 00_opis.txt — d: {object, cipher, date, files: [[имя, что это]], missing: [строки], check: [{level, text}]}
   const bad = d.check.filter(c => c.level === 'bad'), warn = d.check.filter(c => c.level === 'warn');
   return ['Комплект исполнительной документации', `Объект: ${d.object || '—'}`, ...(d.cipher ? [`Шифр: ${d.cipher}`] : []), `Дата: ${d.date}`, '',
     'Состав:', ...d.files.map(([n, t], i) => `${i + 1}. ${n} — ${t}`), '',
     ...(d.missing.length ? ['Не вошло:', ...d.missing.map(t => '- ' + t), ''] : []),
     `Проверка перед сдачей: ошибок — ${bad.length}, предупреждений — ${warn.length}.`, ...bad.map(c => '! ' + c.text), ...warn.map(c => '? ' + c.text), '',
+    ...(d.self ? [d.self.bad.length ? `Самопроверка файлов: из ${d.self.n} с ошибкой строения — ${d.self.bad.length}. Такой файл у заказчика может не открыться — сообщите разработчику программы:` : `Самопроверка файлов: строение всех ${d.self.n} файлов правильное (пары кодов DXF, разметка XML и DOCX, таблицы, PDF).`, ...d.self.bad.map(([n, p]) => `! ${n} — ${p}`), 'Открытие в AutoCAD, Word и Excel программа проверить не может — откройте файлы сами перед сдачей.', ''] : []),
     'Электронный экземпляр должен совпадать с бумажным. Подписи и печати ставятся на бумаге или электронной подписью — программа их не ставит.'].filter((t, i, a) => t !== '' || a[i - 1] !== '').join('\r\n') + '\r\n';
 }
 let kitBusy = false;
@@ -13218,10 +13304,11 @@ async function kitExport() {
     if (soList().some(p => p.done)) try { add(`06_vynos_v_naturu_${day}.csv`, enc.encode(toSoSheet()), 'ведомость выноса в натуру') } catch (e) { missing.push('ведомость выноса: ' + ((e && e.message) || e)); }
     try { const r = landXml(landXmlData()); add(`07_plan_${day}_landxml.xml`, enc.encode(r.xml), `LandXML: точек ${r.n.points}, линий ${r.n.lines}, треугольников поверхности ${r.n.tris}`); } catch (e) { missing.push('LandXML: ' + ((e && e.message) || e)); }
     let check = []; try { check = checkPlan(); } catch (e) { missing.push('проверка перед сдачей не выполнилась: ' + ((e && e.message) || e)); }
-    files.unshift({ name: '00_opis.txt', data: enc.encode('\uFEFF' + kitInventory({ object: objectName(), cipher: meta().cipher, date: new Date().toLocaleDateString('ru-RU'), files: list, missing, check })) });
+    let self = null; try { self = await kitSelfCheck(files); } catch (e) { console.warn('самопроверка файлов', e); }
+    files.unshift({ name: '00_opis.txt', data: enc.encode('\uFEFF' + kitInventory({ object: objectName(), cipher: meta().cipher, date: new Date().toLocaleDateString('ru-RU'), files: list, missing, check, self })) });
     download(`komplekt_ID_${day}.zip`, makeZip(files), 'application/zip');
     const nb = check.filter(c => c.level === 'bad').length;
-    toast(`Комплект: ${list.length} файлов и опись${missing.length ? `; не вошло — ${missing.length} (см. опись)` : ''}${nb ? `. Проверка: ошибок — ${nb}, они перечислены в описи` : ''}`);
+    toast(`Комплект: ${list.length} файлов и опись${self && self.bad.length ? `. ВНИМАНИЕ: файлов с ошибкой строения — ${self.bad.length}, они названы в описи` : ''}${missing.length ? `; не вошло — ${missing.length} (см. опись)` : ''}${nb ? `. Проверка: ошибок — ${nb}, они перечислены в описи` : ''}`);
   } catch (e) { toast('Комплект не собран: ' + ((e && e.message) || e)); }
   finally { kitBusy = false; }
 }
