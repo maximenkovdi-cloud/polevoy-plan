@@ -2063,7 +2063,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 177;
+const APP_BUILD = 178;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000;
@@ -4635,6 +4635,17 @@ function editNote(line, isNew, spec) {
     save(); redrawAll(); showCard('line', line);
   }, isNew ? 'Готово' : 'Сохранить');
 }
+// поля пикетажа в форме линии; net — сеть (пусто = пикетаж не ведётся). У не первого участка трассы — только справка: пикеты считаются от начала трассы
+function pkFields(line, net) {
+  const kmF = line.pkFmt === 'km'; let rp = null; try { rp = typeof routeId === 'function' && routeId(line) ? routeParts(line, data.lines) : null; } catch (e) { rp = null; }
+  if (rp && rp.parts.length > 1 && rp.parts.indexOf(line) > 0) { const head = rp.parts[0];
+    return [{ key: 'pkInfo', label: 'Пикетаж', type: 'select', value: '', options: [['', hasPk(head) ? `сквозной, от начала трассы L${head.no || ''}; начало этого участка — ${pkLabel(0, line.pk0, 1, line.pkFmt)}` : `сквозной, от начала трассы L${head.no || ''} — начальный ПК задайте там`]],
+      hint: 'Участок входит в трассу: начальный ПК задаётся только у первого участка. Свой счёт — уберите линию из трассы («Ещё…»).' }]; }
+  return [{ key: 'pkFmt', label: 'Пикетаж', type: 'select', value: kmF ? 'km' : 'pk', options: [['pk', 'ПК 39+45'], ['km', 'км 1038+345']], half: true },
+    { key: 'pk0', label: kmF ? 'Начало трассы, км' : 'Начальный ПК', type: 'number', value: line.pk0 == null || line.pk0 === '' ? '' : kmF ? +(Number(line.pk0) / 10).toFixed(4) : line.pk0, placeholder: kmF ? 'например 1038,345' : 'например 39', half: true,
+      hint: net ? 'Пусто — пикетаж у этой сети не ведётся. Нужен для профиля, ведомости заложения и подписей опознавательных знаков («км 1038+345»).' : 'Для «км»: километр начала трассы по трубопроводу, если знаете (1038,345); пусто — счёт от 0 в первой точке, поправите потом' },
+    { key: 'pkDir', label: 'Нумерация по ходу', type: 'select', value: line.pkDir || 1, options: [[1, 'растёт: 39, 40…'], [-1, 'убывает: 39, 38…']], half: true }];
+}
 function editLine(line, isNew) {
   const spec = LINES[line.type] || LINES.plain;
   if (spec.kind === 'building') return editBuilding(line, isNew);
@@ -4662,6 +4673,7 @@ function editLine(line, isNew) {
     if (spec.kind === 'power') fields.push({ key: 'solid', label: 'Между опорами', type: 'select', value: (line.attr || {}).solid ? 1 : 0, half: true,
       options: [[0, 'только стрелки у опор'], [1, 'сплошная линия']], hint: 'Каждая точка — опора; стрелки сами смотрят на соседние. Ответвление: начните новую ЛЭП с существующей опоры — точка привяжется. Застроенная территория — со стрелками, незастроенная — сплошной (ГКИНП, п. 175).' });
     if (NET_LINE_KINDS.has(spec.kind)) fields.push(...netFields(line, spec));
+    if (NET_LINE_KINDS.has(spec.kind) && !spec.closed && typeof pkFields === 'function') fields.push(...pkFields(line, true));   // пикетаж сети: начало трассы в ПК или км — для профиля, ведомости и подписей опознавательных знаков
     fields.push({ key: 'caption', label: NET_LINE_KINDS.has(spec.kind) ? 'Своя подпись (если пусто — из полей выше)' : 'Подпись вдоль линии',
       value: line.caption, placeholder: spec.placeholder ? 'например ' + spec.placeholder : 'например «гл. 1.2»',
       hint: spec.tag ? `«${spec.tag}» поставится само.` : '' });
@@ -4675,7 +4687,8 @@ function editLine(line, isNew) {
     if (NET_LINE_KINDS.has(spec.kind) && !nx) { toast('Диаметр, глубина, год и частота — числа'); return false; }   // при ошибке линия не меняется
     const pk0Shown = line.pk0 == null || line.pk0 === '' ? '' : String(line.pkFmt === 'km' ? +(Number(line.pk0) / 10).toFixed(4) : line.pk0), fmtChanged = (line.pkFmt === 'km') !== kmV;
     if ('pk0' in v && fmtChanged && String(v.pk0).replace(',', '.') === pk0Shown) { line.pkFmt = kmV ? 'km' : 'pk'; line.pkDir = Number(v.pkDir) || 1; }   // число не трогали — меняется только запись пикетажа
-    else if ('pk0' in v) { line.pkFmt = kmV ? 'km' : 'pk'; line.pk0 = kmV ? (pk0 == null ? 0 : Math.round(pk0 * 1e4) / 1e3) : pk0; line.pkDir = Number(v.pkDir) || 1; }   // км хранится в пикетах (×10)
+    else if ('pk0' in v) { line.pkFmt = kmV ? 'km' : 'pk'; line.pk0 = kmV ? (pk0 == null ? (spec.kind === 'route' ? 0 : null) : Math.round(pk0 * 1e4) / 1e3) : pk0; line.pkDir = Number(v.pkDir) || 1; }   // км хранится в пикетах (×10)
+    if ('pk0' in v && spec.kind !== 'route' && !hasPk(line)) { delete line.pk0; delete line.pkFmt; delete line.pkDir; }   // у сети пусто — пикетаж не ведётся, лишних полей нет
     if ('count' in v) line.count = Math.max(1, parseInt(v.count, 10) || 1);
     if ('state' in v) line.state = v.state || '';
     if ('solid' in v) line.attr = { ...(line.attr || {}), solid: v.solid === '1' };
@@ -7509,7 +7522,7 @@ function buildMenu(kind, obj) {
     { id: 'par', text: '∥ Параллельная линия на расстоянии (и со сдвигом по высоте)' }, { id: 'vsign', text: '⊙ Знак в каждой вершине (столбы, опоры)' }, { id: 'pkpt', text: '📍 Точка на пикете и смещении (для выноса)' }, { id: 'band', text: '▤ Точки в полосе от линии — ведомость (профиль)' }, ...(typeof profForm === 'function' && isNetLine(obj) && !closed ? [{ id: 'prof', text: '⌇ Продольный профиль сети, схема ГНБ — проект и факт (DXF, PDF)' }] : []),
     ...(closed ? [] : [{ id: 'ext', text: '⟷ Продлить или обрезать до другой линии' }, { id: 'split', text: '✂ Разрезать в крестике' }, { id: 'join', text: '⊕ Соединить с другой линией' },
       ...(typeof routeJoin === 'function' && !routeId(obj) ? [{ id: 'route', text: '⛓ Объединить в трассу: сквозные пикеты, знаки и профиль (линии остаются отдельными)' }] : []),
-      ...(typeof routeJoin === 'function' && routeId(obj) ? [{ id: 'routeprof', text: '⛓ Профиль всей трассы (PDF)' }, { id: 'route', text: '⛓ Трасса: добавить продолжение' }, { id: 'routeoff', text: '⛓ Убрать эту линию из трассы' }, { id: 'routeall', text: '⛓ Разобрать трассу целиком' }] : [])]),
+      ...(typeof routeJoin === 'function' && routeId(obj) ? [{ id: 'routeprof', text: '⛓ Профиль всей трассы (PDF)' }, { id: 'routeved', text: '⛓ Ведомость отметок заложения по всей трассе (CSV)' }, { id: 'route', text: '⛓ Трасса: добавить продолжение' }, { id: 'routeoff', text: '⛓ Убрать эту линию из трассы' }, { id: 'routeall', text: '⛓ Разобрать трассу целиком' }] : [])]),
     { id: 'rev', text: '⇄ Развернуть направление' }, { id: 'move', text: '⇲ Сдвинуть или копировать' },
     { id: 'rot', text: '⟳ Повернуть на угол' }, { id: 'mir', text: '⇋ Зеркально отразить' },
     ...(closed && obj.latlngs.length >= 4 ? [{ id: 'square', text: '∟ Выпрямить углы (дом, снятый по GPS)' }] : []),
@@ -7535,6 +7548,7 @@ function buildMenu(kind, obj) {
     if (a === 'rev') reverseLine(obj);
     if (a === 'route') routeJoin(obj);
     if (a === 'routeprof') routeProfile(obj);
+    if (a === 'routeved') routeDepthSheet(obj);
     if (a === 'routeoff') routeLeave(obj, false);
     if (a === 'routeall') routeLeave(obj, true);
     if (a === 'move') moveForm('line', obj);
@@ -7739,7 +7753,8 @@ const routeLen = l => chainLine(l).G.slice(0, l.latlngs.length - 1).reduce((a, b
 function routeSync(lines) {
   const seen = new Set(); let n = 0;
   for (const l of lines) { const id = routeId(l); if (!id || seen.has(id)) continue; seen.add(id);
-    const { parts } = routeParts(l, lines), head = parts[0]; if (parts.length < 2 || !hasPk(head)) continue;
+    const { parts } = routeParts(l, lines), head = parts[0]; if (parts.length < 2) continue;
+    if (!hasPk(head)) { for (const p of parts.slice(1)) if (hasPk(p) || p.pkFmt || p.pkDir != null) { delete p.pk0; delete p.pkFmt; delete p.pkDir; n++; } continue; }   // у начала трассы пикетажа нет — нет его и у участков
     const dir = Number(head.pkDir) < 0 ? -1 : 1; let cum = 0;
     for (let i = 1; i < parts.length; i++) { cum += routeLen(parts[i - 1]) + groundDist(routeEnd(parts[i - 1]), parts[i].latlngs[0]);
       const pk0 = +((Number(head.pk0) || 0) + dir * cum / PICKET_STEP_M).toFixed(5), p = parts[i];
@@ -7778,7 +7793,7 @@ function routeJoin(line) {                                              // «О�
   if (parts.length < 2) { toast(wrong.length ? `${routeText(wrong)} подходит концом, но идёт навстречу. Разверните: карточка линии → «Ещё…» → «Развернуть направление» — и повторите` : `Продолжения не нашёл: у L${line.no || ''} нет участка той же сети, который начинается в её конце или кончается в её начале (ближе ${ROUTE_SNAP_M} м)`); return; }
   const pkOther = parts.slice(1).filter(hasPk), total = parts.reduce((a, l) => a + routeLen(l), 0);
   const T = l => esc(routeText(l)), TL = l => esc(l.map(q => 'L' + (q.no || '')).join(', ')), h0 = esc('L' + (parts[0].no || ''));
-  ask(`Объединить в трассу: ${T(parts)}, всего ${mText(total, 2)} м?<br><br>Линии остаются отдельными (у каждой свои свойства), меняется счёт: пикеты — сквозные от начала ${h0}, опознавательные знаки и профиль — по всей трассе.${pkOther.length && hasPk(parts[0]) ? `<br><br>Начальные ПК у ${TL(pkOther)} заменятся сквозными.` : ''}${hasPk(parts[0]) ? '' : `<br><br>У ${h0} не задан начальный ПК — задайте его в «Изменить», и пикеты остальных участков посчитаются от него сами.`}${wrong.length ? `<br><br>Не вошли (идут навстречу): ${TL(wrong)}.` : ''}`, 'Объединить').then(y => {
+  ask(`Объединить в трассу: ${T(parts)}, всего ${mText(total, 2)} м?<br><br>Линии остаются отдельными (у каждой свои свойства), меняется счёт: пикеты — сквозные от начала ${h0}, опознавательные знаки и профиль — по всей трассе.${pkOther.length ? `<br><br>Начальные ПК у ${TL(pkOther)} ${hasPk(parts[0]) ? 'заменятся сквозными' : 'будут убраны: счёт пойдёт от начала трассы'}.` : ''}${hasPk(parts[0]) ? '' : `<br><br>У ${h0} не задан начальный ПК — задайте его в «Изменить», и пикеты остальных участков посчитаются от него сами.`}${wrong.length ? `<br><br>Не вошли (идут навстречу): ${TL(wrong)}.` : ''}`, 'Объединить').then(y => {
     if (!y) return; if (parts.some(l => lineById(l.id) !== l)) { toast('План изменился — повторите'); return; }
     const old = new Set(parts.map(routeId).filter(Boolean)), id = 'r' + uid();
     for (const l of data.lines) if (parts.includes(l) || old.has(routeId(l))) l.attr = { ...(l.attr || {}), route: id };   // прежние трассы этих участков вливаются в новую
@@ -7800,6 +7815,13 @@ function routeLeave(line, all) {                                        // уб�
   routeTidy(id);
   save(); redrawAll(); showCard('line', line); toast(all ? 'Трасса разобрана: линии снова считаются по отдельности. Пикеты остались как были — ↶ вернёт' : `L${line.no || ''} больше не в трассе — ↶ вернёт`);
 }
+function routeDepthSheet(line) {                                        // ведомость отметок заложения по всей трассе — CSV со сквозным пикетажем
+  const { parts } = routeParts(lineById(line.id) || line, data.lines); if (parts.length < 2) { toast('Линия не в трассе'); return; }
+  let v = null; try { v = toDepthSheet(routeLine(parts)); } catch (e) { toast('Ведомость трассы не собрана: ' + ((e && e.message) || e)); return; }
+  if (!v) { toast('Ведомость не из чего собрать: у вершин участков трассы нет отметок'); return; }
+  download(`vedomost_zalozheniya_trassy_${parts.map(l => 'L' + (l.no || '')).join('-').slice(0, 60)}_${today()}.csv`, new TextEncoder().encode(v), 'text/csv');
+  toast(`Ведомость заложения трассы ${routeText(parts)} сохранена`);
+}
 async function routeProfile(line) {                                     // сквозной профиль трассы — PDF (проектные отметки и правка — у каждого участка)
   const { parts } = routeParts(lineById(line.id) || line, data.lines); if (parts.length < 2) { toast('Линия не в трассе'); return; }
   try { toast('Собираю профиль трассы…'); const v = routeLine(parts), p = await profPdfData(v);
@@ -7807,6 +7829,14 @@ async function routeProfile(line) {                                     // ск�
     download(`profil_trassy_${parts.map(l => 'L' + (l.no || '')).join('-').slice(0, 60)}_${today()}.pdf`, p.data, 'application/pdf');
     toast(`Профиль трассы ${routeText(parts)}: ${p.pages} стр.${p.cut ? `; не вошло точек: ${p.cut} — трасса длинная, профиль участков делайте по отдельности` : ''}`);
   } catch (e) { toast('Профиль трассы не собран: ' + ((e && e.message) || e)); }
+}
+const SIDE_MARKS = ['ozSat', 'ozWalk'];                                  // пометки «слева / справа по ходу линии»
+// свойства общей линии после соединения: свою сторону — зеркально, если линию развернули; чего у неё нет — берём у присоединённой (тоже с учётом её разворота). → новые attr или null (менять нечего)
+function sideMarks(mine, mineRev, theirs, theirsRev) {
+  const flip = v => v === 'L' ? 'R' : 'L', ok = v => v === 'L' || v === 'R'; let out = null;
+  for (const k of SIDE_MARKS) { const m = (mine || {})[k], t = (theirs || {})[k], v = ok(m) ? (mineRev ? flip(m) : m) : ok(t) ? (theirsRev ? flip(t) : t) : null;
+    if (v && v !== m) out = { ...(out || mine || {}), [k]: v }; }
+  return out;
 }
 const JOIN_ASK_M = 1;
 function joinLines(line, other) {
@@ -7824,6 +7854,7 @@ function joinLines(line, other) {
     let a = A.slice(), ah = pad(line, line.hs, null), ad = pad(line, line.tdep, ''), b = B.slice(), bh = pad(other, other.hs, null), bd = pad(other, other.tdep, ''), an = pad(line, line.nos, null), bn = pad(other, other.nos, null);
     if (pick.i === 0) { a.reverse(); ah.reverse(); ad.reverse(); an.reverse(); }   // к концу первой
     if (pick.j !== 0) { b.reverse(); bh.reverse(); bd.reverse(); bn.reverse(); }   // от начала второй
+    if (typeof sideMarks === 'function') { const at = sideMarks(line.attr, pick.i === 0, other.attr, pick.j !== 0); if (at) line.attr = at; }   // сторона зоны (провод-спутник, здания у кабеля) — за своей стороной
     if (pick.d < 0.01) { b = b.slice(1); bh = bh.slice(1); bd = bd.slice(1); bn = bn.slice(1); }   // концы совпали — одна вершина
     const nn = an.concat(bn); if (nn.some(v => v != null)) line.nos = nn; else delete line.nos;
     line.latlngs = a.concat(b);
@@ -7984,7 +8015,8 @@ function reverseLine(line) {
   if (slopeToe(line.attr)) line.attr = { ...line.attr, toe: slopeToe(line.attr).slice().reverse(), ...(Array.isArray(line.attr.toeHs) ? { toeHs: line.attr.toeHs.slice().reverse() } : {}) };   // подошва откоса — в ту же сторону
   if (line.tdep) line.tdep = line.latlngs.map((_, k) => line.tdep[n - 1 - k] != null ? line.tdep[n - 1 - k] : '');
   if (Array.isArray(line.pd) && line.pd.length) { const C2 = chainLine(line), L2 = C2.G.reduce((a, b) => a + b, 0); line.pd = line.pd.map(q => ({ ...q, s: +Math.max(0, L2 - q.s).toFixed(3) })).sort((a, b) => a.s - b.s); }   // проектные отметки профиля — за трассой
-  if (line.attr && (line.attr.ozSat === 'L' || line.attr.ozSat === 'R')) line.attr = { ...line.attr, ozSat: line.attr.ozSat === 'L' ? 'R' : 'L' };   // провод-спутник газопровода остаётся на своей стороне
+  if (line.attr && (line.attr.ozSat === 'L' || line.attr.ozSat === 'R')) line.attr = { ...line.attr, ozSat: line.attr.ozSat === 'L' ? 'R' : 'L' };
+  if (line.attr && (line.attr.ozWalk === 'L' || line.attr.ozWalk === 'R')) line.attr = { ...line.attr, ozWalk: line.attr.ozWalk === 'L' ? 'R' : 'L' };   // здания у кабеля под тротуаром остаются на своей стороне   // провод-спутник газопровода остаётся на своей стороне
   save(); redrawAll(); showCard('line', line);
   toast(`L${line.no || ''}: начало и конец поменялись местами${(data.points || []).some(p => (p.attr || {}).pk === line.id) ? ' — подписи пикет-смещения теперь от нового начала' : ''} — ↶ вернёт`);
 }
@@ -8044,7 +8076,7 @@ function transformLine(line, f, zone, act, what) {
   const ll2 = xyLL(f(line.latlngs.map(a => planeXY(L.latLng(a), zone))), zone);
   const sideK = (LINES[line.type] || {}).kind, flipSide = what.flip && (sideK === 'fence' || sideK === 'relief');   // засечки оград, бергштрихи, штрихи откосов — по флажку стороны
   const flipped = a => ({ ...(a || {}), flip: (a && a.flip) ? 0 : 1 });
-  const satFlip = a => what.flip && a && (a.ozSat === 'L' || a.ozSat === 'R') ? { ...a, ozSat: a.ozSat === 'L' ? 'R' : 'L' } : a;   // зеркало: провод-спутник — на зеркальную сторону
+  const sideFlip = (a, k) => what.flip && a && (a[k] === 'L' || a[k] === 'R') ? { ...a, [k]: a[k] === 'L' ? 'R' : 'L' } : a, satFlip = a => sideFlip(sideFlip(a, 'ozSat'), 'ozWalk');   // зеркало: провод-спутник — на зеркальную сторону
   const circ = line.attr && line.attr.circle ? tr([line.attr.circle.lat, line.attr.circle.lng]) : null;
   const toe2 = slopeToe(line.attr) ? xyLL(f(slopeToe(line.attr).map(a => planeXY(L.latLng(a), zone))), zone) : null;   // подошва откоса — тем же поворотом / отражением
   if (act === 'copy') {
@@ -11838,7 +11870,10 @@ function toDxf() {
       for (const q of part) ent(0, 'VERTEX', 8, layAx, 10, f3(q.x), 20, f3(q.y), 30, zs ? q.z.toFixed(3) : 0, 70, zs ? 32 : 0);
       ent(0, 'SEQEND', 8, layAx);
     }
-    if (ozOn) { const w = ozWidth(l) || (typeof ozSite === 'function' ? ozSite(l, V3, data.lines, m => m.latlngs.map(ll => { const c = sk42(ll[0], ll[1]); return { x: +f3(c.y), y: +f3(c.x) }; })) : null); if (w) ozItems.push({ V: V3, w }); }   // рисуются после всех подписей — обходят их
+    if (ozOn) { const w = ozWidth(l) || (typeof ozSite === 'function' ? ozSite(l, V3, data.lines, m => m.latlngs.map(ll => { const c = sk42(ll[0], ll[1]); return { x: +f3(c.y), y: +f3(c.x) }; })) : null);
+      let Vz = V3, skipZ = false;
+      if (w && !w.site && typeof ozRouteV === 'function') try { const rz = ozRouteV(l, w, data.lines); if (rz === false) skipZ = true; else if (rz) Vz = rz.map(ll => { const c = sk42(ll[0], ll[1]); return { x: +f3(c.y), y: +f3(c.x), z: 0 }; }); } catch (e) { console.warn('зона трассы', e); }   // трасса из участков — зона одной линией, без разрывов на стыках
+      if (w && !skipZ) ozItems.push({ V: Vz, w }); }   // рисуются после всех подписей — обходят их
     if (pref('dxfSyms', true) && DXF_SYM_KINDS.has(sp.kind) && !(sp.style === 'slope' && slopeToe(l.attr)) && !['project', 'staked', 'build', 'approx'].includes(l.state)) try {   // знаки «как пером» — на своём слое: для КРЕДО его можно отключить
       const km = DXF_M_PER_MM; if (!symO) { symO = { x: V3[0].x, y: V3[0].y }; for (const p of data.points) if ((POINTS[p.type] || {}).pole || /^pole_/.test(p.type)) { const [x, y] = xyz([p.lat, p.lng]); symPoles.push(window.L.point((+x - symO.x) / km * DXF_CAP_K, -(+y - symO.y) / km * DXF_CAP_K)); } }   // опоры-знаки уже стоят блоками — второй кружок не рисуем
       const P = (sp.closed && V3.length > 2 ? V3.concat([V3[0]]) : V3).map(q => window.L.point((q.x - symO.x) / km * DXF_CAP_K, -(q.y - symO.y) / km * DXF_CAP_K));   // window.L: в toDxf своё «L» — массив строк
@@ -12145,6 +12180,7 @@ function isPfNotes(pf) {                                                // ра�
 // Ширина — по правилам охраны (База знаний, разд. 38): газ 2 м от оси, электрокабель 1 м от крайнего кабеля, теплосеть 3 м от края канала,
 // связь 2 м, ВЛ — по напряжению из подписи. Водопровод и канализация — федеральной ширины нет: только своя (по проекту)
 const OZ_DASH = [3, 1.5];                                              // мм листа: штрих и пробел (ГОСТ 2.303 — штриховая)
+const OZ_ISO_M = 5, OZ_WALK_BLD_M = 0.6, OZ_WALK_ROAD_M = 1;             // ПП РФ № 160, прил.: подп. «а» (СИП, изолированные провода 1–20 кВ в населённом пункте) и подп. «б» (кабель до 1 кВ в городе под тротуаром)
 const OZ_KV = [[1, 2], [20, 10], [35, 15], [110, 20], [220, 25], [500, 30], [750, 40], [1150, 55]];   // ВЛ до U кВ включительно — м от крайних проводов (ПП РФ № 160, прил., подп. «а»)
 const OZ_RULES = {                                                      // вид сети → [в примечании, ширина м, от чего, норма]
   gas: ['газопровода', 2, 'от оси', 'ПП РФ № 878, п. 7 «а»'],
@@ -12173,6 +12209,8 @@ function ozWidth(l) {                                                   // {a �
   if (wire) {
     const kv0 = ozKv(at.volt, true) ?? ozKv(l.caption) ?? (l.type === 'lep_lv' ? 0.4 : null), kv = l.type === 'lep_lv' && kv0 > 1 && /^\s*\d+([.,]\d+)?\s*$/.test(String(at.volt == null ? '' : at.volt)) ? 0.4 : kv0, row = kv == null ? null : OZ_KV.find(([u]) => kv <= u + 1e-9);
     if (!row) return null;                                              // напряжение не подписано — ширину не угадываем
+    if (at.ozIso && kv > 1 && kv <= 20 + 1e-9) { const w5 = OZ_ISO_M + base, c5 = `${planNum(kv, kv % 1 ? 1 : 0)} кВ`;   // СИП, изолированные провода в границах населённого пункта
+      return { a: w5, b: w5, key: 'vl-iso|' + c5, what: 'ВЛ ' + c5 + ' с самонесущими или изолированными проводами в границах населённого пункта', rule: `${OZ_ISO_M} м от крайних проводов (ПП РФ № 160, прил., подп. «а»: 1–20 кВ — 10 м, 5 — для линий с самонесущими или изолированными проводами, размещённых в границах населённых пунктов)` }; }
     const w = row[1] + base, cls = kv <= 1 ? 'до 1 кВ' : `${planNum(kv, kv % 1 ? 1 : 0)} кВ`;
     return { a: w, b: w, key: 'vl|' + row[1] + '|' + cls, what: 'ВЛ ' + cls, rule: `${row[1]} м от крайних проводов (ПП РФ № 160, прил., подп. «а»)` };
   }
@@ -12182,6 +12220,9 @@ function ozWidth(l) {                                                   // {a �
     const s = 3 + base, o = 2 + base;
     return { a: at.ozSat === 'L' ? s : o, b: at.ozSat === 'L' ? o : s, key: 'gas-sat', what: 'газопровода с проводом-спутником', rule: '3 м со стороны провода, 2 м с другой (ПП РФ № 878, п. 7 «б»)' };
   }
+  if (rk === 'el' && sp.kind === 'cable' && (at.ozWalk === 'L' || at.ozWalk === 'R')) { const bare = /^\s*\d+([.,]\d+)?\s*$/.test(String(at.volt == null ? '' : at.volt)) ? +String(at.volt).trim().replace(',', '.') : null, kvc = bare != null && bare > 0 ? (bare >= 100 ? bare / 1000 : bare) : ozKv(at.volt, true) ?? ozKv(l.caption);   // кабель до 1 кВ в городе под тротуаром: 0,6 м к зданиям, 1 м к проезжей части; голое число от 100 («380», «6000») — вольты, меньше — кВ
+    if (kvc == null || kvc <= 1 + 1e-9) { const bld = OZ_WALK_BLD_M + base, road = OZ_WALK_ROAD_M + base;
+      return { a: at.ozWalk === 'L' ? bld : road, b: at.ozWalk === 'L' ? road : bld, key: 'el-walk', what: 'электрокабеля до 1 кВ под тротуаром', rule: `${String(OZ_WALK_BLD_M).replace('.', ',')} м в сторону зданий и сооружений, ${OZ_WALK_ROAD_M} м в сторону проезжей части улицы (ПП РФ № 160, прил., подп. «б»)` }; } }
   if (rk === 'comm' && at.ozPart) return { a: r[1] + base, b: r[1] + base, key: 'comm-part', part: true, what: 'кабеля технологической связи трубопровода', rule: `${r[1]} м ${r[2]} (${r[3]}); в пределах охранной зоны трубопровода отдельно не показана` };
   return { a: r[1] + base, b: r[1] + base, key: rk || 'comm', what: r[0], rule: `${r[1]} м ${r[2]} (${r[3]})`, main: rk === 'oil' };
 }
@@ -12192,6 +12233,14 @@ function ozWidth(l) {                                                   // {a �
 // резервуарные парки, компрессорные и газораспределительные станции, узлы измерения, эстакады, пункты подогрева) или на 50 м (ёмкости конденсата, амбары аварийного выпуска).
 // Граница территории — ограда, замкнутая привязкой (первая и последняя вершины совпадают).
 const OZ_SITE = { 100: 'станции, резервуарного парка, узла измерения', 50: 'ёмкостей конденсата, амбара аварийного выпуска' }, OZ_SITE_CLOSE_M = 0.1;
+// зона трассы из нескольких участков: у первого участка — вершины всей трассы (зона одной линией), у остальных — false (не рисовать второй раз);
+// null — линия не в трассе или ширина зон у участков разная (тогда каждый участок рисует свою, как раньше)
+function ozRouteV(l, w, lines) {
+  if (typeof routeId !== 'function' || !routeId(l)) return null;
+  const rp = routeParts(l, lines); if (rp.parts.length < 2 || !rp.parts.includes(l)) return null;
+  const same = rp.parts.every(p => { const x = ozWidth(p); return x && x.key === w.key && x.a === w.a && x.b === w.b; }); if (!same) return null;
+  return rp.parts[0] === l ? routeLine(rp.parts).latlngs : false;
+}
 function ozSiteRing(V) {                                                // замкнутый контур без повтора первой вершины или null, если ограда не замкнута
   const P = V.filter((q, i) => i === 0 || Math.hypot(q.x - V[i - 1].x, q.y - V[i - 1].y) > 1e-6);
   if (P.length < 4 || Math.hypot(P[0].x - P[P.length - 1].x, P[0].y - P[P.length - 1].y) > OZ_SITE_CLOSE_M) return null;
@@ -12373,19 +12422,22 @@ function ozSiteForm(l) {                                                // ка�
 }
 function ozForm(l) {                                                    // карточка линии → «Построения» → «Охранная зона»
   const at = l.attr || {}, gas = NET_KIND[l.type] === 'gas', oil = l.type === 'p_n', comm = NET_KIND[l.type] === 'comm', w = ozWidth({ ...l, attr: { ...at, oz: '' } });
+  const wire = (LINES[l.type] || {}).kind === 'power', cab = (LINES[l.type] || {}).kind === 'cable' && NET_KIND[l.type] === 'el';
   const sv = v => v == null ? '' : String(v).replace('.', ',');
   openForm('Охранная зона · L' + (l.no || ''), [
     { key: 'oz', label: 'Ширина в каждую сторону, м', value: sv(at.oz), placeholder: w ? 'по правилам: ' + w.rule : 'по проекту — впишите', hint: 'Пусто — по правилам охраны (газ 2 м, кабель 1 м, теплосеть 3 м, связь 2 м вне населённых пунктов, магистральный нефтепровод 25 м, ВЛ — по напряжению). Если ширину задаёт проект, владелец сети (связь в городе) или это ВЛ 1–20 кВ из СИП в населённом пункте (5 м) — впишите её. 0 — зону не рисовать. Зона — на листе DXF и в PDF листа у исполнительной схемы' },
     { key: 'ozBase', label: 'От линии до края канала или крайнего кабеля, м', value: sv(at.ozBase), placeholder: '0', hint: 'Зона считается от края канала, крайнего кабеля или провода. Если линия нарисована по оси — впишите половину ширины', half: true },
     ...(oil ? [{ key: 'ozMain', label: 'Магистральный нефтепровод', type: 'select', value: at.ozMain ? '1' : '', options: [['', 'нет — ширину вписать свою'], ['1', 'да — 25 м от оси (Правила охраны 1992 г., п. 4.1)']], half: true }] : []),
     ...(comm ? [{ key: 'ozPart', label: 'Технологическая связь трубопровода', type: 'select', value: at.ozPart ? '1' : '', options: [['', 'нет — обычная линия связи'], ['1', 'да — в составе магистрального трубопровода']], hint: 'Правила охраны магистральных трубопроводов, п. 1.2: линии технологической связи входят в состав трубопровода. Зона кабеля 2 м рисуется только там, где она выходит за охранную зону трубопровода, — два пунктира не накладываются (так принято в программе, отдельной нормы нет). Трубопровод должен быть отмечен «магистральный» в своей карточке; если у кабеля вписана своя ширина зоны, признак не действует.' }] : []),
+    ...(wire ? [{ key: 'ozIso', label: 'Провода СИП или изолированные, в населённом пункте', type: 'select', value: at.ozIso ? '1' : '', options: [['', 'нет — обычная ширина по напряжению'], ['1', 'да — 5 м (только для 1–20 кВ)']], hint: 'ПП РФ № 160, прил., подп. «а», строка 1–20 кВ: «10 (5 — для линий с самонесущими или изолированными проводами, размещенных в границах населенных пунктов)». Нужны оба условия: такие провода и граница населённого пункта. Для других напряжений отметка не действует.' }] : []),
+    ...(cab ? [{ key: 'ozWalk', label: 'Кабель до 1 кВ в городе под тротуаром', type: 'select', value: at.ozWalk === 'L' || at.ozWalk === 'R' ? at.ozWalk : '', options: [['', 'нет — 1 м в каждую сторону'], ['L', 'да; здания слева по ходу линии — там 0,6 м'], ['R', 'да; здания справа по ходу линии — там 0,6 м']], hint: 'ПП РФ № 160, прил., подп. «б»: «при прохождении кабельных линий напряжением до 1 киловольта в городах под тротуарами — на 0,6 метра в сторону зданий и сооружений и на 1 метр в сторону проезжей части улицы». Нужны три условия: до 1 кВ, город, под тротуаром. Если у кабеля подписано напряжение выше 1 кВ — отметка не действует.' }] : []),
     ...(gas ? [{ key: 'ozSat', label: 'Провод-спутник (газопровод ПЭ)', type: 'select', value: at.ozSat || '', options: [['', 'нет'], ['L', 'слева по ходу линии — там 3 м'], ['R', 'справа по ходу линии — там 3 м']], half: true }] : [])
   ], v => {
     const n = s => String(s == null ? '' : s).trim().replace(',', '.');
     const oz = n(v.oz), base = n(v.ozBase);
     if (oz && !(/^\d+(\.\d+)?$/.test(oz) && +oz <= 500)) { toast('Ширина — число метров от 0 до 500'); return false; }
     if (base && !(/^\d+(\.\d+)?$/.test(base) && +base <= 50)) { toast('До края канала — число метров от 0 до 50'); return false; }
-    const a = { ...at }; delete a.oz; delete a.ozBase; delete a.ozSat; delete a.ozMain; delete a.ozPart; if (oil && v.ozMain === '1') a.ozMain = true; if (comm && v.ozPart === '1') a.ozPart = true;
+    const a = { ...at }; delete a.oz; delete a.ozBase; delete a.ozSat; delete a.ozMain; delete a.ozPart; delete a.ozIso; delete a.ozWalk; if (wire && v.ozIso === '1') a.ozIso = true; if (cab && (v.ozWalk === 'L' || v.ozWalk === 'R')) a.ozWalk = v.ozWalk; if (oil && v.ozMain === '1') a.ozMain = true; if (comm && v.ozPart === '1') a.ozPart = true;
     if (oz) a.oz = +oz;
     if (base && +base) a.ozBase = +base;
     if (gas && (v.ozSat === 'L' || v.ozSat === 'R')) a.ozSat = v.ozSat;
@@ -13296,6 +13348,12 @@ async function kitExport() {
       if (p && p.cut) missing.push(`профиль L${l.no || ''}: вошли не все точки, ещё ${p.cut} — нет (разделите трассу)`); if (p && p.stepBad) missing.push(`схема ГНБ L${l.no || ''}: шаг точек больше нормы на ${p.stepBad} уч.`); } catch (e) { missing.push(`профиль L${l.no || ''}: ` + ((e && e.message) || e)); }
     if (profLines.length > KIT_PROF_MAX) missing.push(`профили: вошли первые ${KIT_PROF_MAX} из ${profLines.length}`);
     if (!profLines.length) missing.push('продольные профили: ни у одной сети нет проектных отметок и отметки «переход ГНБ»');
+    if (typeof routeUnits === 'function') try { let nR = Math.min(profLines.length, KIT_PROF_MAX);                // трассы из нескольких участков (предел числа профилей — общий с участками) — профиль и ведомость по всей трассе, со сквозным пикетажем
+      for (const u of routeUnits(data.lines.filter(l => l && isNetLine(l) && !(LINES[l.type] || {}).closed && Array.isArray(l.latlngs) && l.latlngs.length >= 2))) { if (!u.parts || !(Array.isArray(u.line.pd) && u.line.pd.length)) continue; if (++nR > KIT_PROF_MAX) { missing.push(`профили трасс: вошли не все — предел ${KIT_PROF_MAX} профилей на комплект`); break; }
+        const tag = u.parts.map(l => 'L' + String(l.no || '').replace(/[^\wА-Яа-яЁё-]+/g, '_')).join('-').slice(0, 60); toast(`Профиль трассы ${routeText(u.parts)}…`);
+        const p = await profPdfData(u.line); if (p) add(`04_profil_trassy_${tag}_${day}.pdf`, p.data, `продольный профиль всей трассы ${routeText(u.parts)}, PDF (${p.pages} стр.)`);
+        const v = p ? toDepthSheet(u.line) : null; if (v) add(`04_vedomost_zalozheniya_trassy_${tag}_${day}.csv`, enc.encode(v), `ведомость отметок заложения по всей трассе ${routeText(u.parts)} (CSV для Excel)`);
+        if (p && p.cut) missing.push(`профиль трассы ${routeText(u.parts)}: вошли не все точки, ещё ${p.cut} — нет`); } } catch (e) { missing.push('профиль трассы: ' + ((e && e.message) || e)); }
     for (const kind of ['gro', 'axes']) try { const v = ((meta().acts || {})[kind]), nm = kind === 'gro' ? 'акт освидетельствования ГРО' : 'акт разбивки осей';
       if (!v) { missing.push(nm + ': не делался (Меню → «Акты по 344/пр»)'); continue; }
       if (!String(v.no || '').trim() || !String(v.date || '').trim()) { missing.push(nm + ': нет номера или даты — откройте акт и сделайте его заново'); continue; }
