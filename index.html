@@ -1251,7 +1251,7 @@ const YandexJsLayer = L.Layer.extend({
       this._ym = new ym.Map(this._inner, { center: [c.lat, c.lng], zoom: m.getZoom(), type: this._type, controls: [] }, { avoidFractionalZoom: false, yandexMapDisablePoiInteractivity: true });
       this._ym.behaviors.disable(['drag', 'scrollZoom', 'dblClickZoom', 'multiTouch', 'rightMouseButtonMagnifier', 'leftMouseButtonMagnifier']);
       this._sync();
-    }, () => this._map && this._inner === inner && toast(navigator.onLine ? 'Снимок Яндекса не загрузился: проверьте ключ JavaScript API (Настройки → «Ключ Яндекс Карт: спутник»)' : 'Снимок Яндекса работает только при интернете'));
+    }, () => this._map && this._inner === inner && netUp().then(up => toast(up ? 'Снимок Яндекса не загрузился: проверьте ключ JavaScript API (Настройки → «Ключ Яндекс Карт: спутник»)' : 'Нет интернета: снимок Яндекса работает только при связи')));
   },
   onRemove(m) {
     m.off('moveend zoomend viewreset resize', this._sync, this); m.off('zoomanim', this._anim, this);
@@ -1359,8 +1359,7 @@ for (const b of Object.values(bases)) for (const l of baseLayers(b)) {
     if (l instanceof SatTiles && !(e.error && e.error.net)) return;    // у снимков «нет куска» (404) — не повод говорить «нет связи»
     if (++tileErrs < 6 || Date.now() - tileErrAt < 60000) return;
     tileErrAt = Date.now(); tileErrs = 0;
-    if (l === bases[Y_MAP] && navigator.onLine) { toast('Схема Яндекса не грузится: проверьте ключ (Настройки → «Ключ Яндекс Карт»). Новый ключ включается до 15 минут'); return; }
-    toast(navigator.onLine ? 'Подложка не грузится — нет связи или сервер не отвечает. Видно то, что уже смотрели при связи' : 'Нет интернета: подложка видна только там, где её уже смотрели при связи');
+    netUp().then(up => toast(!up ? 'Нет интернета: подложка видна только там, где её уже смотрели при связи' : l === bases[Y_MAP] ? 'Схема Яндекса не грузится: проверьте ключ (Настройки → «Ключ Яндекс Карт»). Новый ключ включается до 15 минут' : 'Подложка не грузится — сервер не отвечает. Видно то, что уже смотрели при связи'));
   });
 }
 const shiftText = s => s.e || s.n ? `${mText(Math.hypot(s.e, s.n), 2)} м (восток ${mText(s.e, 2)}, север ${mText(s.n, 2)})` : 'нет';
@@ -2063,14 +2062,26 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 171;
+const APP_BUILD = 172;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
+const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000;
+const netSeen = { at: 0, up: true, run: null };
+function netUp() {                                                      // → Promise<boolean>: связь с интернетом есть
+  if (!navigator.onLine) return Promise.resolve(false);
+  if (Date.now() - netSeen.at < NET_PROBE_KEEP_MS) return Promise.resolve(netSeen.up);
+  if (netSeen.run) return netSeen.run;
+  const ac = typeof AbortController === 'function' ? new AbortController() : null, tm = setTimeout(() => ac && ac.abort(), NET_PROBE_MS);
+  netSeen.run = Promise.race([fetch(UPDATE_URL + '?t=' + Date.now(), { method: 'HEAD', cache: 'no-store', ...(ac ? { signal: ac.signal } : {}) }).then(() => true, () => false), new Promise(r => setTimeout(() => r(false), NET_PROBE_MS + 500))])
+    .then(up => { clearTimeout(tm); netSeen.at = Date.now(); netSeen.up = up; netSeen.run = null; return up; });
+  return netSeen.run;
+}
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
 // manual — из меню: сказать, чем кончилась проверка (нет связи, последняя версия, есть новая)
 async function checkUpdate(manual) {
   if (!NATIVE) { if (manual) toast(`Сборка ${APP_BUILD}. Обновления проверяются в Android-приложении`); return; }
   if (!navigator.onLine) { if (manual) toast('Нет интернета — проверю, когда появится связь'); return; }
+  if (manual && typeof netUp === 'function' && !(await netUp())) { toast('Нет интернета — обновления проверю, когда появится связь'); return; }
   try {
     const r = await fetch(UPDATE_URL + '?t=' + Date.now(), { cache: 'no-store' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -3949,7 +3960,7 @@ function showCard(kind, obj) {
       if (bot != null && hasH(obj.h)) kv.push(['Глубина', mText(Number(obj.h) - bot, 2) + ' м']);
       if (a.wd || a.wm) kv.push(['Колодец', esc([a.wm, a.wd ? 'Ø ' + a.wd + ' мм' : ''].filter(Boolean).join(', '))]);
     }
-    if (obj.q) kv.push(['Точность', `±${cmText(obj.q.acc)} в плане · ${fixText(obj.q.fix)}${obj.q.src === 'measure' ? ' · усреднено' : ''}<br><span style="color:var(--muted)">${new Date(obj.q.at).toLocaleString('ru-RU')}</span>`]);
+    if (obj.q) kv.push(['Точность', `±${cmText(obj.q.acc)} в плане · ${esc(fixText(obj.q.fix))}${obj.q.src === 'measure' ? ' · усреднено' : ''}<br><span style="color:var(--muted)">${new Date(obj.q.at).toLocaleString('ru-RU')}</span>`]);
     else if (obj.approx != null) kv.push(['Точность', `<b style="color:#ef6c00">приближённо ±${mText(obj.approx, 2)} м</b>`]);
     else if (obj.rough) kv.push(['Точность', '<b style="color:#ef6c00">приближённо — построена от крестика, не от снятой точки</b>']);
     else kv.push(['Точность', `<span style="color:var(--muted)">— (${obj.polar ? 'построена' : obj.how === 'coords' ? 'по координатам' : obj.how === 'pk' ? 'по пикету и смещению' : 'касанием'})</span>`]);
@@ -3976,7 +3987,7 @@ function showCard(kind, obj) {
     const lenP = lineLength(obj);
     kv = [...(obj.no ? [['№', 'L' + esc(obj.no)]] : []), ['Длина', isCadKind(obj) ? mText(lenP, 2) + ' м на плоскости (как в межевом плане; длины сторон — тоже)' : (() => { const V = obj.latlngs, cl = !!(LINES[obj.type] || {}).closed && V.length > 2; let g = 0; for (let i = 1; i < V.length; i++) g += groundDist(V[i - 1], V[i]); if (cl) g += groundDist(V[V.length - 1], V[0]); return mText(g, 2) + ' м на местности' + (Math.abs(lenP - g) >= GROUND_NOTE_M ? ` <span style="color:var(--muted)">(на плоскости ${mText(lenP, 2)} м)</span>` : ''); })()], ['Вершин', obj.latlngs.length + (withH ? `, с отметками ${withH}` : ', без отметок')]];
     const ci = obj.attr && obj.attr.circle;
-    if (BUILT_TXT[obj.built]) kv.push(['Построено', BUILT_TXT[obj.built]]);
+    if (Object.prototype.hasOwnProperty.call(BUILT_TXT, obj.built)) kv.push(['Построено', BUILT_TXT[obj.built]]);
     { const e = (obj.attr || {}).egrn; if (e) kv.push(['ЕГРН', [e.kind + (e.cn ? ' ' + e.cn : ''), e.part ? 'контур ' + e.part + ' (внутренний или часть участка)' : '', e.area != null ? 'S ' + mText(e.area, 0) + ' м²' + (e.part ? ' — на весь участок' : '') : '', e.use, e.addr].filter(Boolean).map(esc).join('<br>')]); }   // из выписки Росреестра
     if (s.kind === 'note') {
       sub = esc(noteStr(obj)) || (s.style === 'dim' ? 'длина пишется сама' : s.style === 'sketch' ? 'от руки' : 'без текста');
@@ -3988,7 +3999,7 @@ function showCard(kind, obj) {
       const a = obj.attr || {}, lab = buildingLabel(s, obj);
       name = s.name; sub = [lab, a.houseNo ? '№ ' + a.houseNo : ''].filter(Boolean).map(esc).join(' · ') || 'контур';
       kv = [['Периметр', mText(lenP, 2) + ' м' + groundNote(lenP, obj.latlngs)], ['Площадь', mText(polyArea(obj), 1) + ' м²'], ['Углов', obj.latlngs.length]];
-      if (BUILT_TXT[obj.built]) kv.push(['Построено', BUILT_TXT[obj.built]]);
+      if (Object.prototype.hasOwnProperty.call(BUILT_TXT, obj.built)) kv.push(['Построено', BUILT_TXT[obj.built]]);
       if (a.hFloor != null && a.hFloor !== '') kv.push(['Пол 1 эт.', mText(Number(a.hFloor), 2) + ' м']);
       if (a.hBlind != null && a.hBlind !== '') kv.push(['Отмостка', mText(Number(a.hBlind), 2) + ' м']);
     }
@@ -10221,7 +10232,7 @@ const MENU = {
   welcome: () => welcomeSheet(),
   about: () => aboutSheet(`Полевой план, сборка ${APP_BUILD}.
 
-` + 'Схема, спутник и гибрид Яндекса — по условиям использования сервисов Яндекс Карт: ' + Y_TERMS + '\n\n' + 'Полевой план — карта с условными знаками для планов 1:500 (ГКИНП 02-049-86).\n\nДанные хранятся только на этом телефоне. Выгружайте KML, чтобы не потерять их.\n\nКоординаты: ГСК-2011 (по умолчанию), СК-42 или своя МСК. Пересчёт из WGS-84 по параметрам ГОСТ 32453-2017: для ГСК-2011 — сантиметры–дециметры, для СК-42 — около метра. Для RTK-работ берите плоские координаты из программы приёмника.'),
+` + 'Схема, спутник и гибрид Яндекса — по условиям использования сервисов Яндекс Карт: ' + Y_TERMS + '\n\n' + 'Полевой план — карта с условными знаками для планов 1:500 (ГКИНП 02-049-86).\n\nДанные хранятся только на этом телефоне. Чтобы не потерять их, делайте копию плана: Меню → «Копии плана». Полная копия переносит всё: знаки, линии, разбивку, паспорт, участников актов, фото. KML переносит только знаки и линии.\n\nКоординаты: ГСК-2011 (по умолчанию), СК-42 или своя МСК. Пересчёт из WGS-84 по параметрам ГОСТ 32453-2017: для ГСК-2011 — сантиметры–дециметры, для СК-42 — около метра. Для RTK-работ берите плоские координаты из программы приёмника.'),
   rxtest: () => rxTestMenu(),
   sat: () => satSettings(),
   ykey: () => yandexKeyForm(),
@@ -10264,6 +10275,7 @@ async function saveArea() {
   let total = 0;
   for (let z = zMin; z <= zMax; z++) { const r = tileRange(b, z); total += (r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1); }
   if (total <= PREFETCH_MAX_TILES) for (let z = zMin; z <= zMax; z++) { const r = tileRange(b, z); for (let x = r.x0; x <= r.x1; x++) for (let y = r.y0; y <= r.y1; y++) jobs.push({ z, x, y }); }
+  if (!(await netUp()) && !confirm('Похоже, интернета нет — без связи участок карты не скачается.\nТо, что уже сохранено: Меню → «Карты в телефоне».\n\nВсё равно попробовать?')) return;
   if (total > PREFETCH_MAX_TILES) { alert(`Район слишком большой: ${total} кусков карты (можно до ${PREFETCH_MAX_TILES}).\nПриблизьте карту к своему участку и повторите.`); return; }
   if (!confirm(`Сохранить видимый участок для работы без интернета?\n\nПодложка: ${baseName}\nКусков карты: ${jobs.length}, примерно ${Math.max(1, Math.round(jobs.length * TILE_KB / 1024))} МБ\n\nЗаранее сохраняется до масштаба около 1:8000 (так требуют правила OpenStreetMap). Крупнее — карта сохраняется сама, когда вы просматриваете участок при интернете.`)) return;
   prefetching = true;
@@ -10974,7 +10986,7 @@ async function suggestSign(kind, obj) {
 function showSuggestion(kind, obj, res) {
   const all = kind === 'point' ? POINTS : LINES;
   const tile = c => { const sp = all[c.id];
-    return `<button class="ai-cand" data-pick="${c.id}">${kind === 'point' ? symbolSvg(sp.svg, 34, netColor(sp.id, sp.color)) : linePreview(sp, 52, 30)}<span><b>${esc(sp.name)}</b><br><small>${esc(c.why || '')}</small></span></button>`; };
+    return `<button class="ai-cand" data-pick="${esc(c.id)}">${kind === 'point' ? symbolSvg(sp.svg, 34, netColor(sp.id, sp.color)) : linePreview(sp, 52, 30)}<span><b>${esc(sp.name)}</b><br><small>${esc(c.why || '')}</small></span></button>`; };
   showSheet(`<div class="sh-head"><b>Подсказка знака</b><button class="x" data-close>×</button></div>
     ${res.text ? `<div class="meas-sub" style="margin-bottom:8px">На фото видно: «${esc(res.text)}»</div>` : ''}
     ${res.cands.length ? res.cands.map(tile).join('') : '<div class="meas-verdict mid">Не узнал объект — выберите знак сами</div>'}
@@ -13371,6 +13383,7 @@ async function fullBackup() {
   download(`polnaya_kopiya_${stamp()}.zip`, makeZip(files), 'application/zip');
 }
 // восстановление из копии: заменить план (старый можно вернуть кнопкой «Вернуть») или добавить новые объекты
+function planIsEmpty(d) { return !d.points.length && !d.lines.length && !(d.so || []).length && !(d.meta && d.meta.object); }
 async function restoreBackup(b, photos) {
   const plan = b && b.plan;
   if (!plan || !Array.isArray(plan.points) || !Array.isArray(plan.lines)) throw new Error('это не копия «Полевого плана»');
@@ -13397,7 +13410,9 @@ async function restoreBackup(b, photos) {
   $('rsMerge').onclick = async () => {
     closeSheet();
     const nRe = typeof renumberAsk === 'function' ? await renumberAsk(add, 'new') : 0, n = await putPhotos(add, photos), before = data.points.length + data.lines.length;
-    mergeObjects(add, 'new'); prefsBack(); save(); redrawAll(); MENU.fit();
+    const wasEmpty = typeof planIsEmpty === 'function' && planIsEmpty(data); mergeObjects(add, 'new');
+    if (wasEmpty) data = { ...plan, points: data.points, lines: data.lines, meta: plan.meta || data.meta };   // план был пуст — терять паспорт и разбивку копии незачем
+    prefsBack(); save(); redrawAll(); MENU.fit();
     toast(`Добавлено объектов: ${data.points.length + data.lines.length - before}` + (n ? `, фото ${n}` : '') + (nRe ? `, перенумеровано: ${nRe}` : ''));
   };
 }
@@ -13452,13 +13467,13 @@ function toKml(photoDir) {
   const ext = o => '<ExtendedData>' + Object.entries(o).filter(([, v]) => v != null && v !== '').map(([k, v]) => `<Data name="${k}"><value>${xml(v)}</value></Data>`).join('') + '</ExtendedData>';
   const pts = data.points.map(p => {
     const s = POINTS[p.type] || POINTS.mark;
-    return `<Placemark><name>${xml(p.name || s.name)}</name>${desc(p)}${ext({ tk_id: p.id, tk_photos: p.photos ? JSON.stringify(p.photos) : '', tk_no: p.no, tk_type: p.type, tk_name: p.name, tk_h: p.h, tk_note: p.note, tk_rot: p.rot, tk_attr: p.attr ? JSON.stringify(p.attr) : '', tk_hsrc: p.hSrc, tk_color: p.color, tk_meas: p.meas ? JSON.stringify(p.meas) : '', tk_hinfo: p.hInfo ? JSON.stringify(p.hInfo) : '', tk_ctrl: p.ctrl ? JSON.stringify(p.ctrl) : '', tk_how: p.how, tk_approx: p.q ? '' : p.approx, tk_rough: !p.q && p.rough ? 1 : '', tk_polar: p.polar ? JSON.stringify(p.polar) : '' })}<Point>${hasH(p.h) ? '<altitudeMode>absolute</altitudeMode>' : ''}<coordinates>${p.lng},${p.lat},${hasH(p.h) ? Number(p.h) : 0}</coordinates></Point></Placemark>`;
+    return `<Placemark><name>${xml(p.name || s.name)}</name>${desc(p)}${ext({ tk_id: p.id, tk_photos: p.photos ? JSON.stringify(p.photos) : '', tk_no: p.no, tk_type: p.type, tk_name: p.name, tk_h: p.h, tk_note: p.note, tk_rot: p.rot, tk_attr: p.attr ? JSON.stringify(p.attr) : '', tk_hsrc: p.hSrc, tk_color: p.color, tk_meas: p.meas ? JSON.stringify(p.meas) : '', tk_hinfo: p.hInfo ? JSON.stringify(p.hInfo) : '', tk_ctrl: p.ctrl ? JSON.stringify(p.ctrl) : '', tk_how: p.how, tk_approx: p.approx, tk_rough: p.rough ? 1 : '', tk_polar: p.polar ? JSON.stringify(p.polar) : '', tk_q: p.q ? JSON.stringify(p.q) : '', tk_made: p.made, tk_rothand: p.rotHand ? 1 : '', tk_relief: p.relief === false ? 0 : p.relief === true ? 1 : '', tk_wait: p.wait || '', tk_waitsnap: p.waitSnap ? 1 : '', tk_test: p.test ? 1 : '', tk_moved: p.moved ? JSON.stringify(p.moved) : '', tk_ai: p.ai ? JSON.stringify(p.ai) : '' })}<Point>${hasH(p.h) ? '<altitudeMode>absolute</altitudeMode>' : ''}<coordinates>${p.lng},${p.lat},${hasH(p.h) ? Number(p.h) : 0}</coordinates></Point></Placemark>`;
   });
   const lns = data.lines.map(l => {
     const s = LINES[l.type] || LINES.plain;
     const hex = l.color || (netColors && NET_KIND[l.type] && NET_HEX[NET_KIND[l.type]]) || (s.color === REL ? REL_HEX : s.color === VEG ? VEG_HEX : s.color) || '#111111';
     const color = kmlHex(hex), kmlColor = 'ff' + color.slice(4, 6) + color.slice(2, 4) + color.slice(0, 2);
-    return `<Placemark><name>${xml(l.caption || s.name)}</name>${desc(l)}${ext({ tk_id: l.id, tk_photos: l.photos ? JSON.stringify(l.photos) : '', tk_no: l.no, tk_type: l.type, tk_caption: l.caption, tk_count: l.count, tk_pk0: l.pk0, tk_pkdir: l.pkDir, tk_pkfmt: l.pkFmt, tk_state: l.state, tk_attr: l.attr ? JSON.stringify(l.attr) : '', tk_hs: l.hs ? JSON.stringify(l.hs) : '', tk_color: l.color })}` +
+    return `<Placemark><name>${xml(l.caption || s.name)}</name>${desc(l)}${ext({ tk_id: l.id, tk_photos: l.photos ? JSON.stringify(l.photos) : '', tk_no: l.no, tk_type: l.type, tk_caption: l.caption, tk_count: l.count, tk_pk0: l.pk0, tk_pkdir: l.pkDir, tk_pkfmt: l.pkFmt, tk_state: l.state, tk_attr: l.attr ? JSON.stringify(l.attr) : '', tk_hs: l.hs ? JSON.stringify(l.hs) : '', tk_color: l.color, tk_pd: Array.isArray(l.pd) && l.pd.length ? JSON.stringify(l.pd) : '', tk_tdep: Array.isArray(l.tdep) && l.tdep.length ? JSON.stringify(l.tdep) : '', tk_nos: Array.isArray(l.nos) && l.nos.length ? JSON.stringify(l.nos) : '', tk_built: l.built || '', tk_made: l.made, tk_wait: l.wait || '', tk_test: l.test ? 1 : '', tk_vol: l.vol ? JSON.stringify(l.vol) : '', tk_ai: l.ai ? JSON.stringify(l.ai) : '' })}` +
       `<Style><LineStyle><color>${kmlColor}</color><width>3</width></LineStyle></Style>` +
       `<LineString><tessellate>1</tessellate>${l.hs && l.latlngs.every((_, i) => l.hs[i] && hasH(l.hs[i].h)) ? '<altitudeMode>absolute</altitudeMode>' : ''}<coordinates>${(s.closed ? l.latlngs.concat([l.latlngs[0]]) : l.latlngs).map((a, i) => { const z = l.hs && l.hs[s.closed ? i % l.latlngs.length : i]; return a[1] + ',' + a[0] + ',' + (z && hasH(z.h) ? Number(z.h) : 0); }).join(' ')}</coordinates></LineString></Placemark>`;
   });
@@ -14160,6 +14175,34 @@ function readExtras(ext) {
   if (ext.tk_rough === '1') out.rough = true;
   Object.assign(out, readJson(ext.tk_polar, 'polar', v => v && typeof v === 'object' && !Array.isArray(v)));
   Object.assign(out, readJson(ext.tk_ctrl, 'ctrl', v => Array.isArray(v) && v.every(c => c && c.dS != null && c.at)));
+  Object.assign(out, readJson(ext.tk_q, 'q', v => typeof kmlQOk === 'function' && kmlQOk(v)));   // качество GPS-решения: без него «Проверка» не увидит точки не в FIX
+  if (ext.tk_made && isFinite(Date.parse(ext.tk_made))) out.made = String(ext.tk_made);
+  if (ext.tk_rothand === '1') out.rotHand = true;
+  if (ext.tk_relief === '0') out.relief = false; else if (ext.tk_relief === '1') out.relief = true;
+  Object.assign(out, typeof kmlFlags === 'function' ? kmlFlags(ext) : {});
+  if (ext.tk_waitsnap === '1') out.waitSnap = true;
+  Object.assign(out, readJson(ext.tk_moved, 'moved', v => v && typeof v === 'object' && !Array.isArray(v)));
+  return out;
+}
+// качество GPS-решения из KML: только то, что пишет само приложение, — точность числом, вид решения словом, время датой
+function kmlQOk(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const word = x => x == null || (typeof x === 'string' && /^[A-Za-z]{2,10}$/.test(x));
+  return (v.acc == null || (typeof v.acc === 'number' && isFinite(v.acc))) && word(v.fix) && word(v.src) && (v.at == null || (typeof v.at === 'string' && isFinite(Date.parse(v.at))));
+}
+// подсказка знака по фото из KML: кандидаты — только знаки, которые есть в программе
+function kmlAiOk(v) {
+  if (!v || typeof v !== 'object' || !Array.isArray(v.cands)) return false;
+  const has = (o, k) => typeof o !== 'undefined' && Object.prototype.hasOwnProperty.call(o, k);
+  return v.cands.every(c => c && typeof c.id === 'string' && (has(typeof POINTS === 'undefined' ? undefined : POINTS, c.id) || has(typeof LINES === 'undefined' ? undefined : LINES, c.id)));
+}
+const kmlVolOk = v => !!v && typeof v === 'object' && !Array.isArray(v) && ['fill', 'cut', 'area'].every(k => typeof v[k] === 'number' && isFinite(v[k]));   // объёмы — числами
+// общие для знака и линии пометки из KML: «ждёт GPS» (время), «тест» (имитация приёмника), разбор фото
+function kmlFlags(ext) {
+  const out = {}, w = ext.tk_wait;
+  if (w && /^\d{4}-\d\d-\d\dT/.test(w) && isFinite(Date.parse(w))) out.wait = String(w);   // «ждёт GPS» — всегда время постановки
+  if (ext.tk_test === '1') out.test = true;
+  Object.assign(out, readJson(ext.tk_ai, 'ai', kmlAiOk));
   return out;
 }
 function readJson(str, key, ok) { try { const v = str ? JSON.parse(str) : null; return ok(v) ? { [key]: v } : {}; } catch (e) { return {}; } }
@@ -14190,7 +14233,7 @@ function parseKml(text) {
       try { attr = ext.tk_attr ? JSON.parse(ext.tk_attr) : undefined; } catch (e) { attr = undefined; }   // повреждённые свойства — просто без них
       add.lines.push({ id: objId(ext.tk_id), type, latlngs, caption: ext.tk_type ? (ext.tk_caption || '') : name,
         count: Number(ext.tk_count) || 1, pk0: ext.tk_pk0 != null && ext.tk_pk0 !== '' ? Number(ext.tk_pk0) : null, pkDir: Number(ext.tk_pkdir) || 1, ...(ext.tk_pkfmt === 'km' ? { pkFmt: 'km' } : {}),
-        state: STATE_NAME[ext.tk_state] ? ext.tk_state : '', ...(attr && typeof attr === 'object' ? { attr } : {}), ...readJson(ext.tk_hs, 'hs', Array.isArray), ...readJson(ext.tk_photos, 'photos', Array.isArray), ...(Number(ext.tk_no) > 0 ? { no: Number(ext.tk_no) } : {}), ...(/^#[0-9a-f]{6}$/i.test(ext.tk_color || '') ? { color: ext.tk_color } : {}) });
+        state: STATE_NAME[ext.tk_state] ? ext.tk_state : '', ...(attr && typeof attr === 'object' ? { attr } : {}), ...readJson(ext.tk_hs, 'hs', Array.isArray), ...readJson(ext.tk_pd, 'pd', v => Array.isArray(v) && v.every(q => q && typeof q === 'object' && isFinite(+q.s))), ...readJson(ext.tk_tdep, 'tdep', Array.isArray), ...readJson(ext.tk_nos, 'nos', Array.isArray), ...(/^[a-z0-9]{1,12}$/.test(ext.tk_built || '') ? { built: ext.tk_built === '1' ? true : ext.tk_built } : {}), ...kmlFlags(ext), ...(ext.tk_made && isFinite(Date.parse(ext.tk_made)) ? { made: String(ext.tk_made) } : {}), ...readJson(ext.tk_vol, 'vol', kmlVolOk), ...readJson(ext.tk_photos, 'photos', Array.isArray), ...(Number(ext.tk_no) > 0 ? { no: Number(ext.tk_no) } : {}), ...(/^#[0-9a-f]{6}$/i.test(ext.tk_color || '') ? { color: ext.tk_color } : {}) });
     }
   } catch (e) { add.bad++; }                                          // повреждённый объект — пропускаем, остальные грузим
   return add;
