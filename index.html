@@ -2063,7 +2063,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 167;
+const APP_BUILD = 168;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -12177,7 +12177,8 @@ function profModel(inp) {                                               // inp: 
   const fact = byS((inp.verts || []).map(q => ({ s: +q.s, v: axisOf(q) })).filter(q => q.v != null));
   for (const w of inp.hdd ? [] : inp.wells || []) if (inp.hKind === 'лоток' && num(w.bot) && !fact.some(q => Math.abs(q.s - w.s) < 0.5)) fact.push({ s: +w.s, v: +w.bot });   // лоток колодца — фактическая отметка лотка
   fact.sort((x, y) => x.s - y.s);
-  const pdH = byS((inp.pd || []).filter(q => num(q.h)).map(q => ({ s: +q.s, v: +q.h }))), pdG = byS((inp.pd || []).filter(q => num(q.g)).map(q => ({ s: +q.s, v: +q.g })));
+  const pdAxis = h => !inp.hdd ? h : inp.hKind === 'верх трубы' ? h - D / 2 : inp.hKind === 'лоток' ? h + D / 2 : inp.hKind === 'земля' ? null : h;   // ГНБ: проект — к оси, как и факт; «земля» — проект оси из отметки земли не получить
+  const pdH = byS((inp.pd || []).filter(q => num(q.h) && pdAxis(+q.h) != null).map(q => ({ s: +q.s, v: pdAxis(+q.h) }))), pdG = byS((inp.pd || []).filter(q => num(q.g)).map(q => ({ s: +q.s, v: +q.g })));
   const cand = [];                                                      // точки профиля: приоритет — колодец, вершина, проектная точка, пересечение
   for (const w of inp.hdd ? [] : inp.wells || []) if (num(w.s)) cand.push({ s: +w.s, pr: 4, no: w.no || '', well: w });
   for (const v of inp.verts || []) if (num(v.s)) cand.push({ s: +v.s, pr: 3, no: v.no || '' });
@@ -12573,6 +12574,52 @@ function toDepthSheet(line) {                                           // ве�
   const rows = depthSheetRows(M, { kind: I.hKind, d: I.d || 0, name: `L${line.no || ''} ${sp.name || 'сеть'}${netCaption(line) ? ' (' + netCaption(line) + ')' : ''}${I.hdd ? ', переход ГНБ' : ''}`, pk: q => pkLabel(q, I.pk0s / PICKET_STEP_M, I.dir, C.fmt) });
   return rows ? sheetJoin(rows) : null;
 }
+// Акт приёмки пилотной скважины ГНБ (v7): СП 341.1325800.2017, приложение К, форма 2 — текст дословно по форме; приложение — «Ведомость проектных и фактических
+// отметок пилотной скважины по оси» из схемы ГНБ (ось трубы: проект — из «Проектных отметок», факт — по вершинам или «земля минус глубина по прибору»).
+function hddActRows(M, pk) {                                            // строки ведомости: [№, пикет, расстояние, проект, факт, отклонение мм]; точки без проекта и факта — мимо
+  const n2 = v => v == null || !isFinite(v) ? '' : planNum(v, 2), out = [];
+  for (const p of M.pts) { if (p.hA == null && p.hP == null) continue; out.push([String(out.length + 1), pk(p.s), planNum(p.s, 2), n2(p.hP), n2(p.hA), p.dev == null ? '' : (p.dev > 0 ? '+' : '') + p.dev]); }
+  return out;
+}
+function hddActBlocks(v, R) {                                           // v — что вписали; R — строки ведомости → блоки Word
+  const t = k => String((v || {})[k] == null ? '' : v[k]).trim(), fld = (val, cap) => [{ p: val || ' ', line: true, sp: 0 }, { p: cap, cap: true, al: 'c' }], ST = [[45, 'center'], [105, 'center'], [150, 'center']], sign = who => [{ p: who, sp: 0 }, { runs: [{ tab: true }, { t: '______________________' }, { tab: true }, { t: '________________' }, { tab: true }, { t: '______________' }], tabs: ST, sp: 0 }, { runs: [{ tab: true }, { t: '(должность)' }, { tab: true }, { t: '(подпись)' }, { tab: true }, { t: '(дата)' }], tabs: ST, cap: true, sp: 6 }];   // подписи под своими чертами — табуляцией
+  const sup = t('supervisor'), no = t('no');
+  const out = [{ p: 'Строительство (ремонт) ' + (t('build') || '______________________________________'), sp: 2 }, { p: 'Объект ' + (t('obj') || '______________________________________'), sp: 8 },
+    { p: 'АКТ N ' + (no || '____'), b: true, al: 'c', sp: 0 }, { p: 'приемки пилотной скважины', b: true, al: 'c', sp: 0 }, { p: t('thread') || '_________________________', al: 'c', sp: 0 }, { p: '(основной, резервной)', cap: true, al: 'c', sp: 0 }, { p: 'нитки подводного перехода', al: 'c', sp: 4 },
+    { p: actDate(t('date')), al: 'r', sp: 6 }, { p: 'Составлен представителями:', sp: 2 },
+    { p: 'подрядчика', sp: 0 }, ...fld(t('contractor'), '(должность, организация, инициалы, фамилия)'),
+    ...(sup ? [{ p: 'технического надзора заказчика <*>', sp: 0 }, ...fld(sup, '(должность, организация, инициалы, фамилия)')] : []),
+    { p: 'заказчика', sp: 0 }, ...fld(t('customer'), '(должность, организация, инициалы, фамилия)'),
+    { p: `в том, что проведенными промерами фактического положения пилотной скважины и контролем углов наклона и азимута во время бурения установлено: пилотная скважина на участке от ПК/км ${t('pk0') || '_______'} до ПК/км ${t('pk1') || '_______'} выполнена в соответствии с проектной документацией, чертеж N ${t('drawing') || '_______'}, принята и считается готовой для производства работ по расширению пилотной скважины.`, al: 'j', sp: 6 },
+    { p: 'Ведомость проектных и фактических отметок пилотной скважины по оси подводного перехода прилагается.', al: 'j', sp: 10 },
+    ...sign('Представитель подрядчика'), ...(sup ? sign('Представитель технического надзора заказчика <*>') : []), ...sign('Представитель заказчика'),
+    ...(sup ? [{ p: '<*> Приводится и заполняется в случае осуществления технического надзора специализированной организацией по договору с заказчиком.', cap: true, sp: 0 }] : [])];
+  if (R && R.length) out.push({ pb: true }, { p: `Приложение к акту${no ? ' N ' + no : ''}`, al: 'r', sp: 6 }, { p: 'Ведомость проектных и фактических отметок пилотной скважины по оси подводного перехода', b: true, al: 'c', sp: 4 },
+    { p: `Система высот — ${typeof heightsText === 'function' ? heightsText() : ''}. Отметки оси — в метрах; отклонение — факт минус проект, в миллиметрах.`, sp: 4 },
+    { tbl: [['№', 'Пикет', 'Расстояние от входа, м', 'Проектная отметка оси, м', 'Фактическая отметка оси, м', 'Отклонение, мм'], ...R], w: [0.8, 2.6, 2, 2.2, 2.2, 1.6], hdr: true, sz: 10 });
+  return out;
+}
+function hddActForm(line) {                                             // окно схемы ГНБ → «Акт пилотной скважины»
+  let I, M; try { I = profInputs(line); M = profModel(I); } catch (e) { toast('Схема ГНБ не собрана: ' + ((e && e.message) || e)); return; }
+  const C = chainLine(line), pk = q => pkLabel(q, I.pk0s / PICKET_STEP_M, I.dir, C.fmt), R = hddActRows(M, pk), m = meta(), last = ((m.acts || {}).hdd) || {}, P = typeof actParties === 'function' ? actParties() : {};
+  if (!R.length) { toast('Отметок оси скважины нет: нужны отметки вершин или глубины по прибору («Вершины») и земля рядом'); return; }
+  if (!R.some(r => r[3] !== '')) toast('Проектных отметок оси нет — в ведомости будет только факт. Впишите их: «Проектные отметки»');
+  openForm('Акт приёмки пилотной скважины · L' + (line.no || ''), [
+    { key: 'no', label: 'Акт N', value: '', half: true }, { key: 'date', label: 'Дата', value: today().split('-').reverse().join('.'), placeholder: '02.12.2026', half: true },
+    { key: 'build', label: 'Строительство (ремонт)', value: last.build || '', placeholder: 'например: строительство нефтепровода …' },
+    { key: 'obj', label: 'Объект', value: last.obj || String(m.object || '').trim(), type: 'area' },
+    { key: 'thread', label: 'Нитка перехода', type: 'select', value: last.thread || 'основной', options: [['основной', 'основной'], ['резервной', 'резервной']], half: true },
+    { key: 'drawing', label: 'Чертёж N', value: last.drawing || '', half: true },
+    { key: 'contractor', label: 'Подрядчик (должность, организация, инициалы, фамилия)', value: last.contractor || P.repExec || '', type: 'area' },
+    { key: 'supervisor', label: 'Технический надзор заказчика (если есть)', value: last.supervisor || '', type: 'area', hint: 'Заполняется, если технадзор ведёт специализированная организация по договору с заказчиком (СП 341, прил. К). Пусто — строки в акте не будет.' },
+    { key: 'customer', label: 'Заказчик (должность, организация, инициалы, фамилия)', value: last.customer || '', type: 'area' },
+    { key: 'pk0', label: 'Участок: от ПК/км', value: pk(0).replace(/^(ПК|км) /, ''), half: true }, { key: 'pk1', label: 'до ПК/км', value: pk(M.len).replace(/^(ПК|км) /, ''), half: true }
+  ], v => { const mm = meta(), keep = { build: v.build, obj: v.obj, thread: v.thread, drawing: v.drawing, contractor: v.contractor, supervisor: v.supervisor, customer: v.customer };
+    data.meta = { ...mm, acts: { ...(mm.acts || {}), hdd: keep } }; save();
+    download(`akt_pilotnoy_skvazhiny_L${String(line.no || '').replace(/[^\wА-Яа-яЁё-]+/g, '_')}${v.no ? '_N' + String(v.no).replace(/[^\wА-Яа-яЁё-]+/g, '_') : ''}_${today()}.docx`, makeZip(docxFiles(hddActBlocks(v, R))), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    toast(`Акт приёмки пилотной скважины — Word, по форме СП 341 (прил. К); ведомость — ${R.length} точек. Проверьте, распечатайте, подпишите`);
+  }, 'Сделать акт (Word)');
+}
 function profForm(line) {                                               // карточка линии → «Построения» → «Продольный профиль»
   if ((LINES[line.type] || {}).closed || line.latlngs.length < 2) { toast('Профиль строится по открытой линии сети'); return; }
   let M; try { M = profModel(profInputs(line)); } catch (e) { toast('Профиль не собран: ' + ((e && e.message) || e)); return; }
@@ -12583,13 +12630,14 @@ function profForm(line) {                                               // ка�
     <div class="meas-verdict ${ok ? 'ok' : 'mid'}"><div>${hdd ? `<b>Схема ГНБ</b> (СП 341, п. 11.4): план, профиль верха, оси и низа трубы, сечения на концах. ${M.stepBad.length ? `Шаг точек больше нормы на <b>${M.stepBad.length}</b> уч. ` : ''}${M.warn ? '<b>' + esc(M.warn) + '</b> ' : ''}` : ''}Длина ${esc(mText(M.len, 2))} м. Фактических отметок сети: <b>${M.n.fact}</b>${kind ? ' (' + esc(kind) + ')' : ' — <b>не указано, что это</b> (Изменить → «Отметки вершин — это»)'}; проектных: <b>${M.n.pd}</b>; земля найдена в <b>${M.n.ground}</b> из ${M.pts.length} точек; колодцев на трассе: ${M.wells.length}; пересечений с сетями: ${M.cross.length}.</div></div>
     <div class="row2" style="display:flex;gap:8px;margin-top:8px"><label style="flex:1">Масштаб по горизонтали<select id="profH">${hsOpt}</select></label><label style="flex:1">По вертикали<select id="profV">${vsOpt}</select></label></div>
     <div class="hint">ГОСТ 21.704: гор. 1:200–1:5000, верт. 1:100–1:500; теплосеть — верт. 1:50 или 1:100. Для исполнительной — как в проекте. Земля — по точкам рельефа рядом с трассой.</div>
-    <div class="acts"><button class="btn" id="profHdd">${hdd ? 'Обычный профиль' : 'Это переход ГНБ'}</button><button class="btn" id="profPd">Проектные отметки</button><button class="btn" id="profVed"${ok ? '' : ' disabled'}>Ведомость</button><button class="btn" id="profDxf"${ok ? '' : ' disabled'}>DXF</button><button class="btn primary" id="profPdf"${ok ? '' : ' disabled'}>PDF</button></div></div>`);
+    <div class="acts"><button class="btn" id="profHdd">${hdd ? 'Обычный профиль' : 'Это переход ГНБ'}</button><button class="btn" id="profPd">Проектные отметки</button><button class="btn" id="profVed"${ok ? '' : ' disabled'}>Ведомость</button>${hdd ? `<button class="btn" id="profAct"${ok ? '' : ' disabled'}>Акт пилотной скважины</button>` : ''}<button class="btn" id="profDxf"${ok ? '' : ' disabled'}>DXF</button><button class="btn primary" id="profPdf"${ok ? '' : ' disabled'}>PDF</button></div></div>`);
   const keep = () => { setPref('profH', +$('profH').value); setPref('profV', +$('profV').value); };
   $('profHdd').onclick = () => { keep(); const a = { ...(line.attr || {}) }; if (hdd) delete a.hdd; else a.hdd = true; line.attr = a; save(); toast(hdd ? 'Обычный продольный профиль' : 'Схема ГНБ: ось трубы — по отметкам вершин или «земля минус глубина по прибору»; диаметр — из карточки сети'); profForm(line); };
   $('profPd').onclick = () => { keep(); profDesignSheet(line); };
   $('profVed').onclick = () => { keep(); let v; try { v = toDepthSheet(line); } catch (e) { toast('Ведомость не собрана: ' + ((e && e.message) || e)); return; }
     if (!v) { toast('Ведомость пустая: отметки вершин сняты по земле или отметок трубы нет'); return; }
     download(`vedomost_zalozheniya_L${line.no || ''}_${today()}.csv`, v, 'text/csv;charset=utf-8'); toast('Ведомость отметок заложения — CSV для Excel: пикет, проект, факт, отклонение, земля, глубина'); };
+  if ($('profAct')) $('profAct').onclick = () => { keep(); hddActForm(line); };
   $('profDxf').onclick = () => { keep(); profExport(line, 'dxf'); };
   $('profPdf').onclick = () => { keep(); profExport(line, 'pdf'); };
 }
