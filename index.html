@@ -2063,17 +2063,19 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 178;
+const APP_BUILD = 179;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
-const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000;
+const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
 const netSeen = { at: 0, up: true, run: null };
 function netUp() {                                                      // → Promise<boolean>: связь с интернетом есть
   if (!navigator.onLine) return Promise.resolve(false);
   if (Date.now() - netSeen.at < NET_PROBE_KEEP_MS) return Promise.resolve(netSeen.up);
   if (netSeen.run) return netSeen.run;
   const ac = typeof AbortController === 'function' ? new AbortController() : null, tm = setTimeout(() => ac && ac.abort(), NET_PROBE_MS);
-  netSeen.run = Promise.race([fetch(UPDATE_URL + '?t=' + Date.now(), { method: 'HEAD', cache: 'no-store', ...(ac ? { signal: ac.signal } : {}) }).then(() => true, () => false), new Promise(r => setTimeout(() => r(false), NET_PROBE_MS + 500))])
+  const ask1 = (url, extra) => fetch(url, { method: 'HEAD', cache: 'no-store', ...extra, ...(ac ? { signal: ac.signal } : {}) }).then(() => true, () => false);
+  const both = Promise.all([ask1(UPDATE_URL + '?t=' + Date.now(), {}), ask1(NET_PROBE_URL2, { mode: 'no-cors' })]).then(r => r.some(Boolean));   // сайт программы и сервер карт: ответил хоть один — связь есть
+  netSeen.run = Promise.race([both, new Promise(r => setTimeout(() => r(false), NET_PROBE_MS + 500))])
     .then(up => { clearTimeout(tm); netSeen.at = Date.now(); netSeen.up = up; netSeen.run = null; return up; });
   return netSeen.run;
 }
@@ -2082,7 +2084,6 @@ const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]
 async function checkUpdate(manual) {
   if (!NATIVE) { if (manual) toast(`Сборка ${APP_BUILD}. Обновления проверяются в Android-приложении`); return; }
   if (!navigator.onLine) { if (manual) toast('Нет интернета — проверю, когда появится связь'); return; }
-  if (manual && typeof netUp === 'function' && !(await netUp())) { toast('Нет интернета — обновления проверю, когда появится связь'); return; }
   try {
     const r = await fetch(UPDATE_URL + '?t=' + Date.now(), { cache: 'no-store' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -4023,7 +4024,7 @@ function showCard(kind, obj) {
       kv.push(['Засечки', a.flip ? 'справа по ходу' : 'слева по ходу'], ['Концы', a.gates ? 'упоры ворот' : 'обычные']);
     }
     if (typeof routeId === 'function' && routeId(obj)) { let rp = null; try { rp = routeParts(obj, data.lines); } catch (e) { rp = null; }
-      if (rp && rp.parts.length > 1 && !rp.parts.includes(obj)) kv.push(['Трасса', `<b style="color:#c62828">не сходится концом с трассой ${esc(routeText(rp.parts))}</b> — подтяните вершину или уберите линию из трассы («Ещё…»)`]);
+      if (rp && rp.parts.length > 1 && !rp.parts.includes(obj)) kv.push(['Трасса', `<b style="color:#c62828">не сходится концом с трассой ${esc(routeText(rp.parts))}</b> — подтяните вершину или уберите линию из трассы (карточка линии → «Построения и подписи»)`]);
       else if (rp && rp.parts.length > 1) kv.push(['Трасса', `${esc(routeText(rp.parts))} · участок ${rp.parts.indexOf(obj) + 1} из ${rp.parts.length} · ${mText(rp.parts.reduce((a, l) => a + routeLen(l), 0), 2)} м${rp.parts.indexOf(obj) > 0 && hasPk(rp.parts[0]) ? '<br><span style="color:var(--muted)">пикеты — сквозные, от начала L' + esc(rp.parts[0].no || '') + '</span>' : ''}${rp.broken.length ? '<br><b style="color:#c62828">не сходятся концами: ' + esc(routeText(rp.broken)) + '</b>' : ''}`]); }
     if (obj.state) kv.push(['Состояние', STATE_NAME[obj.state] || esc(obj.state)]);
     if (NET_LINE_KINDS.has(s.kind) && obj.attr) { const a = obj.attr;
@@ -4069,7 +4070,7 @@ function showCard(kind, obj) {
     if (act === 'outage') showOutage(outageFrom(kind, obj));
     if (act === 'ai') { if (obj.ai) showSuggestion(kind, obj, obj.ai); else suggestSign(kind, obj); }
     if (act === 'del') {                                              // без лишнего вопроса — случайное удаление отменяет «Вернуть»
-      if (kind === 'point') data.points = data.points.filter(x => x !== obj); else data.lines = data.lines.filter(x => x !== obj);
+      if (kind === 'point') data.points = data.points.filter(x => x !== obj); else { data.lines = data.lines.filter(x => x !== obj); try { if (typeof routeId === 'function' && routeId(obj)) routeTidy(routeId(obj)); } catch (e) { console.warn('трасса после удаления', e); } }   // удалили участок — хвост трассы становится своей трассой
       save(); hideCard(); toast((kind === 'point' ? 'Удалено' : 'Линия удалена') + ' — кнопка ↶ слева вернёт');
     }
   };
@@ -4640,7 +4641,7 @@ function pkFields(line, net) {
   const kmF = line.pkFmt === 'km'; let rp = null; try { rp = typeof routeId === 'function' && routeId(line) ? routeParts(line, data.lines) : null; } catch (e) { rp = null; }
   if (rp && rp.parts.length > 1 && rp.parts.indexOf(line) > 0) { const head = rp.parts[0];
     return [{ key: 'pkInfo', label: 'Пикетаж', type: 'select', value: '', options: [['', hasPk(head) ? `сквозной, от начала трассы L${head.no || ''}; начало этого участка — ${pkLabel(0, line.pk0, 1, line.pkFmt)}` : `сквозной, от начала трассы L${head.no || ''} — начальный ПК задайте там`]],
-      hint: 'Участок входит в трассу: начальный ПК задаётся только у первого участка. Свой счёт — уберите линию из трассы («Ещё…»).' }]; }
+      hint: 'Участок входит в трассу: начальный ПК задаётся только у первого участка. Свой счёт — уберите линию из трассы (карточка линии → «Построения и подписи»).' }]; }
   return [{ key: 'pkFmt', label: 'Пикетаж', type: 'select', value: kmF ? 'km' : 'pk', options: [['pk', 'ПК 39+45'], ['km', 'км 1038+345']], half: true },
     { key: 'pk0', label: kmF ? 'Начало трассы, км' : 'Начальный ПК', type: 'number', value: line.pk0 == null || line.pk0 === '' ? '' : kmF ? +(Number(line.pk0) / 10).toFixed(4) : line.pk0, placeholder: kmF ? 'например 1038,345' : 'например 39', half: true,
       hint: net ? 'Пусто — пикетаж у этой сети не ведётся. Нужен для профиля, ведомости заложения и подписей опознавательных знаков («км 1038+345»).' : 'Для «км»: километр начала трассы по трубопроводу, если знаете (1038,345); пусто — счёт от 0 в первой точке, поправите потом' },
@@ -6486,6 +6487,7 @@ function reliefBoxPick() {
   };
 }
 /* Перенос свойств: следующий колодец, задвижка, участок сети того же вида — с диаметром, материалом, владельцем прошлого */
+const CARRY_NET_BASE = ['mat', 'd', 'mark', 'volt', 'owner', 'hKind'];
 const CARRY = { well: ['wd', 'wm'], arm: ['d'], net: ['mat', 'd', 'mark', 'volt', 'owner', 'hKind', 'year', 'insul', 'bed'],   // с 173-й — и год, изоляция, основание: трассу ведут кусками
   netOz: ['mat', 'd', 'mark', 'volt', 'owner', 'hKind', 'year', 'insul', 'bed', 'oz', 'ozBase', 'ozMain'] };   // своя охранная зона — только там, где программа об этом говорит (линия, законченная кнопкой «Готово»)
 function carryNote(line, prev) {                                        // что перенесено с прошлого участка — словами
@@ -6493,7 +6495,8 @@ function carryNote(line, prev) {                                        // чт�
   return `Свойства${zone} — как у L${prev.no || ''}; поправьте, если не так`;
 }
 function carryFrom(list, obj, keys) {
-  const prev = list.slice().reverse().find(o => o !== obj && o.type === obj.type && o.attr && keys.some(k => o.attr[k] !== undefined && o.attr[k] !== ''));
+  const has = (o, ks) => ks.some(k => o.attr[k] !== undefined && o.attr[k] !== ''), base = typeof CARRY !== 'undefined' && typeof CARRY_NET_BASE !== 'undefined' && (keys === CARRY.net || keys === CARRY.netOz) ? CARRY_NET_BASE : keys;   // у сети участок-образец — тот, где есть материал, диаметр, марка, напряжение, владелец или вид отметок
+  const cand = list.slice().reverse().filter(o => o !== obj && o.type === obj.type && o.attr), prev = cand.find(o => has(o, base)) || cand.find(o => has(o, keys));
   if (!prev) return null;
   const add = {}; for (const k of keys) if (prev.attr[k] !== undefined && prev.attr[k] !== '') add[k] = prev.attr[k];
   obj.attr = { ...add, ...(obj.attr || {}) };
@@ -7724,7 +7727,8 @@ function splitLine0(line, at0) {
 const ROUTE_SNAP_M = 1;                                                 // концы соседних участков трассы сходятся не дальше метра
 const routeId = l => { const r = l && l.attr && l.attr.route; return typeof r === 'string' && r ? r : ''; };
 const routeEnd = l => l.latlngs[l.latlngs.length - 1];
-function routeOk(l) { return !!l && Array.isArray(l.latlngs) && l.latlngs.length >= 2 && !(LINES[l.type] || {}).closed; }
+const ROUTE_PARTS_MAX = 200;                                            // участков в одной трассе; больше — пометка не действует (защита от плана, собранного, чтобы повесить программу)
+function routeOk(l) { return !!l && Array.isArray(l.latlngs) && l.latlngs.length >= 2 && !(LINES[l.type] || {}).closed && l.latlngs.every(a => Array.isArray(a) && isFinite(+a[0]) && isFinite(+a[1])); }
 // участки той же сети, идущие друг за другом от start: конец предыдущего — в начале следующего (не дальше ROUTE_SNAP_M).
 // → {parts — по порядку от начала трассы, wrong — участки, которые сходятся концами, но идут навстречу (их надо развернуть)}
 function routeChain(start, lines) {
@@ -7741,7 +7745,7 @@ function routeChain(start, lines) {
 // участки трассы по пометке, по порядку от начала; broken — помеченные участки, которые больше не сходятся концами с остальными
 function routeParts(line, lines) {
   const id = routeId(line); if (!id) return { parts: [line], broken: [] };
-  const mine = lines.filter(l => routeId(l) === id && routeOk(l)); if (!mine.includes(line)) return { parts: [line], broken: [] };
+  const mine = lines.filter(l => routeId(l) === id && routeOk(l)); if (!mine.includes(line) || mine.length > ROUTE_PARTS_MAX) return { parts: [line], broken: [] };
   const near = (a, b) => groundDist(a, b) <= ROUTE_SNAP_M, heads = mine.filter(l => !mine.some(o => o !== l && near(routeEnd(o), l.latlngs[0])));
   const first = list => list.slice().sort((a, b) => (hasPk(b) ? 1 : 0) - (hasPk(a) ? 1 : 0) || (Number(a.no) || 0) - (Number(b.no) || 0))[0];   // начало: участок с начальным ПК, при равенстве — меньший номер
   const parts = [first(heads.length ? heads : mine)];
@@ -7779,8 +7783,8 @@ function routeLine(parts) {
 }
 // для проверок: каждая трасса — одной линией (obj — её первый участок), остальные линии — как есть
 function routeUnits(lines) {
-  const out = [], done = new Set();
-  for (const l of lines) { if (done.has(l)) continue; const { parts } = routeId(l) ? routeParts(l, lines) : { parts: [l] };
+  const out = [], done = new Set(), memo = new Map();                   // трасса разбирается один раз, а не для каждого своего участка
+  for (const l of lines) { if (done.has(l)) continue; const id = routeId(l); if (id && !memo.has(id)) memo.set(id, routeParts(l, lines)); const got = id ? memo.get(id) : null, parts = got ? (got.parts.includes(l) ? got.parts : [l]) : [l];
     if (parts.length < 2 || !parts.includes(l)) { out.push({ line: l, obj: l }); done.add(l); continue; }   // оторвавшийся участок считается сам по себе
     parts.forEach(p => done.add(p)); out.push({ line: routeLine(parts), obj: parts[0], parts }); }
   return out;
@@ -7790,7 +7794,7 @@ function routeJoin(line) {                                              // «О�
   line = lineById(line.id); if (!line) return;
   if (!routeOk(line)) { toast('Трасса собирается из незамкнутых линий'); return; }
   const { parts, wrong } = routeChain(line, data.lines);
-  if (parts.length < 2) { toast(wrong.length ? `${routeText(wrong)} подходит концом, но идёт навстречу. Разверните: карточка линии → «Ещё…» → «Развернуть направление» — и повторите` : `Продолжения не нашёл: у L${line.no || ''} нет участка той же сети, который начинается в её конце или кончается в её начале (ближе ${ROUTE_SNAP_M} м)`); return; }
+  if (parts.length < 2) { toast(wrong.length ? `${routeText(wrong)} подходит концом, но идёт навстречу. Разверните: карточка линии → «Построения и подписи» → «Развернуть направление» — и повторите` : `Продолжения не нашёл: у L${line.no || ''} нет участка той же сети, который начинается в её конце или кончается в её начале (ближе ${ROUTE_SNAP_M} м)`); return; }
   const pkOther = parts.slice(1).filter(hasPk), total = parts.reduce((a, l) => a + routeLen(l), 0);
   const T = l => esc(routeText(l)), TL = l => esc(l.map(q => 'L' + (q.no || '')).join(', ')), h0 = esc('L' + (parts[0].no || ''));
   ask(`Объединить в трассу: ${T(parts)}, всего ${mText(total, 2)} м?<br><br>Линии остаются отдельными (у каждой свои свойства), меняется счёт: пикеты — сквозные от начала ${h0}, опознавательные знаки и профиль — по всей трассе.${pkOther.length ? `<br><br>Начальные ПК у ${TL(pkOther)} ${hasPk(parts[0]) ? 'заменятся сквозными' : 'будут убраны: счёт пойдёт от начала трассы'}.` : ''}${hasPk(parts[0]) ? '' : `<br><br>У ${h0} не задан начальный ПК — задайте его в «Изменить», и пикеты остальных участков посчитаются от него сами.`}${wrong.length ? `<br><br>Не вошли (идут навстречу): ${TL(wrong)}.` : ''}`, 'Объединить').then(y => {
@@ -7847,6 +7851,7 @@ function joinLines(line, other) {
   if (other.type !== line.type) { toast('Знаки разные — сначала сделайте одинаковыми («Знак…» в карточке)'); return; }
   const A = line.latlngs, B = other.latlngs, ends = [[A.length - 1, 0], [A.length - 1, B.length - 1], [0, 0], [0, B.length - 1]];
   const pick = ends.map(([i, j]) => ({ i, j, d: groundDist(A[i], B[j]) })).sort((p, q) => p.d - q.d)[0];
+  if (pick.i === 0 && typeof routeId === 'function' && routeId(line)) { toast('Линия входит в трассу, а соединение развернуло бы её. Коснитесь сначала другой линии и присоедините эту к ней — или уберите линию из трассы'); return; }
   if (pick.i === 0 && hasPk(line)) { toast('Присоединить к началу трассы с ПК нельзя — пикеты съедут. Коснитесь сначала другой линии и присоедините эту к ней'); return; }
   const go = () => {
     if (lineById(line.id) !== line || lineById(other.id) !== other) { toast('План изменился — повторите'); return; }
@@ -7864,7 +7869,9 @@ function joinLines(line, other) {
     if (other.photos && other.photos.length) line.photos = (line.photos || []).concat(other.photos);   // фото не теряются
     for (const p of (data.points || []).filter(q => (q.attr || {}).pk === other.id)) p.attr = { ...p.attr, pk: line.id };   // привязанные к присоединённой — к общей линии
     if (typeof routeId === 'function' && routeId(other) && !routeId(line)) line.attr = { ...(line.attr || {}), route: routeId(other) };   // присоединили участок трассы — общая линия занимает его место
+    const ridO = typeof routeId === 'function' ? routeId(other) : '', ridL = typeof routeId === 'function' ? routeId(line) : '';
     data.lines = data.lines.filter(l => l !== other);
+    try { for (const id of new Set([ridO, ridL].filter(Boolean))) routeTidy(id); } catch (e) { console.warn('трасса после соединения', e); }   // общая линия не оставляет «разорванных» участков
     save(); redrawAll(); showCard('line', line);
     toast(`L${other.no || ''} присоединена к L${line.no || ''}${(data.points || []).some(p => (p.attr || {}).pk === line.id) ? ' — подписи пикет-смещения пересчитаны по общей линии' : ''} — ↶ вернёт`);
   };
@@ -8006,7 +8013,7 @@ function pkPointForm(line) {
   }, 'Поставить');
 }
 function reverseLine(line) {
-  if (typeof routeId === 'function' && routeId(line)) { toast('Линия входит в трассу — участки идут друг за другом. Сначала уберите её из трассы («Ещё…» → «Убрать эту линию из трассы»)'); return; }
+  if (typeof routeId === 'function' && routeId(line)) { toast('Линия входит в трассу — участки идут друг за другом. Сначала уберите её из трассы (карточка линии → «Построения и подписи» → «Убрать эту линию из трассы»)'); return; }
   if (hasPk(line)) { toast('У трассы задан начальный ПК — при развороте пикеты съедут. Сначала уберите ПК в «Изменить»'); return; }
   const n = line.latlngs.length;
   line.latlngs.reverse();
@@ -11147,7 +11154,8 @@ async function suggestSign(kind, obj) {
 }
 function showSuggestion(kind, obj, res) {
   const all = kind === 'point' ? POINTS : LINES;
-  const tile = c => { const sp = all[c.id];
+  if (!res || !Array.isArray(res.cands)) { toast('Подсказка повреждена — запросите её заново'); delete obj.ai; return; }
+  const tile = c => { const sp = c && Object.prototype.hasOwnProperty.call(all, c.id) ? all[c.id] : null; if (!sp) return '';   // знак не того вида или незнакомый — пропускаем
     return `<button class="ai-cand" data-pick="${esc(c.id)}">${kind === 'point' ? symbolSvg(sp.svg, 34, netColor(sp.id, sp.color)) : linePreview(sp, 52, 30)}<span><b>${esc(sp.name)}</b><br><small>${esc(c.why || '')}</small></span></button>`; };
   showSheet(`<div class="sh-head"><b>Подсказка знака</b><button class="x" data-close>×</button></div>
     ${res.text ? `<div class="meas-sub" style="margin-bottom:8px">На фото видно: «${esc(res.text)}»</div>` : ''}
@@ -11719,8 +11727,8 @@ function linesRepairAsk() {
   const r = linesRepair(data.lines); if (!r.fix && !r.gone) return;
   ask(`В плане есть линии с вершинами без координат (так бывает после загрузки повреждённой копии). Из-за них план на карте может не показываться совсем.<br><br>Исправить: у линий (${r.fix}) убрать такие вершины${r.gone ? `; линии, у которых осталось меньше двух вершин (${r.gone}), удалить — рисовать их не из чего` : ''}?<br><br>Вернуть как было — кнопка ↶.`, 'Исправить').then(y => {
     if (!y) { toast('Оставлено как есть — план на карте может не показываться. Вопрос появится снова при следующем запуске'); return; }
-    const now = linesRepair(data.lines); data.lines = now.lines; save(); redrawAll(); if (typeof drawLines === 'function') drawLines();
-    toast(`Исправлено линий: ${now.fix}${now.gone ? `, удалено: ${now.gone}` : ''} — ↶ вернёт`);
+    const hadPd = linesBad(data.lines).some(l => l && Array.isArray(l.pd) && l.pd.length), now = linesRepair(data.lines); data.lines = now.lines; save(); redrawAll(); if (typeof drawLines === 'function') drawLines();
+    toast(`Исправлено линий: ${now.fix}${now.gone ? `, удалено: ${now.gone}` : ''}${hadPd ? '. У исправленных линий есть проектные отметки профиля — длина линии изменилась, проверьте профиль' : ''} — ↶ вернёт`);
   });
 }
 function dxfVtxBuild() {
@@ -12259,12 +12267,12 @@ function ozRingOffset(R, r) {                                           // ко�
 function ozInPoly(q, R) { let c = false; for (let i = 0, j = R.length - 1; i < R.length; j = i++) { const a = R[i], b = R[j]; if ((a.y > q.y) !== (b.y > q.y) && q.x < (b.x - a.x) * (q.y - a.y) / (b.y - a.y) + a.x) c = !c; } return c; }
 // ограда площадки, снятая сторонами: участки ограды с той же зоной, сходящиеся концами (до OZ_SITE_CLOSE_M) в замкнутый контур.
 // lines — линии плана, toV(линия) → её точки на плоскости. → {ring, lead, parts}: контур, ведущий участок (первый в плане — зону рисует он) и все участки; null — контур не замыкается
-const OZ_SITE_SIDES_MAX = 24, OZ_SITE_STEPS_MAX = 20000, OZ_SITE_AREA_MIN = 1;   // сторон ограды в переборе; шагов перебора; контур меньше 1 м² — не площадка
-function ozSiteCycle(l, V, pool) {                                      // самый большой замкнутый контур из l и сторон pool [{m, V}] → {ring, parts, area} или null
+const OZ_SITE_VERTS_MAX = 2000, OZ_SITE_SIDES_MAX = 24, OZ_SITE_STEPS_MAX = 20000, OZ_SITE_AREA_MIN = 1;   // сторон ограды в переборе; шагов перебора; контур меньше 1 м² — не площадка
+function ozSiteCycle(l, V, pool, budget) {                                      // самый большой замкнутый контур из l и сторон pool [{m, V}] → {ring, parts, area} или null
   const near = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) <= OZ_SITE_CLOSE_M, area = R => { let A = 0; for (let i = 0; i < R.length; i++) { const a = R[i], b = R[(i + 1) % R.length]; A += a.x * b.y - b.x * a.y; } return Math.abs(A) / 2; };
-  let best = null, steps = 0;
+  let best = null; const st = budget || { n: 0 };                         // предел шагов — общий на весь расчёт одной ограды
   const go = (chain, parts) => {
-    if (++steps > OZ_SITE_STEPS_MAX) return;
+    if (++st.n > OZ_SITE_STEPS_MAX) return;
     if (parts.length > 1 && near(chain[chain.length - 1], chain[0])) { const ring = ozSiteRing(chain), A = ring ? area(ring) : 0; if (ring && A > OZ_SITE_AREA_MIN && (!best || A > best.area + 1e-6)) best = { ring, parts: parts.slice(), area: A }; return; }   // замкнулся — дальше не идём
     const end = chain[chain.length - 1];
     for (const x of pool) { if (parts.includes(x.m)) continue; const fwd = near(x.V[0], end), back = near(x.V[x.V.length - 1], end); if (!fwd && !back) continue;
@@ -12274,13 +12282,13 @@ function ozSiteCycle(l, V, pool) {                                      // са�
   return best;
 }
 function ozSiteJoin(l, V, lines, toV, any) {
-  const r = +((l.attr || {}).ozSite), okPts = m => Array.isArray(m.latlngs) && m.latlngs.length >= 2 && m.latlngs.every(a => Array.isArray(a) && isFinite(+a[0]) && isFinite(+a[1]));
+  const r = +((l.attr || {}).ozSite), okPts = m => Array.isArray(m.latlngs) && m.latlngs.length >= 2 && m.latlngs.length <= OZ_SITE_VERTS_MAX && m.latlngs.every(a => Array.isArray(a) && isFinite(+a[0]) && isFinite(+a[1]));
   const fits = m => { const v = +((m.attr || {}).ozSite) || 0; return any ? !v || v === r : v === r; };   // для формы: стороны без признака или с тем же; чужую зону (другая ширина) не трогаем
   if (!okPts(l)) return null;
-  const pool = lines.filter(m => m !== l && (LINES[m.type] || {}).kind === 'fence' && okPts(m) && fits(m)).slice(0, OZ_SITE_SIDES_MAX).map(m => ({ m, V: toV(m) })).filter(x => !ozSiteRing(x.V));
-  const mine = ozSiteCycle(l, V, pool); if (!mine) return null;
+  const pool = lines.filter(m => m !== l && (LINES[m.type] || {}).kind === 'fence' && okPts(m) && fits(m)).slice(0, OZ_SITE_SIDES_MAX * 4).map(m => ({ m, V: toV(m) })).filter(x => !ozSiteRing(x.V)).slice(0, OZ_SITE_SIDES_MAX);   // замкнутые ограды мест не занимают
+  const budget = { n: 0 }, mine = ozSiteCycle(l, V, pool, budget); if (!mine) return null;
   // внутренняя перегородка: если у какой-то стороны этого контура есть контур больше — площадка там, а не здесь
-  for (const m of mine.parts) { if (m === l) continue; const x = pool.find(q => q.m === m), other = ozSiteCycle(m, x.V, pool.filter(q => q.m !== m).concat([{ m: l, V }])); if (other && other.area > mine.area + 1e-6) return null; }
+  for (const m of mine.parts) { if (m === l) continue; const x = pool.find(q => q.m === m), other = ozSiteCycle(m, x.V, pool.filter(q => q.m !== m).concat([{ m: l, V }]), budget); if (other && other.area > mine.area + 1e-6) return null; }
   return { ring: mine.ring, lead: lines.find(m => mine.parts.includes(m)), parts: mine.parts };
 }
 function ozSite(l, V, lines, toV) {                                     // ограда-граница площадки: {r, key, what, rule, ring} или null; lines и toV — чтобы собрать ограду из нескольких линий
@@ -13608,7 +13616,7 @@ function checkPlan() {
   add('warn', 'Висящие концы сетей', dangling, 'Конец сети должен приходить в колодец, опору, ввод или на другую сеть');
   add('warn', 'Профиль: проектные отметки стоят не у вершин — линию правили после их ввода', nets.filter(l => { if (!Array.isArray(l.pd) || !l.pd.length || !Array.isArray(l.latlngs) || l.latlngs.length < 2) return false; try { const G = chainLine(l).G, verts = [{ s: 0 }]; let d = 0; for (let i = 1; i < l.latlngs.length; i++) { d += G[i - 1] || 0; verts.push({ s: d }); } return pdStale(l.pd, verts, d) > 0; } catch (e) { console.warn('проверка профиля', e); return false; } }).map(ln), 'Карточка линии → «Построения» → «Продольный профиль» → «Проектные отметки»: проверьте и сохраните заново — отклонения считаются по этим местам');
   { const brk = []; try { if (typeof routeParts === 'function') { const seen = new Set(); for (const l of data.lines) { const id = routeId(l); if (!id || seen.has(id)) continue; seen.add(id); for (const b of routeParts(l, data.lines).broken) brk.push(ln(b)); } } } catch (e) { console.warn('трассы', e); }
-    add('warn', 'Трасса разорвана: участок больше не сходится концом с остальными', brk, 'Концы соседних участков трассы должны сходиться не дальше метра. Подтяните вершину или уберите линию из трассы («Ещё…»)'); }
+    add('warn', 'Трасса разорвана: участок больше не сходится концом с остальными', brk, 'Концы соседних участков трассы должны сходиться не дальше метра. Подтяните вершину или уберите линию из трассы (карточка линии → «Построения и подписи»)'); }
   add('info', `Кабельные столбики-сторожки даются только на планах 1:1000 и 1:500, а масштаб плана — 1:${planScale}`, planScale > 1000 ? P.filter(p => p.type === 'cab_post').map(pt) : [], '«Правила начертания условных знаков на топопланах подземных коммуникаций» (1979), п. 15');
   { const signs = P.filter(p => (POINTS[p.type] || {}).sign), far = [], few = [], corner = [];
     if (signs.length || nets.some(l => (l.attr || {}).ozMain)) { const open = nets.filter(l => !(LINES[l.type] || {}).closed && Array.isArray(l.latlngs) && l.latlngs.length >= 2), own = new Map();   // каждый знак — у ближайшей сети: чужая труба рядом его не получает
@@ -13617,7 +13625,7 @@ function checkPlan() {
         if (best) own.set(best.l, [...(own.get(best.l) || []), p]); else far.push(pt(p)); }
       for (const u of units) { let r = null; try { r = signCheck(u.line, own.get(u.line) || []); } catch (e) { console.warn('опознавательные знаки', e); }
         if (r && r.gaps.length) few.push(ln(u.obj)); if (r && r.turns.length) corner.push(ln(u.obj)); }
-      add('warn', `Опознавательные знаки трассы: между знаками (или от конца трассы до знака) больше ${SIGN_STEP_M} м`, few, 'Правила охраны магистральных трубопроводов, п. 3.1: в пределах прямой видимости, но не реже чем через 500 м, и на углах поворота. Каждая линия считается отдельно; чтобы считать куски вместе — карточка линии → «Ещё…» → «Объединить в трассу». Если трасса разрезана на части, знак у стыка относится к одной из них');
+      add('warn', `Опознавательные знаки трассы: между знаками (или от конца трассы до знака) больше ${SIGN_STEP_M} м`, few, 'Правила охраны магистральных трубопроводов, п. 3.1: в пределах прямой видимости, но не реже чем через 500 м, и на углах поворота. Каждая линия считается отдельно; чтобы считать куски вместе — карточка линии → «Построения и подписи» → «Объединить в трассу». Если трасса разрезана на части, знак у стыка относится к одной из них');
       add('info', `Опознавательные знаки трассы: у угла поворота (от ${SIGN_TURN_DEG}°) нет знака ближе ${SIGN_TURN_M} м`, corner, 'Правила, п. 3.1: знаки ставят и на углах поворота. Порог угла и расстояние приняты в программе — норма чисел не даёт');
       add('info', `Опознавательные знаки: дальше ${SIGN_NEAR_M} м от любой сети — к трассе не отнесены`, far, 'Подпись километража у такого знака не ставится'); } }
   { let bc = []; try { if (typeof bldCtrlRows === 'function') bc = bldCtrlRows(); } catch (e) { console.warn('контроль зданий', e); }
@@ -14525,7 +14533,7 @@ function readExtras(ext) {
   if (ext.tk_rot != null && ext.tk_rot !== '' && !isNaN(r)) out.rot = r;
   try { const a = ext.tk_attr ? JSON.parse(ext.tk_attr) : null; if (a && typeof a === 'object') out.attr = a; } catch (e) { /* без свойств */ }
   if (ext.tk_hsrc) out.hSrc = ext.tk_hsrc;
-  Object.assign(out, readJson(ext.tk_photos, 'photos', Array.isArray));
+  Object.assign(out, readJson(ext.tk_photos, 'photos', v => typeof photoIdsOk === 'function' ? photoIdsOk(v) : Array.isArray(v)));
   Object.assign(out, readJson(ext.tk_meas, 'meas', v => v && typeof v === 'object' && v.m != null));
   if (/^#[0-9a-f]{6}$/i.test(ext.tk_color || '')) out.color = ext.tk_color;
   Object.assign(out, readJson(ext.tk_hinfo, 'hInfo', v => v && typeof v === 'object'));
@@ -14546,8 +14554,8 @@ function readExtras(ext) {
 // качество GPS-решения из KML: только то, что пишет само приложение, — точность числом, вид решения словом, время датой
 function kmlQOk(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
-  const word = x => x == null || (typeof x === 'string' && /^[A-Za-z]{2,10}$/.test(x));
-  return (v.acc == null || (typeof v.acc === 'number' && isFinite(v.acc))) && word(v.fix) && word(v.src) && (v.at == null || (typeof v.at === 'string' && isFinite(Date.parse(v.at))));
+  const word = x => x == null || (typeof x === 'string' && /^[A-Za-z]{2,10}$/.test(x)), kind = x => x == null || (typeof x === 'string' && /^[A-Za-zА-Яа-яЁё ]{0,20}$/.test(x));   // вид решения: FIX, FLOAT, «автономно» или пусто
+  return (v.acc == null || (typeof v.acc === 'number' && isFinite(v.acc))) && kind(v.fix) && word(v.src) && (v.at == null || (typeof v.at === 'string' && isFinite(Date.parse(v.at))));
 }
 // подсказка знака по фото из KML: кандидаты — только знаки, которые есть в программе
 function kmlAiOk(v) {
@@ -14564,6 +14572,7 @@ function kmlFlags(ext) {
   Object.assign(out, readJson(ext.tk_ai, 'ai', kmlAiOk));
   return out;
 }
+const photoIdsOk = v => Array.isArray(v) && v.length <= 200 && v.every(id => typeof id === 'string' && /^[\w-]{1,80}$/.test(id));   // номера фото из чужого файла идут в имена файлов архива — только буквы, цифры, дефис
 function readJson(str, key, ok) { try { const v = str ? JSON.parse(str) : null; return ok(v) ? { [key]: v } : {}; } catch (e) { return {}; } }
 const objId = s => typeof s === 'string' && /^[\w-]{4,40}$/.test(s) ? s : uid();
 // KML → { points, lines, bad }; id объектов сохраняются (tk_id) — по ним повторная загрузка не плодит дубли
@@ -14592,7 +14601,7 @@ function parseKml(text) {
       try { attr = ext.tk_attr ? JSON.parse(ext.tk_attr) : undefined; } catch (e) { attr = undefined; }   // повреждённые свойства — просто без них
       add.lines.push({ id: objId(ext.tk_id), type, latlngs, caption: ext.tk_type ? (ext.tk_caption || '') : name,
         count: Number(ext.tk_count) || 1, pk0: ext.tk_pk0 != null && ext.tk_pk0 !== '' ? Number(ext.tk_pk0) : null, pkDir: Number(ext.tk_pkdir) || 1, ...(ext.tk_pkfmt === 'km' ? { pkFmt: 'km' } : {}),
-        state: STATE_NAME[ext.tk_state] ? ext.tk_state : '', ...(attr && typeof attr === 'object' ? { attr } : {}), ...readJson(ext.tk_hs, 'hs', Array.isArray), ...readJson(ext.tk_pd, 'pd', v => Array.isArray(v) && v.every(q => q && typeof q === 'object' && isFinite(+q.s))), ...readJson(ext.tk_tdep, 'tdep', Array.isArray), ...readJson(ext.tk_nos, 'nos', Array.isArray), ...(/^[a-z0-9]{1,12}$/.test(ext.tk_built || '') ? { built: ext.tk_built === '1' ? true : ext.tk_built } : {}), ...kmlFlags(ext), ...(ext.tk_made && isFinite(Date.parse(ext.tk_made)) ? { made: String(ext.tk_made) } : {}), ...readJson(ext.tk_vol, 'vol', kmlVolOk), ...readJson(ext.tk_photos, 'photos', Array.isArray), ...(Number(ext.tk_no) > 0 ? { no: Number(ext.tk_no) } : {}), ...(/^#[0-9a-f]{6}$/i.test(ext.tk_color || '') ? { color: ext.tk_color } : {}) });
+        state: Object.prototype.hasOwnProperty.call(STATE_NAME, ext.tk_state || '') ? ext.tk_state : '', ...(attr && typeof attr === 'object' ? { attr } : {}), ...readJson(ext.tk_hs, 'hs', Array.isArray), ...readJson(ext.tk_pd, 'pd', v => Array.isArray(v) && v.every(q => q && typeof q === 'object' && isFinite(+q.s))), ...readJson(ext.tk_tdep, 'tdep', Array.isArray), ...readJson(ext.tk_nos, 'nos', Array.isArray), ...(/^[a-z0-9]{1,12}$/.test(ext.tk_built || '') ? { built: ext.tk_built === '1' ? true : ext.tk_built } : {}), ...kmlFlags(ext), ...(ext.tk_made && isFinite(Date.parse(ext.tk_made)) ? { made: String(ext.tk_made) } : {}), ...readJson(ext.tk_vol, 'vol', kmlVolOk), ...readJson(ext.tk_photos, 'photos', v => typeof photoIdsOk === 'function' ? photoIdsOk(v) : Array.isArray(v)), ...(Number(ext.tk_no) > 0 ? { no: Number(ext.tk_no) } : {}), ...(/^#[0-9a-f]{6}$/i.test(ext.tk_color || '') ? { color: ext.tk_color } : {}) });
     }
   } catch (e) { add.bad++; }                                          // повреждённый объект — пропускаем, остальные грузим
   return add;
@@ -14694,12 +14703,13 @@ async function renumberAsk(add, mode) {
 }
 // mode: 'new' — только новые, 'replace' — совпадающие заменить, 'all' — всё, совпадающие копиями
 function mergeObjects(add, mode) {
+  const reRoute = new Map(), copyRoute = o => { const r = o && o.attr && typeof o.attr.route === 'string' ? o.attr.route : ''; if (!r) return o; if (!reRoute.has(r)) reRoute.set(r, 'r' + uid()); return { ...o, attr: { ...o.attr, route: reRoute.get(r) } }; };   // копии участков — своя трасса, а не та же самая
   for (const key of ['points', 'lines']) {
     const find = sameFinder(key), next = data[key].slice();
     for (const o of add[key]) {
       const i = find(o);
       if (i < 0) next.push(o);
-      else if (mode === 'all') next.push({ ...o, id: uid() });
+      else if (mode === 'all') next.push({ ...(key === 'lines' ? copyRoute(o) : o), id: uid() });
       else if (mode === 'replace') next[i] = { ...o, id: data[key][i].id };
     }
     data[key] = next;
@@ -15075,7 +15085,7 @@ function welcomeSheet() {
   $('wlCrs').onclick = () => { closeSheet(); MENU.crs(); };
   $('wlMe').onclick = () => { closeSheet(); $('fabMe').click(); };
 }
-try { redrawAll(); } catch (e) { console.warn('первая отрисовка плана', e); }   // испорченная линия не должна останавливать запуск — ниже программа предложит её исправить
+try { redrawAll(); } catch (e) { console.warn('первая отрисовка плана', e); setTimeout(() => { try { if (typeof linesBad !== 'function' || !linesBad(data.lines).length) toast('План не удалось показать: ' + ((e && e.message) || e) + '. Сделайте копию (Меню → «Копии плана») и сообщите разработчику'); } catch (e2) { /* не до сообщений */ } }, 4000); }   // испорченная линия не должна останавливать запуск — ниже программа предложит её исправить
 updateInfo();
 layout();                                            // после updateInfo: плашка уже с координатами и своей настоящей высотой
 window.addEventListener('resize', layout);
