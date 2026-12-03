@@ -2063,7 +2063,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 180;
+const APP_BUILD = 181;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -3711,6 +3711,7 @@ function drawLines() {
     curOwner = null;
     }
   }
+  if (typeof ozMapDraw === 'function') try { ozMapDraw(netRoot, size, P); } catch (e) { console.warn('охранные зоны на карте', e); }
 }
 const CLIP_KINDS = new Set(['plain', 'cad', 'indexed', 'relief']);
 function clipPieces(pts, b) {                                         // куски ломаной внутри прямоугольника b
@@ -6990,6 +6991,7 @@ function addAt(ll, meas, src) {
     if (mode.code && LINES[mode.code.type]) { codeVertex(pt); setMode(mode); return null; }   // съёмка по кодам: линейный код — вершина своей линии
     data.points.push(pt); lastPlacedId = pt.id;
     save(); drawPoints();
+    if (typeof ozPointWarn === 'function') try { ozPointWarn(pt); } catch (e) { console.warn('точка в охранной зоне', e); }
     if (!snap) toast((pt.type === GENERIC.point ? 'Точка поставлена' : 'Знак поставлен') + (meas ? `, ±${cmText(meas.m)}` : '') +
       (hz ? (hz.h != null ? `, H ${mText(hz.h, 2)}` : geoidGrid ? ', отметки нет — точка вне модели геоида' : ', отметка — когда загрузится модель геоида') : src === 'tap' || src === 'center' ? ' без отметки' + hHintMore() : ', приёмник не дал высоту'));
     const ps = POINTS[pt.type] || {};
@@ -10273,6 +10275,8 @@ function settingsMenu() {
     { id: 'dxfpf', icon: '↗', text: 'В DXF — проект ↔ факт: отклонения точек «Разбивки» (у исполнительной схемы)', on: pref('dxfPf', true), check: true },
     { id: 'dxfcatalog', icon: '№', text: 'В DXF — каталог координат на листе (у исполнительной схемы)', on: pref('dxfCatalog', true), check: true },
     { id: 'dxfoz', icon: '┆', text: 'В DXF — охранные зоны сетей пунктиром (у исполнительной схемы)', on: pref('dxfOz', true), check: true },
+    ...(typeof ozMapMode === 'function' ? [{ id: 'ozmap', icon: '┆', text: 'Охранные зоны на карте: ' + ({ own: 'только заданные вами (своя ширина, магистральный, площадка…)', all: 'все, в том числе по правилам (газ 2 м, кабель 1 м…)', off: 'не показывать' })[ozMapMode()] },
+      { id: 'ozwarn', icon: '┆', text: 'Предупреждать о точке в охранной зоне (один раз на линию)', on: pref('ozWarn', true), check: true }] : []),
     { id: 'relslope', icon: '⛰', text: 'Рельеф с уклонами 2–10°: допуск по высоте — 1/3 сечения (выключено — 1/4, уклоны до 2°; СП 47, п. 5.1.19)', on: pref('relSlope', false), check: true },
     { id: 'pdfvector', icon: '✒', text: 'PDF листа — векторный, чертёжным шрифтом: линии чёткие, «ё» печатается как «е». Выключено — прежний PDF картинкой', on: pref('pdfVector', true), check: true },
     { id: 'kmpk', icon: '⌖', text: 'Километраж писать «км 1038 ПК 3+45» (как в формах ВСН 012-88); выключено — «км 1038+345»', on: pref('kmPk', false), check: true },
@@ -10325,6 +10329,8 @@ const MENU = {
   saglbl: () => { const on = !pref('sagLbl', false); setPref('sagLbl', on); redrawAll(); toast(on ? 'Габарит провода подписан у пролётов, где посчитан провис (только на экране и в печати)' : 'Подпись габарита убрана'); },
   dxflinenoh: () => { const on = !pref('dxfLineNoH', false); setPref('dxfLineNoH', on); toast(on ? 'DXF: линии без отметок — в слоях …_БЕЗ_H, отдельно от 3D-линий' : 'DXF: линии без отметок — в своих слоях, как раньше'); },
   dxfpf: () => { const on = !pref('dxfPf', true); setPref('dxfPf', on); toast(on ? 'DXF: у исполнительной схемы — отклонения от проекта стрелками и рамками П/Д' : 'DXF: отклонения на лист не ставятся'); },
+  ozmap: () => { const next = { own: 'all', all: 'off', off: 'own' }[ozMapMode()]; setPref('ozMap', next); drawLines(); toast({ own: 'Охранные зоны на карте: только заданные вами', all: 'Охранные зоны на карте: все, в том числе по правилам охраны', off: 'Охранные зоны на карте не показываются; предупреждений нет' }[next]); },
+  ozwarn: () => { const on = !pref('ozWarn', true); setPref('ozWarn', on); toast(on ? 'О точке в охранной зоне программа напомнит один раз на линию' : 'Напоминаний о точке в охранной зоне не будет'); },
   relslope: () => { const on = !pref('relSlope', false); setPref('relSlope', on); toast(on ? `Допуск по высоте: 1/3 сечения — ${cmText(heightTol(planScale))} для 1:${planScale} (уклоны 2–10°)` : `Допуск по высоте: 1/4 сечения — ${cmText(heightTol(planScale))} для 1:${planScale} (уклоны до 2°)`); },
   kmpk: () => { const on = !pref('kmPk', false); setPref('kmPk', on); redrawAll(); toast(on ? 'Километраж: «км 1038 ПК 3+45,20» — на плане, в профиле, ведомостях и актах' : 'Километраж: «км 1038+345,20»'); },
   pdfvector: () => { const on = !pref('pdfVector', true); setPref('pdfVector', on); toast(on ? 'PDF листа: векторный, шрифт osifont (ISO 3098) — линии не размываются, текст выделяется, лист любого размера' : 'PDF листа: картинкой, как раньше'); },
@@ -12249,6 +12255,66 @@ function ozRouteV(l, w, lines) {
   const same = rp.parts.every(p => { const x = ozWidth(p); return x && x.key === w.key && x.a === w.a && x.b === w.b; }); if (!same) return null;
   return rp.parts[0] === l ? routeLine(rp.parts).latlngs : false;
 }
+const OZ_MAP_MIN_PX = 3, OZ_MAP_COLOR = '#d84315';                       // зона уже 3 px на экране не рисуется; цвет пунктира на карте
+// пунктир границ охранных зон на карте (в слое линий): только то, что видно, и только если зона на экране шире OZ_MAP_MIN_PX
+function ozMapDraw(root, size, pad) {
+  const mode = ozMapMode(); if (mode === 'off' || !data.lines.some(l => l && (mode === 'all' ? true : ozOwnSet(l)))) return;
+  const mpp = metersPerPx(), zones = ozZonesPlane(data.lines, mode, OZ_MAP_MIN_PX * mpp).filter(z => Math.max(z.w.a, z.w.b) / mpp >= OZ_MAP_MIN_PX); if (!zones.length) return;
+  const g = el('g', { fill: 'none', stroke: OZ_MAP_COLOR, 'stroke-width': Math.max(1, 0.25 * MM), 'stroke-dasharray': `${2 * MM} ${1.2 * MM}`, opacity: 0.85, 'pointer-events': 'none' }, root);
+  for (const ln of ozMapLines(zones)) { const pts = ln.map(a => map.latLngToContainerPoint(a));
+    if (Math.max(...pts.map(q => q.x)) < -pad || Math.min(...pts.map(q => q.x)) > size.x + pad || Math.max(...pts.map(q => q.y)) < -pad || Math.min(...pts.map(q => q.y)) > size.y + pad) continue;
+    el('path', { d: 'M' + pts.map(q => q.x.toFixed(1) + ' ' + q.y.toFixed(1)).join('L') }, g); }
+}
+function ozMapMode() { const m = pref('ozMap', 'own'); return m === 'all' || m === 'off' ? m : 'own'; }
+// зону этой линии задал сам пользователь (а не правило по виду сети)
+function ozOwnSet(l) { const a = (l && l.attr) || {}; return (a.oz != null && a.oz !== '' && +a.oz > 0) || !!a.ozMain || !!a.ozPart || !!a.ozIso || a.ozWalk === 'L' || a.ozWalk === 'R' || a.ozSat === 'L' || a.ozSat === 'R' || Object.prototype.hasOwnProperty.call(OZ_SITE, +a.ozSite); }
+// зоны плана в метрах на плоскости: [{l — линия (у трассы — первый участок), w — ширина и название, V — ось (x — восток, y — север), ring — контур площадки, zone}]
+function ozZonesPlane(lines, mode, minM) {
+  if (mode === 'off') return [];
+  const out = [], ok = l => l && Array.isArray(l.latlngs) && l.latlngs.length >= 2 && l.latlngs.every(a => Array.isArray(a) && isFinite(+a[0]) && isFinite(+a[1])), cand = lines.filter(l => ok(l) && (mode === 'all' || ozOwnSet(l)));
+  if (!cand.length) return out;
+  const good = lines.filter(ok), isFence = l => (LINES[l.type] || {}).kind === 'fence';
+  for (const l of cand) { try {
+    const w0 = ozWidth(l); if (!w0 && !isFence(l)) continue; if (w0 && minM && Math.max(w0.a, w0.b) < minM) continue;   // узкая зона на этом масштабе не видна — координаты не считаем
+    const zone = zoneOf(l.latlngs[0][1]), toV = m => m.latlngs.map(a => { const q = planeXY(L.latLng(a[0], a[1]), zone); return { x: q.y, y: q.x }; });
+    const w = w0 || ozSite(l, toV(l), good, toV); if (!w) continue;
+    if (w.site) { out.push({ l, w, ring: w.ring, zone }); continue; }
+    let ll = l.latlngs; const rz = typeof ozRouteV === 'function' ? ozRouteV(l, w, good) : null; if (rz === false) continue; if (rz) ll = rz;   // трасса — одной линией, у первого участка
+    out.push({ l, w, V: ll.map(a => { const q = planeXY(L.latLng(a[0], a[1]), zone); return { x: q.y, y: q.x }; }), zone });
+  } catch (e) { console.warn('охранная зона на карте', e); } }
+  return out;
+}
+// границы зон для экрана: [[ [lat, lng], … ], …] — ломаные; у площадки — замкнутый контур
+function ozMapLines(zones) {
+  const out = [], back = (P, zone) => P.map(q => { const ll = fromSk42(q.y, q.x, zone); return [ll.lat, ll.lng]; });
+  for (const z of zones) { try {
+    if (z.ring) { const r = ozRingOffset(z.ring, z.w.a); if (r.length > 2) out.push(back(r, z.zone)); continue; }
+    for (const d of [z.w.a, -z.w.b]) { const o = ozOffset(z.V, d); if (o.length > 1) out.push(back(o, z.zone)); }
+  } catch (e) { console.warn('граница охранной зоны', e); } }
+  return out;
+}
+// расстояние от точки до ломаной и сторона: left — точка слева по ходу линии (x — восток, y — север)
+function ozSideDist(q, V) {
+  let best = Infinity, left = true;
+  for (let i = 1; i < V.length; i++) { const a = V[i - 1], b = V[i], dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy, t = L2 ? Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / L2)) : 0, d = Math.hypot(q.x - a.x - t * dx, q.y - a.y - t * dy);
+    if (d < best) { best = d; left = dx * (q.y - a.y) - dy * (q.x - a.x) >= 0; } }
+  return { d: best, left };
+}
+// в какой зоне стоит точка: {what, m — ширина, no — номер линии, id} или null
+function ozAt(ll, zones) {
+  for (const z of zones) { try { const p = planeXY(L.latLng(ll.lat, ll.lng), z.zone), q = { x: p.y, y: p.x };
+    if (z.ring) { const R = z.ring; if (ozInPoly(q, R) || ozDist(q, R.concat([R[0]])) <= z.w.a) return { what: z.w.what, m: z.w.a, no: z.l.no, id: z.l.id }; continue; }
+    const sd = ozSideDist(q, z.V), lim = sd.left ? z.w.a : z.w.b; if (sd.d <= lim) return { what: z.w.what, m: lim, no: z.l.no, id: z.l.id };
+  } catch (e) { /* зона не посчиталась — не предупреждаем */ } }
+  return null;
+}
+const ozWarned = new Set();                                              // о какой линии уже предупредили в этом сеансе — второй раз не напоминаем
+function ozPointWarn(pt) {                                               // точка поставлена: если она в охранной зоне — один раз на линию сказать об этом (работе не мешает)
+  if (!pref('ozWarn', true) || ozMapMode() === 'off') return;
+  if (ozMapMode() === 'own' && !data.lines.some(ozOwnSet)) return;      // своих зон нет — считать нечего
+  const z = ozAt(pt, ozZonesPlane(data.lines, ozMapMode())); if (!z || ozWarned.has(z.id)) return; ozWarned.add(z.id);
+  setTimeout(() => toast(`Точка в охранной зоне ${z.what}${z.no ? ' (L' + z.no + ')' : ''}: ${planNum(z.m, z.m % 1 ? 1 : 0)} м от линии. Напоминание — один раз на линию; отключить: Настройки → «Предупреждать о точке в охранной зоне»`), 2200);
+}
 function ozSiteRing(V) {                                                // замкнутый контур без повтора первой вершины или null, если ограда не замкнута
   const P = V.filter((q, i) => i === 0 || Math.hypot(q.x - V[i - 1].x, q.y - V[i - 1].y) > 1e-6);
   if (P.length < 4 || Math.hypot(P[0].x - P[P.length - 1].x, P[0].y - P[P.length - 1].y) > OZ_SITE_CLOSE_M) return null;
@@ -13271,7 +13337,7 @@ function xmlProblem(text) {
 function dxfProblem(text) {
   const L = String(text).split(/\r?\n/); if (L.length && L[L.length - 1] === '') L.pop();
   if (L.length < 4 || L.length % 2) return 'нечётное число строк — пары «код — значение» сбиты';
-  let sec = 0, poly = 0, last = '', table = '', inBlocks = false; const layers = new Set(), blocks = new Set(), usedL = new Set(), usedB = new Set();
+  let sec = 0, poly = 0, last = '', table = '', inBlocks = false, blk = 0, ins = 0; const layers = new Set(), blocks = new Set(), usedL = new Set(), usedB = new Set();
   for (let i = 0; i < L.length; i += 2) {
     const cs = L[i].trim(), v = L[i + 1]; if (!/^-?\d+$/.test(cs)) return `строка ${i + 1}: вместо кода группы «${cs.slice(0, 20)}»`;
     const c = +cs;
@@ -13279,15 +13345,18 @@ function dxfProblem(text) {
     else if ((c >= 60 && c <= 79) || (c >= 90 && c <= 99)) { if (!/^\s*-?\d+\s*$/.test(v)) return `строка ${i + 2}: вместо целого числа «${v.trim().slice(0, 20)}» (код ${c})`; }
     if (c === 0) { last = v.trim();
       if (last === 'SECTION') { if (sec) return `строка ${i + 2}: секция открыта внутри секции`; sec = 1; }
-      else if (last === 'ENDSEC') { if (!sec) return `строка ${i + 2}: ENDSEC без SECTION`; if (poly) return 'полилиния не закрыта SEQEND до конца секции'; sec = 0; inBlocks = false; table = ''; }
+      else if (last === 'ENDSEC') { if (!sec) return `строка ${i + 2}: ENDSEC без SECTION`; if (poly) return 'полилиния не закрыта SEQEND до конца секции'; if (blk) return 'блок не закрыт ENDBLK до конца секции'; if (ins) return 'вставка блока с атрибутами не закрыта SEQEND'; sec = 0; inBlocks = false; table = ''; }
+      else if (last === 'BLOCK' && inBlocks) { if (blk) return `строка ${i + 2}: блок начат внутри блока`; blk = 1; }
+      else if (last === 'ENDBLK') { if (!blk) return `строка ${i + 2}: ENDBLK без BLOCK`; blk = 0; }
       else if (last === 'POLYLINE') { if (poly) return `строка ${i + 2}: полилиния начата внутри полилинии`; poly = 1; }
-      else if (last === 'SEQEND') poly = 0;
+      else if (last === 'SEQEND') { poly = 0; ins = 0; }
       else if (last === 'VERTEX' && !poly) return `строка ${i + 2}: вершина вне полилинии`;
       else if (last === 'TABLE' || last === 'ENDTAB') table = ''; }
     else if (c === 2) { const n = v.trim();
       if (last === 'SECTION' && n === 'BLOCKS') inBlocks = true;
       if (last === 'TABLE') table = n; else if (last === 'LAYER' && table === 'LAYER') layers.add(n); else if (last === 'BLOCK' && inBlocks) blocks.add(n); else if (last === 'INSERT') usedB.add(n); }
     else if (c === 8 && last !== 'LAYER') usedL.add(v.trim());
+    else if (c === 66 && last === 'INSERT' && v.trim() === '1') ins = 1;   // у вставки есть атрибуты — после них должен быть SEQEND
   }
   if (sec) return 'секция не закрыта ENDSEC'; if (poly) return 'полилиния не закрыта SEQEND';
   if (L[L.length - 2].trim() !== '0' || L[L.length - 1].trim() !== 'EOF') return 'в конце файла нет EOF';
@@ -13295,12 +13364,25 @@ function dxfProblem(text) {
   for (const n of usedB) if (!blocks.has(n)) return `блок «${n}» вставлен, но не описан`;
   return '';
 }
+const PDF_CHECK_OBJS = 2000, PDF_DCT = [47, 68, 67, 84, 68, 101, 99, 111, 100, 101], PDF_STREAM = [115, 116, 114, 101, 97, 109];   // «/DCTDecode», «stream»; предел числа проверяемых объектов
+function pdfFind(u8, pat, from) { outer: for (let i = from; i <= u8.length - pat.length; i++) { for (let j = 0; j < pat.length; j++) if (u8[i + j] !== pat[j]) continue outer; return i; } return -1; }
 // PDF: заголовок, конец файла и таблица ссылок на своём месте
 function pdfProblem(u8) {
   const dec = b => Array.from(b, c => String.fromCharCode(c)).join(''), head = dec(u8.subarray(0, 8)), tail = dec(u8.subarray(Math.max(0, u8.length - 64)));
   if (!head.startsWith('%PDF-')) return 'нет заголовка %PDF';
   const m = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(tail); if (!m) return 'нет конца файла (startxref … %%EOF)';
   const at = +m[1]; if (!(at > 0 && at < u8.length) || dec(u8.subarray(at, at + 4)) !== 'xref') return 'таблица ссылок (xref) не на своём месте';
+  // таблица ссылок: каждая запись указывает на начало своего объекта («N 0 obj»)
+  const xr = dec(u8.subarray(at, Math.min(u8.length, at + 200000))), hd = /^xref\s+0\s+(\d+)\s+/.exec(xr); if (!hd) return 'таблица ссылок (xref) записана не так';
+  const rows = xr.slice(hd[0].length).match(/\d{10} \d{5} [nf]/g) || [], nObj = +hd[1]; if (rows.length < nObj) return `в таблице ссылок записей ${rows.length}, а объектов ${nObj}`;
+  for (let i = 1; i < nObj && i <= PDF_CHECK_OBJS; i++) { if (rows[i][17] !== 'n') continue; const off = +rows[i].slice(0, 10); if (!(off > 0 && off < at) || !dec(u8.subarray(off, off + 24)).startsWith(i + ' 0 obj')) return `объект ${i} не на своём месте — файл повреждён`; }
+  // картинки страниц (JPEG): начало и конец на месте, длина та, что заявлена
+  let from = 0; for (let n = 0; n < PDF_CHECK_OBJS; n++) { const p = pdfFind(u8, PDF_DCT, from); if (p < 0) break; from = p + PDF_DCT.length;
+    const sm = pdfFind(u8, PDF_STREAM, from); if (sm < 0 || sm - from > 400) return 'у картинки страницы нет данных';
+    const head = dec(u8.subarray(Math.max(0, p - 300), sm)), lm = /\/Length (\d+)/.exec(head); if (!lm) return 'у картинки страницы не указана длина';
+    const a = sm + PDF_STREAM.length + (u8[sm + PDF_STREAM.length] === 13 ? 2 : 1), b = a + +lm[1];
+    if (b > u8.length || u8[a] !== 0xFF || u8[a + 1] !== 0xD8) return 'картинка страницы повреждена (нет начала JPEG)';
+    if (u8[b - 2] !== 0xFF || u8[b - 1] !== 0xD9) return 'картинка страницы обрезана (нет конца JPEG)'; }
   return '';
 }
 // таблица CSV: кавычки парные, нет «NaN» и «undefined» в ячейках
@@ -13729,12 +13811,37 @@ function mskOk(v) {
     && (v.towgs84 == null || v.towgs84 === '' || (typeof v.towgs84 === 'string' && /^-?\d+(\.\d+)?(,-?\d+(\.\d+)?){2,6}$/.test(v.towgs84)));
 }
 // можно ли взять настройку из копии: k — ключ («tk.…»), v — строка из копии, all — все настройки копии
+// белый список настроек, которые можно взять из копии, и вид значения: b — да/нет, n — число, s — короткий текст без разметки, c — цвет, o — набор (объект), a — список
+const PREF_KINDS = {
+  b: ['areaFill', 'codeFold', 'ctOn', 'ctSmooth', 'dxfCatalog', 'dxfCtWhole', 'dxfFrame', 'dxfLegend', 'dxfLineNoH', 'dxfLinkAxis', 'dxfNetIdx', 'dxfOz', 'dxfPf', 'dxfRelLayers', 'dxfRouteSheets', 'dxfSyms', 'glove', 'keepScreen', 'kmPk', 'labelsAll', 'midHint',
+    'netColors', 'ortho', 'ozWarn', 'pdfVector', 'rain', 'relSlope', 'ring', 'sagLbl', 'snap', 'sound', 'tfScale', 'tracksShown', 'voice', 'volKeys', 'welcomed'],
+  n: ['antH', 'bandW', 'baseOp', 'ctMaxEdge', 'ctStep', 'ctThick', 'divN', 'hHint', 'planScale', 'printLegend', 'profH', 'profV', 'pxmm', 'soStep'],
+  s: ['base', 'ozMap', 'catSort', 'coords', 'crossSize', 'desk', 'divDir', 'lineNos', 'offAct', 'offBase', 'outletNet', 'printOrient', 'printSize', 'theme', 'wgsFmt'],
+  t: ['printTitle', 'tracerDev'],                                        // свободный текст пользователя: название прибора, заголовок плана
+  c: ['color'],
+  o: ['ang', 'codes', 'dxfProf', 'hgt', 'meas', 'reliefTypes', 'search', 'snapKinds', 'soTol'],
+  a: ['userSyms', 'recent.line', 'recent.point']
+};
+function prefKind(name) {                                               // вид настройки по имени или '' — в списке её нет
+  for (const kd of Object.keys(PREF_KINDS)) if (PREF_KINDS[kd].includes(name)) return kd;
+  return '';
+}
+function prefValOk(kind, val, len) {                                    // значение того вида, какой программа сама пишет; len — длина записи в копии
+  if (kind === 'b') return typeof val === 'boolean';
+  if (kind === 'n') return typeof val === 'number' && isFinite(val) && Math.abs(val) <= 1e7;
+  if (kind === 's') return typeof val === 'string' && val.length <= 120 && !/[<>&"'`\u0000-\u001F]/.test(val);
+  if (kind === 't') return typeof val === 'string' && val.length <= 200 && !/[<>\u0000-\u001F]/.test(val);
+  if (kind === 'c') return typeof val === 'string' && /^#[0-9a-fA-F]{6}$/.test(val);
+  if (kind === 'o') return !!val && typeof val === 'object' && !Array.isArray(val) && len <= 100000;
+  if (kind === 'a') return Array.isArray(val) && val.length <= 500 && len <= 200000;
+  return false;
+}
 function prefFromCopyOk(k, v, all) {
   if (typeof k !== 'string' || !k.startsWith('tk.') || typeof v !== 'string' || v.length > 200000 || PREF_SKIP.test(k) || PREF_NO_RESTORE.test(k)) return false;
   let val; try { val = JSON.parse(v); } catch (e) { return false; }      // настройки хранятся как JSON — иное не наше
   if (k === 'tk.msk') return mskOk(val);
   if (k === 'tk.crs') return val === 'gsk' || val === 'sk42' || (val === 'msk' && (() => { try { return mskOk(JSON.parse((all || {})['tk.msk'])); } catch (e) { return false; } })());
-  return true;
+  const kind = prefKind(k.slice(3)); return !!kind && prefValOk(kind, val, v.length);   // незнакомая настройка или значение не того вида — не берём
 }
 function rxFromCopy(raw) {
   let c = null; try { c = typeof raw === 'string' ? JSON.parse(raw) : null; } catch (e) { c = null; }
