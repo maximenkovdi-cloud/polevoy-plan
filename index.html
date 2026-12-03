@@ -959,6 +959,7 @@ function persist(json) {
 }
 let outage = null;                                                      // последний расчёт отключения (подсветка на карте)
 function save() {
+  try { if (typeof routeSync === 'function' && data.lines.some(l => l && l.attr && l.attr.route)) routeSync(data.lines); } catch (e) { console.warn('пикеты трассы', e); }   // сквозные пикеты участков трассы
   const now = JSON.stringify(data);
   if (now !== lastSaved && outage) clearOutage();                     // план изменился — подсветка отключения устарела
   if (now !== lastSaved) { pushUndo(lastSaved); lastSaved = now; redoStack.length = 0; }   // новая правка — повторять больше нечего
@@ -2062,7 +2063,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 173;
+const APP_BUILD = 174;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000;
@@ -4009,6 +4010,9 @@ function showCard(kind, obj) {
       sub = obj.caption ? esc(obj.caption) : 'ограждение';
       kv.push(['Засечки', a.flip ? 'справа по ходу' : 'слева по ходу'], ['Концы', a.gates ? 'упоры ворот' : 'обычные']);
     }
+    if (typeof routeId === 'function' && routeId(obj)) { let rp = null; try { rp = routeParts(obj, data.lines); } catch (e) { rp = null; }
+      if (rp && rp.parts.length > 1 && !rp.parts.includes(obj)) kv.push(['Трасса', `<b style="color:#c62828">не сходится концом с трассой ${esc(routeText(rp.parts))}</b> — подтяните вершину или уберите линию из трассы («Ещё…»)`]);
+      else if (rp && rp.parts.length > 1) kv.push(['Трасса', `${esc(routeText(rp.parts))} · участок ${rp.parts.indexOf(obj) + 1} из ${rp.parts.length} · ${mText(rp.parts.reduce((a, l) => a + routeLen(l), 0), 2)} м${rp.parts.indexOf(obj) > 0 && hasPk(rp.parts[0]) ? '<br><span style="color:var(--muted)">пикеты — сквозные, от начала L' + esc(rp.parts[0].no || '') + '</span>' : ''}${rp.broken.length ? '<br><b style="color:#c62828">не сходятся концами: ' + esc(routeText(rp.broken)) + '</b>' : ''}`]); }
     if (obj.state) kv.push(['Состояние', STATE_NAME[obj.state] || esc(obj.state)]);
     if (NET_LINE_KINDS.has(s.kind) && obj.attr) { const a = obj.attr;
       const parts = [[esc(netCaption({ attr: a, type: obj.type })), ''], [a.depth !== '' && a.depth != null ? 'глубина ' + mText(Number(a.depth), 2) + ' м' : '', ''], [a.year ? esc(a.year) + ' г.' : '', ''], [a.owner ? esc(a.owner) : '', '']].map(x => x[0]).filter(Boolean);
@@ -7491,7 +7495,9 @@ function buildMenu(kind, obj) {
     ...(isWire ? [{ id: 'sag', text: '⌒ Провис и габарит провода в пролёте (где крестик)' }] : []),
     ...(typeof ozForm === 'function' && (NET_LINE_KINDS.has(sp0.kind) || obj.type === 'sleeve') ? [{ id: 'oz', text: '┆ Охранная зона (пунктир на листе исполнительной схемы)' }] : []),
     { id: 'par', text: '∥ Параллельная линия на расстоянии (и со сдвигом по высоте)' }, { id: 'vsign', text: '⊙ Знак в каждой вершине (столбы, опоры)' }, { id: 'pkpt', text: '📍 Точка на пикете и смещении (для выноса)' }, { id: 'band', text: '▤ Точки в полосе от линии — ведомость (профиль)' }, ...(typeof profForm === 'function' && isNetLine(obj) && !closed ? [{ id: 'prof', text: '⌇ Продольный профиль сети, схема ГНБ — проект и факт (DXF, PDF)' }] : []),
-    ...(closed ? [] : [{ id: 'ext', text: '⟷ Продлить или обрезать до другой линии' }, { id: 'split', text: '✂ Разрезать в крестике' }, { id: 'join', text: '⊕ Соединить с другой линией' }]),
+    ...(closed ? [] : [{ id: 'ext', text: '⟷ Продлить или обрезать до другой линии' }, { id: 'split', text: '✂ Разрезать в крестике' }, { id: 'join', text: '⊕ Соединить с другой линией' },
+      ...(typeof routeJoin === 'function' && !routeId(obj) ? [{ id: 'route', text: '⛓ Объединить в трассу: сквозные пикеты, знаки и профиль (линии остаются отдельными)' }] : []),
+      ...(typeof routeJoin === 'function' && routeId(obj) ? [{ id: 'routeprof', text: '⛓ Профиль всей трассы (PDF)' }, { id: 'route', text: '⛓ Трасса: добавить продолжение' }, { id: 'routeoff', text: '⛓ Убрать эту линию из трассы' }, { id: 'routeall', text: '⛓ Разобрать трассу целиком' }] : [])]),
     { id: 'rev', text: '⇄ Развернуть направление' }, { id: 'move', text: '⇲ Сдвинуть или копировать' },
     { id: 'rot', text: '⟳ Повернуть на угол' }, { id: 'mir', text: '⇋ Зеркально отразить' },
     ...(closed && obj.latlngs.length >= 4 ? [{ id: 'square', text: '∟ Выпрямить углы (дом, снятый по GPS)' }] : []),
@@ -7515,6 +7521,10 @@ function buildMenu(kind, obj) {
     if (a === 'split') splitLine(obj);
     if (a === 'join') chooseLine('Коснитесь линии, которую присоединить к L' + (obj.no || ''), t => joinLines(obj, t));
     if (a === 'rev') reverseLine(obj);
+    if (a === 'route') routeJoin(obj);
+    if (a === 'routeprof') routeProfile(obj);
+    if (a === 'routeoff') routeLeave(obj, false);
+    if (a === 'routeall') routeLeave(obj, true);
     if (a === 'move') moveForm('line', obj);
     if (a === 'rot') rotateForm(obj);
     if (a === 'mir') mirrorForm(obj);
@@ -7528,7 +7538,7 @@ const BUILT_TXT = { div: 'разрез при делении участка на
 function lineLike(src, latlngs, sameType) {
   const out = { id: uid(), no: nextNo(data.lines), type: sameType ? src.type : GENERIC.line, latlngs, caption: sameType ? src.caption || '' : '', count: src.count || 1, state: sameType ? src.state || '' : '' };
   if (sameType && src.attr) out.attr = JSON.parse(JSON.stringify(src.attr));
-  if (out.attr) delete out.attr.circle;
+  if (out.attr) { delete out.attr.circle; delete out.attr.route; }      // копия и параллельная линия в трассу оригинала не входят
   if (src.color && sameType) out.color = src.color;
   if (out.type === GENERIC.line && !out.color) out.color = pref('color', VIS_COLOR);
   return out;
@@ -7670,7 +7680,7 @@ function splitLine0(line, at0) {
   else { const { zone, P } = lineXY(V), a = P[best.i - 1], b = P[best.i], ll = fromSk42(a.x + best.t * (b.x - a.x), a.y + best.t * (b.y - a.y), zone);
     V.splice(best.i, 0, [ll.lat, ll.lng]); hs.splice(best.i, 0, null); if (nos) nos.splice(best.i, 0, null); if (dep) dep.splice(best.i, 0, ''); k = best.i; }
   if (k <= 0 || k >= V.length - 1) { if (V.length !== n) { V.splice(best.i, 1); } toast('Это конец линии — разрезать можно только в середине'); return; }
-  const second = lineLike(line, V.slice(k), true);
+  const second = lineLike(line, V.slice(k), true); if (typeof routeId === 'function' && routeId(line)) second.attr = { ...(second.attr || {}), route: routeId(line) };   // разрезанный участок трассы остаётся в трассе обеими частями
   second.caption = line.caption || '';
   const h2 = hs.slice(k).map(z => z && { ...z }); if (h2.some(Boolean)) second.hs = h2;
   if (nos) { second.nos = nos.slice(k); line.nos = nos.slice(0, k + 1); }
@@ -7684,6 +7694,107 @@ function splitLine0(line, at0) {
   data.lines.push(second); save(); redrawAll(); showCard('line', line);
   if (tiedN) setTimeout(() => toast(`Подписи пикет-смещения (${tiedN}) — от ближайшей части, пикеты второй части — от её начала`), 1500);
   toast(`Разрезано: L${line.no || ''} и L${second.no} — ↶ вернёт`);
+}
+const ROUTE_SNAP_M = 1;                                                 // концы соседних участков трассы сходятся не дальше метра
+const routeId = l => { const r = l && l.attr && l.attr.route; return typeof r === 'string' && r ? r : ''; };
+const routeEnd = l => l.latlngs[l.latlngs.length - 1];
+function routeOk(l) { return !!l && Array.isArray(l.latlngs) && l.latlngs.length >= 2 && !(LINES[l.type] || {}).closed; }
+// участки той же сети, идущие друг за другом от start: конец предыдущего — в начале следующего (не дальше ROUTE_SNAP_M).
+// → {parts — по порядку от начала трассы, wrong — участки, которые сходятся концами, но идут навстречу (их надо развернуть)}
+function routeChain(start, lines) {
+  const pool = lines.filter(l => l !== start && routeOk(l) && l.type === start.type), parts = [start], wrong = [], near = (a, b) => groundDist(a, b) <= ROUTE_SNAP_M;
+  for (let grow = true; grow;) { grow = false;
+    const last = parts[parts.length - 1], first = parts[0];
+    const nx = pool.filter(l => !parts.includes(l) && near(routeEnd(last), l.latlngs[0])), pv = pool.filter(l => !parts.includes(l) && near(routeEnd(l), first.latlngs[0]));
+    if (nx.length === 1) { parts.push(nx[0]); grow = true; }             // развилка (два продолжения) — дальше не идём: какая ветка трасса, решает человек
+    else if (pv.length === 1) { parts.unshift(pv[0]); grow = true; }
+  }
+  for (const l of pool) if (!parts.includes(l) && (near(routeEnd(parts[parts.length - 1]), routeEnd(l)) || near(parts[0].latlngs[0], l.latlngs[0]))) wrong.push(l);
+  return { parts, wrong };
+}
+// участки трассы по пометке, по порядку от начала; broken — помеченные участки, которые больше не сходятся концами с остальными
+function routeParts(line, lines) {
+  const id = routeId(line); if (!id) return { parts: [line], broken: [] };
+  const mine = lines.filter(l => routeId(l) === id && routeOk(l)); if (!mine.includes(line)) return { parts: [line], broken: [] };
+  const near = (a, b) => groundDist(a, b) <= ROUTE_SNAP_M, heads = mine.filter(l => !mine.some(o => o !== l && near(routeEnd(o), l.latlngs[0])));
+  const first = list => list.slice().sort((a, b) => (hasPk(b) ? 1 : 0) - (hasPk(a) ? 1 : 0) || (Number(a.no) || 0) - (Number(b.no) || 0))[0];   // начало: участок с начальным ПК, при равенстве — меньший номер
+  const parts = [first(heads.length ? heads : mine)];
+  for (;;) { const last = parts[parts.length - 1], nx = mine.find(l => !parts.includes(l) && near(routeEnd(last), l.latlngs[0])); if (!nx) break; parts.push(nx); }
+  return { parts, broken: mine.filter(l => !parts.includes(l)) };
+}
+const routeLen = l => chainLine(l).G.slice(0, l.latlngs.length - 1).reduce((a, b) => a + b, 0);
+// пикеты участков трассы — сквозные, от начального ПК первого участка; → сколько участков поправлено. Вызывается при каждом сохранении
+function routeSync(lines) {
+  const seen = new Set(); let n = 0;
+  for (const l of lines) { const id = routeId(l); if (!id || seen.has(id)) continue; seen.add(id);
+    const { parts } = routeParts(l, lines), head = parts[0]; if (parts.length < 2 || !hasPk(head)) continue;
+    const dir = Number(head.pkDir) < 0 ? -1 : 1; let cum = 0;
+    for (let i = 1; i < parts.length; i++) { cum += routeLen(parts[i - 1]) + groundDist(routeEnd(parts[i - 1]), parts[i].latlngs[0]);
+      const pk0 = +((Number(head.pk0) || 0) + dir * cum / PICKET_STEP_M).toFixed(5), p = parts[i];
+      if (p.pk0 !== pk0 || (Number(p.pkDir) < 0 ? -1 : 1) !== dir || (p.pkFmt === 'km') !== (head.pkFmt === 'km')) { p.pk0 = pk0; p.pkDir = dir; if (head.pkFmt === 'km') p.pkFmt = 'km'; else delete p.pkFmt; n++; } } }
+  return n;
+}
+// трасса одной линией — для проверки знаков и сквозного профиля; в план не записывается. Стык: совпавшие концы — одна вершина
+function routeLine(parts) {
+  const head = parts[0], out = { id: head.id, no: parts.map(l => l.no).filter(v => v != null && v !== '').join('+'), type: head.type, latlngs: [], caption: head.caption || '', count: head.count || 1, state: head.state || '', route: parts.map(l => l.id) };
+  const hs = [], nos = [], tdep = [], pd = []; let cum = 0;
+  parts.forEach((l, i) => {
+    const gap = i ? groundDist(routeEnd(parts[i - 1]), l.latlngs[0]) : 0, skip = i && gap < 0.01 ? 1 : 0; cum += gap;
+    for (let k = skip; k < l.latlngs.length; k++) { out.latlngs.push(l.latlngs[k]); hs.push((l.hs || [])[k] || null); nos.push(Array.isArray(l.nos) && l.nos[k] != null ? l.nos[k] : null); tdep.push((l.tdep || [])[k] != null ? l.tdep[k] : ''); }
+    if (skip) { const j = out.latlngs.length - l.latlngs.length; if (!hs[j] && (l.hs || [])[0]) hs[j] = l.hs[0]; if (nos[j] == null && Array.isArray(l.nos) && l.nos[0] != null) nos[j] = l.nos[0]; if (tdep[j] === '' && (l.tdep || [])[0] != null) tdep[j] = l.tdep[0]; }   // общая вершина стыка: чего нет у конца первого — берём у начала второго
+    for (const q of Array.isArray(l.pd) ? l.pd : []) if (q && isFinite(+q.s)) pd.push({ ...q, s: +(cum + +q.s).toFixed(3) });
+    cum += routeLen(l);
+  });
+  if (hs.some(Boolean)) out.hs = hs; if (nos.some(v => v != null)) out.nos = nos; if (tdep.some(v => v !== '' && v != null)) out.tdep = tdep; if (pd.length) out.pd = pd.sort((a, b) => a.s - b.s);
+  const at = { ...(head.attr || {}) }; for (const k of ['route', 'hdd', 'ozPart', 'ozSite', 'circle', 'segLen', 'sumLbl']) delete at[k]; out.attr = at;   // то, что относится к одному участку, на всю трассу не переносим
+  if (hasPk(head)) { out.pk0 = head.pk0; out.pkDir = head.pkDir; if (head.pkFmt) out.pkFmt = head.pkFmt; }
+  return out;
+}
+// для проверок: каждая трасса — одной линией (obj — её первый участок), остальные линии — как есть
+function routeUnits(lines) {
+  const out = [], done = new Set();
+  for (const l of lines) { if (done.has(l)) continue; const { parts } = routeId(l) ? routeParts(l, lines) : { parts: [l] };
+    if (parts.length < 2 || !parts.includes(l)) { out.push({ line: l, obj: l }); done.add(l); continue; }   // оторвавшийся участок считается сам по себе
+    parts.forEach(p => done.add(p)); out.push({ line: routeLine(parts), obj: parts[0], parts }); }
+  return out;
+}
+function routeText(parts) { return parts.map(l => 'L' + (l.no || '')).join(' → '); }
+function routeJoin(line) {                                              // «Объединить в трассу»: участки, идущие друг за другом от этого
+  line = lineById(line.id); if (!line) return;
+  if (!routeOk(line)) { toast('Трасса собирается из незамкнутых линий'); return; }
+  const { parts, wrong } = routeChain(line, data.lines);
+  if (parts.length < 2) { toast(wrong.length ? `${routeText(wrong)} подходит концом, но идёт навстречу. Разверните: карточка линии → «Ещё…» → «Развернуть направление» — и повторите` : `Продолжения не нашёл: у L${line.no || ''} нет участка той же сети, который начинается в её конце или кончается в её начале (ближе ${ROUTE_SNAP_M} м)`); return; }
+  const pkOther = parts.slice(1).filter(hasPk), total = parts.reduce((a, l) => a + routeLen(l), 0);
+  const T = l => esc(routeText(l)), TL = l => esc(l.map(q => 'L' + (q.no || '')).join(', ')), h0 = esc('L' + (parts[0].no || ''));
+  ask(`Объединить в трассу: ${T(parts)}, всего ${mText(total, 2)} м?<br><br>Линии остаются отдельными (у каждой свои свойства), меняется счёт: пикеты — сквозные от начала ${h0}, опознавательные знаки и профиль — по всей трассе.${pkOther.length && hasPk(parts[0]) ? `<br><br>Начальные ПК у ${TL(pkOther)} заменятся сквозными.` : ''}${hasPk(parts[0]) ? '' : `<br><br>У ${h0} не задан начальный ПК — задайте его в «Изменить», и пикеты остальных участков посчитаются от него сами.`}${wrong.length ? `<br><br>Не вошли (идут навстречу): ${TL(wrong)}.` : ''}`, 'Объединить').then(y => {
+    if (!y) return; if (parts.some(l => lineById(l.id) !== l)) { toast('План изменился — повторите'); return; }
+    const old = new Set(parts.map(routeId).filter(Boolean)), id = 'r' + uid();
+    for (const l of data.lines) if (parts.includes(l) || old.has(routeId(l))) l.attr = { ...(l.attr || {}), route: id };   // прежние трассы этих участков вливаются в новую
+    save(); redrawAll(); showCard('line', line); toast(`Трасса: ${routeText(routeParts(line, data.lines).parts)} — ↶ вернёт`);
+  });
+}
+function routeTidy(id) {                                                // после ухода участка: оторвавшийся хвост — своя трасса, один оставшийся участок — просто линия
+  const unmark = l => { const at = { ...l.attr }; delete at.route; l.attr = at; };
+  for (let guard = 0; guard < 50; guard++) { const rest = data.lines.filter(l => routeId(l) === id); if (!rest.length) return;
+    const { parts, broken } = routeParts(rest[0], data.lines);
+    if (parts.length < 2) parts.forEach(unmark);
+    if (!broken.length) return;
+    const nid = 'r' + uid(); for (const l of broken) l.attr = { ...l.attr, route: nid };
+    id = nid; }                                                         // теперь проверяем оторвавшуюся часть
+}
+function routeLeave(line, all) {                                        // убрать пометку: у одного участка или у всей трассы; пикеты остаются какими были
+  line = lineById(line.id); const id = line && routeId(line); if (!id) return;
+  for (const l of data.lines) if (routeId(l) === id && (all || l === line)) { const at = { ...l.attr }; delete at.route; l.attr = at; }
+  routeTidy(id);
+  save(); redrawAll(); showCard('line', line); toast(all ? 'Трасса разобрана: линии снова считаются по отдельности. Пикеты остались как были — ↶ вернёт' : `L${line.no || ''} больше не в трассе — ↶ вернёт`);
+}
+async function routeProfile(line) {                                     // сквозной профиль трассы — PDF (проектные отметки и правка — у каждого участка)
+  const { parts } = routeParts(lineById(line.id) || line, data.lines); if (parts.length < 2) { toast('Линия не в трассе'); return; }
+  try { toast('Собираю профиль трассы…'); const v = routeLine(parts), p = await profPdfData(v);
+    if (!p) { toast('Профиль не из чего строить: у участков трассы нет ни отметок вершин, ни проектных отметок'); return; }
+    download(`profil_trassy_${parts.map(l => 'L' + (l.no || '')).join('-').slice(0, 60)}_${today()}.pdf`, p.data, 'application/pdf');
+    toast(`Профиль трассы ${routeText(parts)}: ${p.pages} стр.${p.cut ? `; не вошло точек: ${p.cut} — трасса длинная, профиль участков делайте по отдельности` : ''}`);
+  } catch (e) { toast('Профиль трассы не собран: ' + ((e && e.message) || e)); }
 }
 const JOIN_ASK_M = 1;
 function joinLines(line, other) {
@@ -7709,6 +7820,7 @@ function joinLines(line, other) {
     delete line.vol;
     if (other.photos && other.photos.length) line.photos = (line.photos || []).concat(other.photos);   // фото не теряются
     for (const p of (data.points || []).filter(q => (q.attr || {}).pk === other.id)) p.attr = { ...p.attr, pk: line.id };   // привязанные к присоединённой — к общей линии
+    if (typeof routeId === 'function' && routeId(other) && !routeId(line)) line.attr = { ...(line.attr || {}), route: routeId(other) };   // присоединили участок трассы — общая линия занимает его место
     data.lines = data.lines.filter(l => l !== other);
     save(); redrawAll(); showCard('line', line);
     toast(`L${other.no || ''} присоединена к L${line.no || ''}${(data.points || []).some(p => (p.attr || {}).pk === line.id) ? ' — подписи пикет-смещения пересчитаны по общей линии' : ''} — ↶ вернёт`);
@@ -7851,6 +7963,7 @@ function pkPointForm(line) {
   }, 'Поставить');
 }
 function reverseLine(line) {
+  if (typeof routeId === 'function' && routeId(line)) { toast('Линия входит в трассу — участки идут друг за другом. Сначала уберите её из трассы («Ещё…» → «Убрать эту линию из трассы»)'); return; }
   if (hasPk(line)) { toast('У трассы задан начальный ПК — при развороте пикеты съедут. Сначала уберите ПК в «Изменить»'); return; }
   const n = line.latlngs.length;
   line.latlngs.reverse();
@@ -12538,7 +12651,7 @@ function profInputs(line, noGround) {                                           
     const r = chainProject(C.P, planeXY(L.latLng(p.lat, p.lng), C.zone), C.G, C.closed); if (!r || r.out || r.d > 0.5) continue;
     wells.push({ s: r.s, top: pointH(p), bot: wellBottom(p), no: p.no != null ? String(p.no) : '' }); }
   const cross = [];
-  for (const o of data.lines) { if (o === line || (line.id && o.id === line.id) || !isNetLine(o) || !Array.isArray(o.latlngs) || o.latlngs.length < 2) continue;
+  for (const o of data.lines) { if (o === line || (line.id && o.id === line.id) || (Array.isArray(line.route) && line.route.includes(o.id)) || !isNetLine(o) || !Array.isArray(o.latlngs) || o.latlngs.length < 2) continue;
     const Q = o.latlngs.map(a => planeXY(L.latLng(a), C.zone)), oh = o.hs || [], sp = LINES[o.type] || {};
     for (let i = 1; i < C.P.length; i++) for (let j = 1; j < Q.length; j++) { const X = profSegX(C.P[i - 1], C.P[i], Q[j - 1], Q[j]); if (!X) continue;
       if ((j === 1 && X[1] < 1e-6) || (j === Q.length - 1 && X[1] > 1 - 1e-6) || (i === 1 && X[0] < 1e-6) || (i === C.P.length - 1 && X[0] > 1 - 1e-6)) continue;   // примыкание концом (ответвление, ввод) — не пересечение
@@ -13257,14 +13370,17 @@ function checkPlan() {
     !anchors.some(a => near(c, a)) && !netPts.some(o => o.l !== l && o.v.some((a, i) => i && onSeg(c, o.v[i - 1], a))))).map(x => ln(x.l));
   add('warn', 'Висящие концы сетей', dangling, 'Конец сети должен приходить в колодец, опору, ввод или на другую сеть');
   add('warn', 'Профиль: проектные отметки стоят не у вершин — линию правили после их ввода', nets.filter(l => { if (!Array.isArray(l.pd) || !l.pd.length || !Array.isArray(l.latlngs) || l.latlngs.length < 2) return false; try { const G = chainLine(l).G, verts = [{ s: 0 }]; let d = 0; for (let i = 1; i < l.latlngs.length; i++) { d += G[i - 1] || 0; verts.push({ s: d }); } return pdStale(l.pd, verts, d) > 0; } catch (e) { console.warn('проверка профиля', e); return false; } }).map(ln), 'Карточка линии → «Построения» → «Продольный профиль» → «Проектные отметки»: проверьте и сохраните заново — отклонения считаются по этим местам');
+  { const brk = []; try { if (typeof routeParts === 'function') { const seen = new Set(); for (const l of data.lines) { const id = routeId(l); if (!id || seen.has(id)) continue; seen.add(id); for (const b of routeParts(l, data.lines).broken) brk.push(ln(b)); } } } catch (e) { console.warn('трассы', e); }
+    add('warn', 'Трасса разорвана: участок больше не сходится концом с остальными', brk, 'Концы соседних участков трассы должны сходиться не дальше метра. Подтяните вершину или уберите линию из трассы («Ещё…»)'); }
   add('info', `Кабельные столбики-сторожки даются только на планах 1:1000 и 1:500, а масштаб плана — 1:${planScale}`, planScale > 1000 ? P.filter(p => p.type === 'cab_post').map(pt) : [], '«Правила начертания условных знаков на топопланах подземных коммуникаций» (1979), п. 15');
   { const signs = P.filter(p => (POINTS[p.type] || {}).sign), far = [], few = [], corner = [];
     if (signs.length || nets.some(l => (l.attr || {}).ozMain)) { const open = nets.filter(l => !(LINES[l.type] || {}).closed && Array.isArray(l.latlngs) && l.latlngs.length >= 2), own = new Map();   // каждый знак — у ближайшей сети: чужая труба рядом его не получает
-      for (const p of signs) { let best = null; for (const l of open) { let r = null; try { r = signOnLine(p, l, true); } catch (e) { r = null; } if (r && (!best || r.d < best.d)) best = { l, d: r.d }; }
+      let units = open.map(l => ({ line: l, obj: l })); try { if (typeof routeUnits === 'function') units = routeUnits(open); } catch (e) { console.warn('трассы', e); }   // трасса из нескольких линий считается одной
+      for (const p of signs) { let best = null; for (const u of units) { let r = null; try { r = signOnLine(p, u.line, true); } catch (e) { r = null; } if (r && (!best || r.d < best.d)) best = { l: u.line, d: r.d }; }
         if (best) own.set(best.l, [...(own.get(best.l) || []), p]); else far.push(pt(p)); }
-      for (const l of open) { let r = null; try { r = signCheck(l, own.get(l) || []); } catch (e) { console.warn('опознавательные знаки', e); }
-        if (r && r.gaps.length) few.push(ln(l)); if (r && r.turns.length) corner.push(ln(l)); }
-      add('warn', `Опознавательные знаки трассы: между знаками (или от конца трассы до знака) больше ${SIGN_STEP_M} м`, few, 'Правила охраны магистральных трубопроводов, п. 3.1: в пределах прямой видимости, но не реже чем через 500 м, и на углах поворота. Каждая линия считается отдельно: если трасса разрезана на части, знак у стыка относится к одной из них');
+      for (const u of units) { let r = null; try { r = signCheck(u.line, own.get(u.line) || []); } catch (e) { console.warn('опознавательные знаки', e); }
+        if (r && r.gaps.length) few.push(ln(u.obj)); if (r && r.turns.length) corner.push(ln(u.obj)); }
+      add('warn', `Опознавательные знаки трассы: между знаками (или от конца трассы до знака) больше ${SIGN_STEP_M} м`, few, 'Правила охраны магистральных трубопроводов, п. 3.1: в пределах прямой видимости, но не реже чем через 500 м, и на углах поворота. Каждая линия считается отдельно; чтобы считать куски вместе — карточка линии → «Ещё…» → «Объединить в трассу». Если трасса разрезана на части, знак у стыка относится к одной из них');
       add('info', `Опознавательные знаки трассы: у угла поворота (от ${SIGN_TURN_DEG}°) нет знака ближе ${SIGN_TURN_M} м`, corner, 'Правила, п. 3.1: знаки ставят и на углах поворота. Порог угла и расстояние приняты в программе — норма чисел не даёт');
       add('info', `Опознавательные знаки: дальше ${SIGN_NEAR_M} м от любой сети — к трассе не отнесены`, far, 'Подпись километража у такого знака не ставится'); } }
   { let bc = []; try { if (typeof bldCtrlRows === 'function') bc = bldCtrlRows(); } catch (e) { console.warn('контроль зданий', e); }
