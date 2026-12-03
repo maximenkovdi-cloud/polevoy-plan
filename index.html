@@ -2063,7 +2063,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 169;
+const APP_BUILD = 170;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -6812,7 +6812,7 @@ function placePlus() {
   const fabs = $('fabs').getBoundingClientRect(), me = b.getBoundingClientRect();   // наезжает на столбик кнопок справа — встать левее него
   if (me.top < fabs.bottom + 8) b.style.right = (innerWidth - fabs.left + 10) + 'px';
 }
-$('fabPlus').onclick = () => { if (mode && !pickTool) { cue('tick'); addAt(map.getCenter(), null, 'center'); } };
+$('fabPlus').onclick = () => { if (mode && !pickTool) coarseGuard(() => { cue('tick'); addAt(map.getCenter(), null, 'center'); }); };
 // кнопки громкости в режиме съёмки (Android): «−» — точка по GPS, «+» — измерение с усреднением
 // в окне измерения: «+» — Начать / Стоп — принять / Принять, «−» — Отмена / Повторить; в вопросе: «+» — да, «−» — нет
 addEventListener('volumeKey', e => {
@@ -6855,7 +6855,7 @@ $('modeBtns').addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
   if (!b || !mode) return;
   const act = b.dataset.act;
-  if (act === 'center') addAt(map.getCenter(), null, 'center');
+  if (act === 'center') coarseGuard(() => addAt(map.getCenter(), null, 'center'));
   if (act === 'gps' && spoofBlocks()) return;
   if (act === 'gps' && gps && Date.now() - gps.at > GPS_FRESH_MS) { toast(`Координаты GPS устарели (${Math.round((Date.now() - gps.at) / 1000)} с назад) — подождите сигнал`); startGps(); return; }
   if (act === 'gps' && gps && gps.acc > GPS_WARN_M) {
@@ -6871,6 +6871,7 @@ $('modeBtns').addEventListener('click', e => {
       const fresh = gps && Date.now() - gps.at < GPS_FRESH_MS && !spoof && !gpsNoSat();   // при подмене и без спутников — точка в перекрестье, не по GPS
       if (spoof) { say('Подмена GPS, точка в перекрестье'); toast('Подмена GPS — точка с фото поставлена в перекрестье, не по GPS'); }
       const pt = addAt(fresh ? L.latLng(gps.lat, gps.lng) : map.getCenter(), null, fresh ? 'gps' : 'center');
+      if (pt && !fresh && typeof planDenom === 'function' && planDenom() > COARSE_DENOM) toast('Точка с фото встала в крестик при мелкой карте — место приблизительное. Приблизьте карту и поправьте точку');
       if (pt) addPhoto('point', pt, blob);
     });
   }
@@ -6901,10 +6902,18 @@ map.on('click', e => {
   if (!mode) return;
   if (pickTool) { pickTap(e.latlng); return; }                          // выбор точки для засечки / створа / рулетки
   if (rainOn) { if (Date.now() - rainHintAt > 4000) { rainHintAt = Date.now(); toast('Режим «дождь»: касание карты точку не ставит — ставьте кнопкой «+» (в крестик), «По GPS» или «Измерить»'); } return; }
-  addAt(e.latlng);
+  coarseGuard(() => addAt(e.latlng));
 });
 
 // src: 'tap' (касание), 'center' (перекрестье), 'gps', 'measure'. Касание и перекрестье привязываются к соседним объектам
+// Точка «на глаз» (касанием или в крестик) при очень мелкой карте встала бы с ошибкой в сотни метров и километры. Мельче 1:100 000 — один раз за сеанс спрашиваем.
+const COARSE_DENOM = 100000, coarse = { ok: false };
+function coarseText(d) { return `Карта слишком мелкая — 1:${(Math.round(d / (d >= 1e6 ? 1e5 : 1e3)) * (d >= 1e6 ? 1e5 : 1e3)).toLocaleString("ru-RU")}. Точка «на глаз» встанет с ошибкой в сотни метров. Приблизьте карту (кнопка ◎ «Где я» или «+») либо снимайте «По GPS». Всё равно поставить?`; }
+function coarseGuard(go) {                                              // go — поставить точку; при мелкой карте — после подтверждения
+  const d = typeof planDenom === 'function' ? planDenom() : 0;
+  if (coarse.ok || !(d > COARSE_DENOM)) { go(); return; }
+  const m = mode; ask(coarseText(d), 'Поставить', true).then(y => { if (y) { coarse.ok = true; if (mode === m) go(); } });   // режим закрыли, пока висел вопрос, — точку не ставим
+}
 function addAt(ll, meas, src) {
   src = meas ? 'measure' : src || 'tap';
   if (mode.editId && src === 'tap') { toast('В правке: наведите крестик и коснитесь вершины. Новая вершина — кружок на отрезке или «+»'); return; }
@@ -10196,7 +10205,7 @@ const MENU = {
   dxfframe: () => { const on = !pref('dxfFrame', true); setPref('dxfFrame', on); toast(on ? 'DXF — с рамкой листа, сеткой и штампом' : 'DXF — только план, без рамки (для вставки в чужой чертёж)'); },
   about: () => alert(`Полевой план, сборка ${APP_BUILD}.
 
-` + 'Схема, спутник и гибрид Яндекса — по условиям использования сервисов Яндекс Карт: ' + Y_TERMS + '\n\n' + 'Полевой план — карта с условными знаками для планов 1:500 (ГКИНП 02-049-86).\n\nДанные хранятся только на этом телефоне. Выгружайте KML, чтобы не потерять их.\n\nКоординаты: ГСК-2011 (по умолчанию), СК-42 или своя МСК. Пересчёт из WGS-84 по параметрам ГОСТ 32453-2017: для ГСК-2011 — сантиметры–дециметры, для СК-42 — около метра. Для RTK-работ берите плоские координаты из программы приёмника.'),
+` + 'Схема, спутник и гибрид Яндекса — по условиям использования сервисов Яндекс Карт: ' + Y_TERMS + '\n\n' + 'Полевой план — карта с условными знаками для планов 1:500 (ГКИНП 02-049-86).\n\nДанные хранятся только на этом телефоне. Выгружайте KML, чтобы не потерять их.\n\nКоординаты: ГСК-2011 (по умолчанию), СК-42 или своя МСК. Пересчёт из WGS-84 по параметрам ГОСТ 32453-2017: для ГСК-2011 — сантиметры–дециметры, для СК-42 — около метра. Для RTK-работ берите плоские координаты из программы приёмника.') || (typeof welcomeSheet === 'function' && welcomeSheet()),   // после справки — «С чего начать»
   rxtest: () => rxTestMenu(),
   sat: () => satSettings(),
   ykey: () => yandexKeyForm(),
@@ -10727,7 +10736,7 @@ async function printPlan(o) {
   download(`plan_${o.size}_1-${planScale}_${today()}.pdf`, new Blob([pdf], { type: 'application/pdf' }), 'application/pdf');
 }
 async function download(name, text, type) {
-  name = String(name).replace(/[\\/:*?"<>|\u0000-\u001F]+/g, '_').replace(/^\.+/, '_').slice(0, 180) || 'file';   // номер линии или точки из чужого файла не уведёт файл из папки выгрузок
+  name = String(name).replace(/[\\/:*?"<>|\u0000-\u001F]+/g, '_').replace(/^\.+/, '_') || 'file'; if (name.length > 180) { const ext = (/\.\w{1,5}$/.exec(name) || [''])[0]; name = name.slice(0, 180 - ext.length) + ext; }   // номер линии или точки из чужого файла не уведёт файл из папки выгрузок
   if (typeof fileSlug === 'function' && fileSlug()) name = fileSlug() + '_' + name;   // название объекта — в имени файла
   const blob = text instanceof Blob ? text : new Blob([text], { type });
   if (FILES && FILES.save) {
@@ -11247,6 +11256,17 @@ function pfLeader(f, blk, boxes, km) {
     if (L0 < bl && Math.hypot(e.x - f.x, e.y - f.y) > 1e-9 && !segHitsBox(f, e, blk) && clear(f, e) && clear(e, n)) { bl = L0; best = [f, e, n]; } }   // первый отрезок не идёт сквозь саму рамку
   return best;
 }
+// Пара «проект / факт» хранится в зоне проекта (так считается отклонение). На листе всё рисуется в зоне самой точки (sk42 по долготе) — если зоны разные,
+// проектную и фактическую точки пересчитываем туда же, иначе крест и рамка уехали бы на сотни километров. Нечем пересчитать — null (на лист не идёт, «Проверка» скажет).
+function pfOnSheet(r) {                                                 // → {px, py, fx, fy} в координатах чертежа (x — восток, y — север) или null
+  const same = { px: r.P.y, py: r.P.x, fx: r.F.y, fy: r.F.x };
+  if (r.zone == null || typeof crs !== 'function' || !crs().zoned) return same;
+  try { const a = fromSk42(r.P.x, r.P.y, r.zone), b = fromSk42(r.F.x, r.F.y, r.zone); if (![a.lat, a.lng, b.lat, b.lng].every(isFinite)) return null;
+    const ca = sk42(a.lat, a.lng); if (ca.zone === r.zone) return same;
+    const [fy0, fx0] = proj4('WGS84', gkDef(ca.zone), [b.lng, b.lat]);  // факт — в той же зоне, что проект на листе: стрелка смещения не рвётся на границе зон
+    return [ca.x, ca.y, fx0, fy0].every(isFinite) ? { px: ca.y, py: ca.x, fx: fy0, fy: fx0 } : null;
+  } catch (e) { return null; }
+}
 function dxfProjFact(ent, useLayer, pairs, tol, digits, segs, syms) {       // segs — отрезки линий плана [[a, b]…] в координатах чертежа: рамка на линию не ложится; syms — места знаков точек [{x, y}]: выноска их обходит
   const km = DXF_M_PER_MM, lp = useLayer('ПРОЕКТ_ТОЧКИ'), lo = useLayer('ОТКЛОНЕНИЯ'), cw = PF_TXT_MM * DXF_CHAR_W;
   const col = bad => bad ? [62, 1] : [];
@@ -11255,7 +11275,8 @@ function dxfProjFact(ent, useLayer, pairs, tol, digits, segs, syms) {       // s
   const free = (x0, y0, x1, y1) => { const r = { x0, y0, x1, y1 }; return !dxfBoxes.some(b => !b.sheet && b.x0 < x1 && b.x1 > x0 && b.y0 < y1 && b.y1 > y0) && !(segs || []).some(([a, b]) => segHitsBox(a, b, r)); };
   const sgn = v => (v > 0 ? '+' : v < 0 ? '-' : '') + Math.abs(v);
   for (const r of pairs) {
-    const o = isPfOut(r, tol), px = r.P.y, py = r.P.x, fx = r.F.y, fy = r.F.x, c = 1.5 * km;   // план: x — север = Y чертежа
+    const sp = pfOnSheet(r); if (!sp) continue;                         // зона проекта не пересчитывается — на лист не рисуем
+    const o = isPfOut(r, tol), { px, py, fx, fy } = sp, c = 1.5 * km;   // план: x — север = Y чертежа
     seg(lp, px - c, py, px + c, py); seg(lp, px, py - c, px, py + c);
     if (r.src === 'вынос') { ent(0, 'CIRCLE', 8, lo, 10, f3(fx), 20, f3(fy), 30, 0, 40, f3(0.6 * km));   // снятая точка уже нарисована со своим номером; вынос — кружок и номер
       const nw = r.no ? r.no.length * 1.8 * DXF_CHAR_W * km : 0, nx = fx - nw - 1 * km, ny = fy + 0.8 * km;
@@ -11903,7 +11924,7 @@ function isPfPairs(so, points, xyOf, crs) {                            // пар
     else { const q = byNo.get(key(p.no)); if (q && num(q.lat) && num(q.lng)) { const c = xyOf(q, p); if (isFinite(c.x) && isFinite(c.y)) { F = { x: c.x, y: c.y, h: num(c.h) ? +c.h : null }; src = 'съёмка'; } } }
     if (!F) continue;
     const Ph = num(p.h) ? +p.h : null, dx = F.x - p.x, dy = F.y - p.y;
-    out.push({ no: key(p.no), P: { x: +p.x, y: +p.y, h: Ph }, F, dx, dy, dl: Math.hypot(dx, dy), dh: Ph != null && F.h != null ? F.h - Ph : null, src });
+    out.push({ no: key(p.no), ...(p.zone != null ? { zone: p.zone } : {}), P: { x: +p.x, y: +p.y, h: Ph }, F, dx, dy, dl: Math.hypot(dx, dy), dh: Ph != null && F.h != null ? F.h - Ph : null, src });
   }
   return out;
 }
@@ -12566,7 +12587,7 @@ function depthSheetRows(M, o) {                                         // M —
   for (const p of M.pts) if (p.hF != null && p.hP == null) bad++;
   const rows = [[`Ведомость отметок заложения${o.d ? ` трубопровода диаметром ${o.d} мм` : ''} — ${o.name}`],
     ['Графы — по приложению к форме 2.29 ВСН 012-88 (ч. II). Отметки и глубина — в метрах, отклонение (факт минус проект) — в миллиметрах.'], [],
-    ['№', 'Пикет', 'Расстояние от начала, м', `Проектная отметка ${k[0]}, м`, `Фактическая отметка ${k[0]}, м`, 'Отклонение от проекта, мм', 'Отметка земли (дна), м', `Фактическая глубина заложения${k[1] ? ' ' + k[1] : ''}, м`, 'Номер точки'], ...body, []];
+    ['№', 'Пикет', 'Расстояние от начала, м', `Проектная отметка ${k[0]}, м`, `Фактическая отметка ${k[0]}, м`, 'Отклонение от проекта, мм (+ выше проекта)', 'Отметка земли (дна), м', `Фактическая глубина заложения${k[1] ? ' ' + k[1] : ''}, м`, 'Номер точки'], ...body, []];
   rows.push([min ? `Наименьшая фактическая глубина заложения: ${n2(min.dep)} м на ${o.pk(min.s)}.` : 'Глубина заложения не посчитана: рядом с трассой нет отметок земли (точек рельефа).']);
   if (bad) rows.push([`Без проектной отметки — точек: ${bad} (карточка линии → «Построения» → «Продольный профиль» → «Проектные отметки»).`]);
   if (M.cut) rows.push([`В ведомость вошли первые ${M.pts.length} точек, ещё ${M.cut} — нет: разделите трассу.`]);
@@ -13220,6 +13241,7 @@ function checkPlan() {
   if (typeof isTitle === 'function' && isTitle(meta())) {             // исполнительная схема: створные точки, надпись об отклонениях, подписи
     add('warn', `Сети: между точками больше ${IS_STEP_M} м`, netPts.filter(({ l, v }) => (((LINES[l.type] || {}).closed && v.length > 2) ? v.concat([v[0]]) : v).some((c, i, w) => i && Math.hypot(c.x - w[i - 1].x, c.y - w[i - 1].y) > IS_STEP_M)).map(x => ln(x.l)), `ГОСТ Р 51872-2024, Г.1.1: на прямых — не реже чем через ${IS_STEP_M} м (на незастроенной территории допустимо 100 м). Доснимите точки на створе`);
     { const pf = isPfSummary();
+      { const lost = pf.pairs.filter(r => !pfOnSheet(r)).length; if (lost) add('warn', `Проект ↔ факт: проектные точки в другой зоне координат не пересчитались на лист — ${lost}`, true, 'Отклонения посчитаны, но крестов и рамок этих точек на листе нет. Проверьте зону в координатах «Разбивки»'); }
       if (pf.out) add(meta().isDev === 'agreed' ? 'info' : 'bad', `Проект ↔ факт: вне допуска — ${pf.out} из ${pf.n}`, true, meta().isDev === 'agreed' ? 'Надпись о согласовании есть — проверьте, что она про эти точки' : 'Нужна надпись о согласовании с проектировщиком (ГОСТ Р 51872-2024, 5.5): Меню → «Исполнительная схема» → «Надпись об отклонениях»');
       if (!pf.out && pf.n && meta().isDev === 'agreed') add('info', 'Проект ↔ факт: всё в допуске, а выбрана надпись «согласовано»', true, 'Можно выбрать «отклонений нет» или «в допуске»');
       if (soList().length && !pf.n) add('info', 'Проект ↔ факт: у проектных точек нет факта', true, 'Вынесите точки в «Разбивке» или снимите их с теми же номерами — тогда отклонения встанут на лист'); }
@@ -14613,10 +14635,26 @@ if (NATIVE) document.addEventListener('visibilitychange', () => { if (!document.
 if (NATIVE) { setInterval(checkUpdate, UPDATE_EVERY_MS); addEventListener('online', () => checkUpdate()); }
 // на сайте — фоновый помощник, чтобы приложение открывалось без интернета (в Android-приложении всё и так внутри)
 if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { /* без него просто нужен интернет */ });
+// Первая прогулка (сборка 170): на пустом плане при первом запуске — четыре строки «с чего начать». Тем, у кого уже есть работа, не показывается.
+const WELCOME_STEPS = [
+  ['Система координат', 'сейчас {crs}. СК-42 или местная (МСК) — кнопка ниже или Меню → «Система координат».'],
+  ['Где я', 'кнопка ◎ справа приблизит карту к вам. В первый раз телефон спросит разрешение на местоположение.'],
+  ['Точка и Линия', 'кнопки внизу. «По GPS» ставит точку там, где вы стоите, «+» — в крестик на карте. Знак выбирается кнопкой «Знак…».'],
+  ['Сдать работу', 'Меню → «Выгрузки»: чертёж DXF, каталог координат, ведомости. Перед сдачей — Меню → «Проверка перед сдачей».']];
+function welcomeNeeded() { return !pref('welcomed', false) && !data.points.length && !data.lines.length && !(typeof soList === 'function' && soList().length); }
+function welcomeSheet() {
+  showSheet(`<div class="sh-head"><b>С чего начать</b><button class="x" data-close>×</button></div><div class="form">
+    <ol style="margin:0 0 10px;padding-left:22px;line-height:1.45">${WELCOME_STEPS.map(([h, t]) => `<li style="margin:0 0 8px"><b>${esc(h)}</b> — ${esc(t.replace('{crs}', planeName()))}</li>`).join('')}</ol>
+    <div class="hint">Эта подсказка показывается один раз. Потом её можно открыть в Меню → «О программе».</div>
+    <div class="acts"><button class="btn" id="wlCrs">Система координат</button><button class="btn primary" id="wlMe">Показать, где я</button></div></div>`);
+  $('wlCrs').onclick = () => { closeSheet(); MENU.crs(); };
+  $('wlMe').onclick = () => { closeSheet(); $('fabMe').click(); };
+}
 redrawAll();
 updateInfo();
 layout();                                            // после updateInfo: плашка уже с координатами и своей настоящей высотой
 window.addEventListener('resize', layout);
+if (welcomeNeeded()) { let tries = 0; const tryW = () => { if (!welcomeNeeded()) return; if (mode || $('sheet').style.display === 'block') { if (++tries < 30) setTimeout(tryW, 2000); return; } setPref('welcomed', true); welcomeSheet(); }; setTimeout(tryW, 1200); } else if (!pref('welcomed', false)) setPref('welcomed', true);   // у кого уже есть работа — подсказка не нужна и не появится позже
 // плашка меняет высоту (WGS / СК-42 / оба, длинная строка GPS) — кнопки и подсказки сдвигаются следом
 if (window.ResizeObserver) new ResizeObserver(layout).observe($('top'));
 loadRasters();
