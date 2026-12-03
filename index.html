@@ -2063,7 +2063,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 166;
+const APP_BUILD = 167;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const apkOk = u => typeof u === 'string' && u.startsWith(APK_BASE) && !/[\s"'<>]/.test(u);   // подменённый version.json не уведёт на чужой адрес
@@ -11231,7 +11231,21 @@ function dxfLegend(ent, useLayer, box, legP, legL, blkCopy) {
 }
 // Проект ↔ факт на листе (v6, этап 3): крест — проект, стрелка внемасштабная (направление), число — мм; рамки П/Д с отклонением; вне допуска — цвет 1 и подчёркнуто
 const PF_ARROW_MM = 6, PF_TXT_MM = 2.5, PF_ROW_MM = 4;
-function dxfProjFact(ent, useLayer, pairs, tol, digits, segs) {             // segs — отрезки линий плана [[a, b]…] в координатах чертежа: рамка на линию не ложится
+// Выноска рамки «проект / факт» ломаной (v7): прямая выноска задела бы чужую подпись — ищем один излом в обход. f — точка, blk — рамка блока {x0, y0, x1, y1},
+// boxes — рамки подписей (без той, что накрывает саму точку), km — метров чертежа в мм листа → [f, конец] | [f, излом, конец] | null (обхода с одним изломом нет)
+const PF_ELBOW_MM = [3, 6, 10, 16, 24];
+function pfLeader(f, blk, boxes, km) {
+  const near = p => ({ x: Math.max(blk.x0, Math.min(blk.x1, p.x)), y: Math.max(blk.y0, Math.min(blk.y1, p.y)) }), clear = (a, b) => !boxes.some(o => segHitsBox(a, b, o));
+  const inBox = (p, o) => p.x >= o.x0 && p.x <= o.x1 && p.y >= o.y0 && p.y <= o.y1, n0 = near(f);
+  if (clear(f, n0)) return [f, n0];
+  const E = [{ x: f.x, y: n0.y }, { x: n0.x, y: f.y }];
+  for (const G of PF_ELBOW_MM) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) E.push({ x: f.x + dx * G * km, y: f.y + dy * G * km }, { x: n0.x + dx * G * km, y: n0.y + dy * G * km });
+  let best = null, bl = Infinity;
+  for (const e of E) { if (inBox(e, blk) || boxes.some(o => inBox(e, o))) continue; const n = near(e), L0 = Math.hypot(e.x - f.x, e.y - f.y) + Math.hypot(n.x - e.x, n.y - e.y);
+    if (L0 < bl && Math.hypot(e.x - f.x, e.y - f.y) > 1e-9 && !segHitsBox(f, e, blk) && clear(f, e) && clear(e, n)) { bl = L0; best = [f, e, n]; } }   // первый отрезок не идёт сквозь саму рамку
+  return best;
+}
+function dxfProjFact(ent, useLayer, pairs, tol, digits, segs, syms) {       // segs — отрезки линий плана [[a, b]…] в координатах чертежа: рамка на линию не ложится; syms — места знаков точек [{x, y}]: выноска их обходит
   const km = DXF_M_PER_MM, lp = useLayer('ПРОЕКТ_ТОЧКИ'), lo = useLayer('ОТКЛОНЕНИЯ'), cw = PF_TXT_MM * DXF_CHAR_W;
   const col = bad => bad ? [62, 1] : [];
   const seg = (lay, ax, ay, bx, by, bad) => ent(0, 'LINE', 8, lay, ...col(bad), 10, f3(ax), 20, f3(ay), 30, 0, 11, f3(bx), 21, f3(by), 31, 0);
@@ -11250,11 +11264,16 @@ function dxfProjFact(ent, useLayer, pairs, tol, digits, segs) {             // s
     const W = Math.max(PF_ARROW_MM + 1 + mmT.length * cw, ...rows.map(([cl]) => rowW(cl))), H = PF_ARROW_MM + rows.length * PF_ROW_MM;
     const cand = [2, 8, 16, 26, 38].flatMap(G => [[G, G], [G, -G - H], [-G - W, G], [-G - W, -G - H], [G, -H / 2], [-G - W, -H / 2], [-W / 2, G], [-W / 2, -G - H]]).map(([dx, dy]) => [fx + dx * km, fy + dy * km]);   // G — мм от точки до блока: сначала рядом, потом дальше (с выноской)
     const near = ([x, y]) => ({ x: Math.max(x, Math.min(x + W * km, fx)), y: Math.max(y, Math.min(y + H * km, fy)) });   // ближняя к точке точка блока — туда идёт выноска
-    const hits = c => typeof segHitsBox !== 'function' ? 0 : dxfBoxes.filter(b => !b.sheet && !(fx >= b.x0 && fx <= b.x1 && fy >= b.y0 && fy <= b.y1) && segHitsBox({ x: fx, y: fy }, near(c), b)).length;   // сколько подписей пересечёт выноска; рамка подписи самой точки накрывает точку — её не считаем
+    const symR = 1.4 * km, symB = (syms || []).filter(q => Math.hypot(q.x - fx, q.y - fy) > 2 * symR && Math.abs(q.x - fx) < 80 * km && Math.abs(q.y - fy) < 80 * km).map(q => ({ x0: q.x - symR, y0: q.y - symR, x1: q.x + symR, y1: q.y + symR }));   // знаки соседних точек (свой знак и проектный крест рядом — не препятствие)
+    const hits = c => typeof segHitsBox !== 'function' ? 0 : dxfBoxes.filter(b => !b.sheet && !(fx >= b.x0 && fx <= b.x1 && fy >= b.y0 && fy <= b.y1) && segHitsBox({ x: fx, y: fy }, near(c), b)).length + symB.filter(b => segHitsBox({ x: fx, y: fy }, near(c), b)).length;   // сколько подписей пересечёт выноска; рамка подписи самой точки накрывает точку — её не считаем
     const okB = ([x, y]) => free(x, y, x + W * km, y + H * km), freeC = cand.filter(okB);
     let at = cand[0], best = Infinity; for (const c of freeC) { const h = hits(c); if (h < best) { best = h; at = c; if (!h) break; } }   // свободное место с выноской без пересечений; нет такого — где их меньше всего
+    let bent = null;                                                    // прямая выноска всё же задевает подпись — пробуем ломаную, сначала у ближних мест
+    if (best > 0 && best < Infinity && typeof segHitsBox === 'function') { const reach = (38 + 24) * km + Math.max(W, H) * km, obst = dxfBoxes.filter(b => !b.sheet && !(fx >= b.x0 && fx <= b.x1 && fy >= b.y0 && fy <= b.y1) && b.x1 > fx - reach && b.x0 < fx + reach && b.y1 > fy - reach && b.y0 < fy + reach).concat(symB);   // только подписи и знаки рядом: дальние выноску не заденут
+      for (const c of freeC.slice(0, 16)) { const p = pfLeader({ x: fx, y: fy }, { x0: c[0], y0: c[1], x1: c[0] + W * km, y1: c[1] + H * km }, obst, km); if (p) { at = c; bent = p; break; } } }
     const [bx, by] = at;
-    const cx = Math.max(bx, Math.min(bx + W * km, fx)), cy = Math.max(by, Math.min(by + H * km, fy)); seg(lo, fx, fy, cx, cy);   // направляющая к ближней точке блока
+    const cx = Math.max(bx, Math.min(bx + W * km, fx)), cy = Math.max(by, Math.min(by + H * km, fy));
+    if (bent) for (let i = 1; i < bent.length; i++) seg(lo, bent[i - 1].x, bent[i - 1].y, bent[i].x, bent[i].y); else seg(lo, fx, fy, cx, cy);   // направляющая к ближней точке блока (ломаная — в обход подписей)
     // верх блока: стрелка в сторону смещения и число мм
     const ay = by + (rows.length * PF_ROW_MM + PF_ARROW_MM / 2) * km, ax = bx + PF_ARROW_MM / 2 * km;
     if (mm > 0) { const th = Math.atan2(fy - py, fx - px), u = Math.cos(th), v = Math.sin(th), L0 = PF_ARROW_MM / 2 * km, hd = 1.2 * km;
@@ -11670,7 +11689,7 @@ function toDxf() {
   if (ozItems.length) try { dxfOz(ent, useLayer, ltypes, box, E, ozItems); } catch (e) { console.warn('охранные зоны', e); }   // после всех подписей линий и точек — обходит их; до листов трассы и рамки   // горизонтали, если показаны; ошибка в них не роняет выгрузку
   let nSheets = 0; if (isFinite(box[0]) && pref('dxfRouteSheets', false)) try { nSheets = dxfRouteSheets(ent, useLayer, xyz); } catch (e) { console.warn('листы трассы', e); }   // трасса по листам: рамки листов, а не одна огромная
   if (typeof isTitle === 'function' && isTitle(meta()) && pref('dxfPf', true)) try { const pf = isPfSummary(); if (pf.n) { const pfSegs = []; for (const q of data.lines) if (Array.isArray(q.latlngs) && q.latlngs.length >= 2 && q.latlngs.every(okLL) && !isNote(q)) { const P = q.latlngs.map(ll => { const c = sk42(ll[0], ll[1]); return { x: c.y, y: c.x }; }); if ((LINES[q.type] || {}).closed && P.length > 2) P.push(P[0]); for (let i = 1; i < P.length; i++) pfSegs.push([P[i - 1], P[i]]); }
-    dxfProjFact(ent, useLayer, pf.pairs, pf.tol, isDigits(meta()), pfSegs); } } catch (e) { console.warn('проект и факт на листе', e); }
+    dxfProjFact(ent, useLayer, pf.pairs, pf.tol, isDigits(meta()), pfSegs, data.points.filter(q => okLL([q.lat, q.lng])).map(q => { const c = sk42(q.lat, q.lng); return { x: c.y, y: c.x }; })); } } catch (e) { console.warn('проект и факт на листе', e); }
   if (!nSheets && isFinite(box[0]) && pref('dxfFrame', true) && pref('dxfLegend', true)) try { dxfLegend(ent, useLayer, box, legP, legL, blkCopy); } catch (e) { console.warn('легенда DXF', e); }   // легенда — справа от плана, лист её охватит
   if (!nSheets && isFinite(box[0]) && pref('dxfFrame', true) && pref('dxfCatalog', true) && typeof isTitle === 'function' && isTitle(meta())) try {   // каталог — правее легенды
     dxfCatalog(ent, useLayer, box, dxfCatalogRows(data.points, (a, b) => sk42(a, b)), [`Система координат — ${planeName()}.`, `Система высот — ${heightsText()}.`]);
