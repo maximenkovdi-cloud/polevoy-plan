@@ -2063,7 +2063,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 184;
+const APP_BUILD = 185;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -4761,6 +4761,12 @@ function startStake(ll, name, so) {
 }
 function stopStake() { const was = stake && stake.so; stake = null; stakeLayer.clearLayers(); $('stake').style.display = 'none'; $('stake').dataset.key = ''; syncVolKeys(); if (was) drawSo(); }
 function layoutStake() { $('stake').style.bottom = ($('bar').offsetHeight + 8) + 'px'; }
+// от меня до цели выноса: обе точки — в зоне, где стою я (цель может лежать уже в соседней шестиградусной зоне).
+// → {dx — на север, dy — на восток, d — сколько идти (всё на местности, м), az — дирекционный угол на цель, °}
+function stakeVec(meLL, toLL) {
+  const me = sk42(meLL.lat, meLL.lng), t = planeXY(toLL, me.zone), m = gkScale(midLL(meLL, toLL), me.zone), dx = (t.x - me.x) / m, dy = (t.y - me.y) / m;
+  return { dx, dy, d: Math.hypot(dx, dy), az: (Math.atan2(t.y - me.y, t.x - me.x) * 180 / Math.PI + 360) % 360 };
+}
 function updateStake() {
   if (!stake) return;
   if (stake.axis) { updateAxis(); return; }
@@ -4769,8 +4775,7 @@ function updateStake() {
   if (spoof) body = '<div class="big" style="color:#c62828">Подмена GPS — направление неверно</div>';
   else if (!gps || Date.now() - gps.at > GPS_FRESH_MS) body = '<div class="big">жду GPS…</div>';
   else {
-    const me = sk42(gps.lat, gps.lng), az = (Math.atan2(t.y - me.y, t.x - me.x) * 180 / Math.PI + 360) % 360;   // дирекционный угол на цель (от оси X — на север, по часовой)
-    const m = gkScale(midLL(L.latLng(gps.lat, gps.lng), stake.ll)), dx = (t.x - me.x) / m, dy = (t.y - me.y) / m, d = Math.hypot(dx, dy);   // сколько идти — на местности
+    const { dx, dy, d, az } = stakeVec(L.latLng(gps.lat, gps.lng), L.latLng(stake.ll));   // дирекционный угол на цель (от оси X — на север, по часовой) и сколько идти — на местности; обе точки — в моей зоне
     const near = d <= Math.max(STAKE_OK_M, gps.acc), here = near && d <= STAKE_OK_M && gps.acc <= STAKE_OK_M;   // зелёное — только когда и точка, и точность в пределах 2 см
     body = `<div class="row"><svg width="56" height="56" viewBox="-28 -28 56 56" style="flex:none;transform:rotate(${az}deg)"><path d="M0 -24L10 8L0 2L-10 8Z" fill="${here ? '#2e7d32' : '#e65100'}"/></svg>
       <div><div class="big ${here ? 'ok' : ''}">${here ? 'На месте' : near ? 'Рядом: в пределах ошибки ±' + cmText(gps.acc) : cmText(d)}</div>${near && !here ? '<div style="color:#e65100;font-weight:700">Колышек по этому не ставить — для разбивки нужен RTK (сантиметры)</div>' : ''}
@@ -5573,7 +5578,8 @@ function startAxis(line) {
   $('stake').style.display = 'block'; layoutStake();
 }
 function axisWhere(line, c) {                                           // пикет, смещение (+ вправо по ходу линии), отметка проекта
-  const v = line.latlngs.map(a => sk42(a[0], a[1])), zs = lineZs(line);
+  const one = c && c.zone > 0 && typeof planeXY === 'function';          // вершины оси — в той же зоне, что и «я» (ось может уходить в соседнюю зону)
+  const v = line.latlngs.map(a => one ? planeXY(L.latLng(a[0], a[1]), c.zone) : sk42(a[0], a[1])), zs = lineZs(line);
   let best = null, run = 0;
   for (let i = 1; i < v.length; i++) { const a = v[i - 1], b = v[i], dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy, L0 = Math.sqrt(L2);
     if (L0 > 0) { const t0 = ((c.x - a.x) * dx + (c.y - a.y) * dy) / L2, t = Math.max(0, Math.min(1, t0)), px = a.x + t * dx, py = a.y + t * dy, d = Math.hypot(c.x - px, c.y - py);
