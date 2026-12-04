@@ -254,6 +254,10 @@
   .list .item.on { font-weight:600; }
   .list .item.danger { color:#c62828; font-weight:600; }
   .list-find { margin:0 0 6px; }
+  #listTiles { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; margin:0 0 8px; }
+  #listTiles .tile { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; min-height:64px; padding:6px 2px; border:1px solid var(--line); border-radius:12px; background:var(--panel); color:var(--ink); font:inherit; font-size:12.5px; font-weight:600; line-height:1.15; text-align:center; overflow-wrap:anywhere; }
+  #listTiles .tile .i { font-size:20px; line-height:1; }
+  body.glove #listTiles .tile { min-height:76px; font-size:13px; }
   .list .h { font-weight:700; color:var(--ink); opacity:.75; }
   .list .item .sw { margin-left:auto; flex:none; width:44px; height:26px; border-radius:13px; background:var(--line); position:relative; transition:background .15s; }
   .list .item .sw::after { content:''; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.35); transition:transform .15s; }
@@ -2068,7 +2072,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 187;
+const APP_BUILD = 188;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -9093,9 +9097,18 @@ function listFilter(rows, q) {
   for (let i = 0; i < rows.length; i++) if (rows[i].header) { let any = false; for (let j = i + 1; j < rows.length && !rows[j].header; j++) any = any || show[j]; show[i] = any; }
   return show;
 }
-function openList(title, items, onPick) {
+// плитки главного над списком: tiles — [[id, короткая подпись]]; берутся только те, что есть в списке (значок — оттуда же). → [{id, icon, label}]
+const MENU_TILES = [['project', 'Объект'], ['journal', 'Журнал'], ['check', 'Проверка'], ['stake', 'Вынос'], ['export', 'Выгрузки'], ['backup', 'Копии'], ['settings', 'Настройки'], ['fit', 'Показать всё']];
+function listTiles(items, tiles) {
+  if (!Array.isArray(tiles) || !Array.isArray(items)) return [];
+  const out = [];
+  for (const t of tiles) { const it = Array.isArray(t) ? items.find(x => x && !x.header && x.id === t[0]) : null; if (it && !out.some(o => o.id === it.id)) out.push({ id: it.id, icon: it.icon || '', label: String(t[1] || it.text || '') }); }
+  return out;
+}
+function openList(title, items, onPick, tiles) {
   const find = typeof LIST_FIND_MIN === 'number' && items.filter(it => !it.header).length >= LIST_FIND_MIN;
-  showSheet(`<div class="sh-head"><b>${esc(title)}</b><button class="x" data-close>×</button></div>${find ? '<div class="search list-find"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="listFind" placeholder="Найти в списке…" autocomplete="off" enterkeyhint="search"></div>' : ''}<div class="list">` +
+  const tl = typeof listTiles === 'function' ? listTiles(items, tiles) : [];
+  showSheet(`<div class="sh-head"><b>${esc(title)}</b><button class="x" data-close>×</button></div>${tl.length ? `<div class="menu-tiles" id="listTiles">${tl.map(t => `<button class="tile mt" data-tile="${esc(t.id)}"><span class="i">${t.icon}</span><span>${esc(t.label)}</span></button>`).join('')}</div>` : ''}${find ? '<div class="search list-find"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="listFind" placeholder="Найти в списке…" autocomplete="off" enterkeyhint="search"></div>' : ''}<div class="list">` +
     items.map(it => it.header ? `<div class="h">${esc(it.header)}</div>` :
       `<div class="item${it.on ? ' on' : ''}${it.danger ? ' danger' : ''}" data-pick="${esc(it.id)}"><span class="i">${it.icon || ''}</span><span>${esc(it.text)}</span>${it.radio ? `<span class="chk">${it.on ? '✓' : ''}</span>` : ''}${it.check ? `<span class="sw${it.on ? ' on' : ''}" aria-label="${it.on ? 'включено' : 'выключено'}"></span>` : ''}</div>`).join('') + '</div>');
   $('sheetPanel').querySelector('.list').onclick = e => {
@@ -9103,7 +9116,9 @@ function openList(title, items, onPick) {
     if (!it) return;
     closeSheet(); onPick(it.dataset.pick);
   };
+  if (tl.length) $('listTiles').onclick = e => { const b = e.target.closest('[data-tile]'); if (!b) return; closeSheet(); onPick(b.dataset.tile); };
   if (find) $('listFind').oninput = e => {
+    if (tl.length) $('listTiles').style.display = e.target.value.trim() ? 'none' : '';   // ищут — плитки не мешают
     const els = [...$('sheetPanel').querySelector('.list').children], show = listFilter(items, e.target.value);
     els.forEach((el, i) => { el.style.display = show[i] ? '' : 'none'; });
   };
@@ -10264,7 +10279,7 @@ $('btnMenu').onclick = () => openList('Меню', [
   { id: 'about', icon: 'i', text: 'О программе' },
   { header: ' ' },
   { id: 'clear', icon: '✕', text: 'Удалить всё с карты…', danger: true }
-], act => MENU[act]());
+], act => MENU[act](), MENU_TILES);
 const EXPORT_DATA_IDS = ['kit', 'report', 'dxf', 'sheetpdf', 'printplan', 'txt', 'wells', 'nets', 'arms', 'defects', 'cross', 'tracer', 'ctrlsheet', 'bldctrl', 'csv', 'shp', 'geojson', 'landxml', 'mif', 'pnezd', 'vcsv', 'kmz', 'kml'];
 function exportEmpty(id, P, Ls) {                                       // почему выгрузка была бы пустой ('' — есть что выгружать); P — точки, Ls — линии
   if (!EXPORT_DATA_IDS.includes(id)) return '';
