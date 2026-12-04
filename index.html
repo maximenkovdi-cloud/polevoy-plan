@@ -286,6 +286,8 @@
   #card .kv { display:grid; grid-template-columns:auto 1fr; gap:4px 10px; margin:10px 0; font-size:13.5px; font-variant-numeric:tabular-nums; }
   #card .kv span:nth-child(odd) { color:var(--muted); }
   #card .acts { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; }
+  #card.short .kv span:nth-child(n+7), #card.short .sw-wrap, #card.short .acts > .btn.more-x { display:none; }
+  #card .more-btn { grid-column:1/-1; color:var(--muted); }
   #card .x.trash-h { margin-left:auto; margin-right:16px; color:#c62828; }
   #card .sw-wrap { margin:2px 0 8px; } #card .sw-wrap summary { cursor:pointer; color:var(--muted); font-size:.9em; padding:6px 2px; list-style:none; }
   #card .sw-wrap summary::-webkit-details-marker { display:none; }
@@ -2063,7 +2065,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 185;
+const APP_BUILD = 186;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -4041,10 +4043,12 @@ function showCard(kind, obj) {
       <button class="btn ai-btn${obj.ai ? ' primary' : ''}" data-act="ai">${obj.ai ? '✨ Подсказка готова — посмотреть' : pref('aiQueue', []).some(x => x.id === obj.id) ? '✨ Подсказка ждёт интернета' : '✨ Подсказать знак по фото'}</button>` : ''}
     <details class="sw-wrap"><summary>Цвет: ${esc((COLORS.find(c => c[0] === (obj.color || '')) || COLORS[0])[1])} ▾</summary><div class="swatches">${COLORS.map(([c, t]) => `<button data-color="${c}" title="${t}" class="${(obj.color || '') === c ? 'on' : ''}" style="${c ? 'background:' + c : ''}">${c ? '' : 'ГКИНП'}</button>`).join('')}</div></details>
     <div class="acts"><button class="btn primary" data-act="stake" style="grid-column:span 2">◎ Вынести в натуру</button>${kind === 'point' ? '<button class="btn primary" data-act="ctrl" style="grid-column:span 2" title="Встать на точку ещё раз и сравнить">✓ Контроль</button>' : '<button class="btn primary" data-act="verts">Вершины</button><button class="btn primary" data-act="reshape" title="Сдвинуть, вписать или удалить вершины">✎ Править</button>'}<button class="btn" data-act="type">Знак…</button><button class="btn" data-act="edit">Изменить</button><button class="btn" data-act="photo">📷 Фото</button><button class="btn" data-act="copy">Коорд.</button><button class="btn" data-act="go" style="grid-column:1/-1">➤ Отправить координаты (куда ехать)</button><button class="btn" data-act="build" style="grid-column:1/-1">${kind === 'line' ? '⚒ Построения и подписи: параллельная, провис, площадь…' : '↻ Повернуть, сдвинуть, выноска X/Y, пикет…'}</button>${kind === 'line' && (LINES[obj.type] || {}).closed && obj.latlngs.length >= 3 ? '<button class="btn" data-act="vol" style="grid-column:1/-1">▲ Объём внутри контура (отвал, котлован)</button>' : ''}${kind === 'line' && obj.latlngs.length >= 2 ? '<button class="btn" data-act="axis" style="grid-column:span 2">⟂ Ось: пикет и смещение</button><button class="btn" data-act="soline" style="grid-column:span 2">+ Точки разбивки</button>' : ''}${kind === 'point' && obj.wait ? '<button class="btn primary" data-act="redo" style="grid-column:1/-1">📡 Доснять по GPS</button>' : ''}${outageFrom(kind, obj) ? '<button class="btn" data-act="outage" style="grid-column:1/-1">⊘ Отключить здесь: какие задвижки закрыть</button>' : ''}</div>`;
+  cardShortApply(card);
   card.style.display = 'block';
   fillThumbs(kind, obj);
   card.onclick = e => {
     const act = e.target.closest('[data-act]') && e.target.closest('[data-act]').dataset.act;
+    if (act === 'more') { cardShortToggle(); return; }
     if (act === 'close') hideCard();
     if (act === 'relief' && kind === 'point') { const v = !reliefOf(obj); if (v === reliefTypeDef(obj.type)) delete obj.relief; else obj.relief = v; save(); showCard(kind, obj); return; }
     const sw = e.target.closest('[data-color]');
@@ -4210,6 +4214,19 @@ function showVertices(line) {
     save();
   };
 }
+// короткая карточка: первые три строки и два ряда кнопок; длинные кнопки (кроме «Доснять») и остальные строки — за «Ещё»
+function cardShortApply(card) {
+  const acts = card.querySelector('.acts'); if (!acts) return;
+  let hidden = 0;
+  for (const b of acts.querySelectorAll('.btn')) { const a = b.dataset.act; if (['go', 'build', 'vol', 'axis', 'soline', 'outage'].includes(a)) { b.classList.add('more-x'); hidden++; } }
+  const kv = card.querySelector('.kv'), rows = kv ? kv.children.length / 2 : 0;
+  if (!hidden && rows <= 3) return;
+  const short = pref('cardShort', true) !== false;
+  card.classList.toggle('short', short);
+  const m = document.createElement('button'); m.className = 'btn more-btn'; m.dataset.act = 'more'; m.textContent = short ? 'Ещё ▾ все сведения и действия' : 'Свернуть ▴';
+  acts.appendChild(m);
+}
+function cardShortToggle() { const short = !(pref('cardShort', true) !== false); setPref('cardShort', short); const c = $('card'), m = c.querySelector('[data-act="more"]'); c.classList.toggle('short', short); if (m) m.textContent = short ? 'Ещё ▾ все сведения и действия' : 'Свернуть ▴'; }
 function hideCard() { $('card').style.display = 'none'; selected = null; toObjLayer.clearLayers(); redrawAll(); }
 map.on('click', () => { if (!mode && selected) hideCard(); });
 async function copyCoords(kind, obj) {
@@ -6969,6 +6986,9 @@ function coarseGuard(go) {                                              // go �
   if (coarse.ok || !(d > COARSE_DENOM)) { go(); return; }
   const m = mode; ask(coarseText(d), 'Поставить', true).then(y => { if (y) { coarse.ok = true; if (mode === m) go(); } });   // режим закрыли, пока висел вопрос, — точку не ставим
 }
+// подсказка новичку: первые HINT_TIMES раз, потом молчит; was — сколько раз уже показана (счётчик — в настройках телефона). → показана ли
+const HINT_TIMES = 3;
+function hintFew(key, was, msg) { const n = +was || 0; if (n >= HINT_TIMES) return false; setPref(key, n + 1); toast(msg); return true; }
 function hHintMore() { const n = +pref('hHint', 0) || 0; if (n >= 3) return ''; setPref('hHint', n + 1); return '. Отметку дают «По GPS» и «Измерить»; вписать руками — в карточке точки'; }   // новичку — три раза, потом не мешает
 function addAt(ll, meas, src) {
   src = meas ? 'measure' : src || 'tap';
@@ -8416,7 +8436,7 @@ function finishMode() {
     if (prev) toast(typeof carryNote === 'function' ? carryNote(line, prev) : `Свойства — как у L${prev.no || ''}; поправьте, если не так`);
     setMode(null);
     data.lines.push(line); save();                                    // сохранена сразу: закрытая форма не теряет линию
-    if (line.type === GENERIC.line) { showCard('line', line); openPicker('line', id => changeType('line', line, id), 'Закройте — останется простой линией'); return; }
+    if (line.type === GENERIC.line) { redrawAll(); openPicker('line', id => changeType('line', line, id), `L${line.no} сохранена. Закройте — останется простой линией`); return; }   // карточку под окном не открываем: закрыл выбор — сразу карта
     const nst = (LINES[line.type] || {}).style;
     if (nst === 'dim' || nst === 'sketch') { redrawAll(); showCard('line', line); toast(nst === 'dim' ? 'Готово. Своя надпись — «Изменить» в карточке' : 'Эскиз готов'); return; }
     editLine(line, false);
@@ -8582,8 +8602,8 @@ function objColor(obj, kind) {
   const s = POINTS[obj.type] || POINTS.mark; if (s.defect) return (obj.attr || {}).fixed ? DEF_DONE : s.color;
   return netColor(obj.type, s.color);
 }
-$('btnPoint').onclick = () => { setMode({ kind: 'point', type: GENERIC.point }); toast('Ставьте точки касанием или кнопками ниже. Знак — «Знак…» или потом, нажав на точку'); };
-$('btnLine').onclick = () => { setMode({ kind: 'line', type: GENERIC.line, latlngs: [] }); toast('Ставьте точки линии. Условный знак выберете после «Готово»'); };
+$('btnPoint').onclick = () => { setMode({ kind: 'point', type: GENERIC.point }); hintFew('hintPt', pref('hintPt', 0), 'Ставьте точки касанием или кнопками ниже. Знак — «Знак…» или потом, нажав на точку'); };
+$('btnLine').onclick = () => { setMode({ kind: 'line', type: GENERIC.line, latlngs: [] }); hintFew('hintLn', pref('hintLn', 0), 'Ставьте точки линии. Условный знак выберете после «Готово»'); };
 // смена условного знака у готового объекта; поля, которых у нового знака нет, просто не показываются
 function changeType(kind, obj, id) {
   if (kind === 'point') {
@@ -13877,8 +13897,8 @@ function mskOk(v) {
 // белый список настроек, которые можно взять из копии, и вид значения: b — да/нет, n — число, s — короткий текст без разметки, c — цвет, o — набор (объект), a — список
 const PREF_KINDS = {
   b: ['areaFill', 'codeFold', 'ctOn', 'ctSmooth', 'dxfCatalog', 'dxfCtWhole', 'dxfFrame', 'dxfLegend', 'dxfLineNoH', 'dxfLinkAxis', 'dxfNetIdx', 'dxfOz', 'dxfPf', 'dxfRelLayers', 'dxfRouteSheets', 'dxfSyms', 'glove', 'keepScreen', 'kmPk', 'labelsAll', 'midHint',
-    'netColors', 'ortho', 'ozWarn', 'pdfVector', 'rain', 'relSlope', 'ring', 'sagLbl', 'snap', 'sound', 'tfScale', 'tracksShown', 'voice', 'volKeys', 'welcomed'],
-  n: ['antH', 'bandW', 'baseOp', 'ctMaxEdge', 'ctStep', 'ctThick', 'divN', 'hHint', 'planScale', 'printLegend', 'profH', 'profV', 'pxmm', 'soStep'],
+    'netColors', 'ortho', 'ozWarn', 'pdfVector', 'rain', 'relSlope', 'ring', 'sagLbl', 'snap', 'sound', 'tfScale', 'tracksShown', 'cardShort', 'voice', 'volKeys', 'welcomed'],
+  n: ['antH', 'bandW', 'baseOp', 'ctMaxEdge', 'ctStep', 'ctThick', 'divN', 'hHint', 'hintLn', 'hintPt', 'planScale', 'printLegend', 'profH', 'profV', 'pxmm', 'soStep'],
   s: ['base', 'ozMap', 'catSort', 'coords', 'crossSize', 'desk', 'divDir', 'lineNos', 'offAct', 'offBase', 'outletNet', 'printOrient', 'printSize', 'theme', 'wgsFmt'],
   t: ['printTitle', 'tracerDev'],                                        // свободный текст пользователя: название прибора, заголовок плана
   c: ['color'],
