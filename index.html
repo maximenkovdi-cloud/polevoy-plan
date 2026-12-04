@@ -2063,7 +2063,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 181;
+const APP_BUILD = 182;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -11461,6 +11461,14 @@ function pfCross(a, b, segs, skip) {
     if (t * len > (skip || 0) && t <= 1 && u >= 0 && u <= 1) n++; }
   return n;
 }
+// ещё места для рамки W×H мм вокруг точки (сборка 182): по кругу через PF_RING_DEG, зазор от точки до рамки — из PF_RING_MM; сначала ближние → [[x0, y0], …] (левый нижний угол)
+const PF_RING_MM = [2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35, 38, 41, 44, 47, 50, 53, 56, 59], PF_RING_DEG = 15, PF_RING_PAIRS_MAX = 300;   // трудных точек на лист с поиском по кольцу; дальше — как раньше (лист не должен собираться минутами)
+function pfRing(fx, fy, W, H, km) {
+  const out = [];
+  for (const G of PF_RING_MM) for (let a = 0; a < 360; a += PF_RING_DEG) { const u = Math.cos(a * Math.PI / 180), v = Math.sin(a * Math.PI / 180), d = (G + (Math.abs(u) * W + Math.abs(v) * H) / 2) * km;
+    out.push([fx + u * d - W * km / 2, fy + v * d - H * km / 2]); }
+  return out;
+}
 function pfLeader(f, blk, boxes, km, segs) {
   const near = p => ({ x: Math.max(blk.x0, Math.min(blk.x1, p.x)), y: Math.max(blk.y0, Math.min(blk.y1, p.y)) }), clear = (a, b) => !boxes.some(o => segHitsBox(a, b, o)) && !(segs && segs.length && pfCross(a, b, segs, a === f ? 0.3 * km : 0));   // ни подписей, ни линий плана
   const inBox = (p, o) => p.x >= o.x0 && p.x <= o.x1 && p.y >= o.y0 && p.y <= o.y1, n0 = near(f);
@@ -11490,6 +11498,7 @@ function dxfProjFact(ent, useLayer, pairs, tol, digits, segs, syms) {       // s
   const txt = (x, y, t, bad) => ent(0, 'TEXT', 8, lo, ...col(bad), 10, f3(x), 20, f3(y), 30, 0, 40, f3(PF_TXT_MM * km), 1, t, 7, DXF_STYLE);
   const free = (x0, y0, x1, y1) => { const r = { x0, y0, x1, y1 }; return !dxfBoxes.some(b => !b.sheet && b.x0 < x1 && b.x1 > x0 && b.y0 < y1 && b.y1 > y0) && !(segs || []).some(([a, b]) => segHitsBox(a, b, r)); };
   const sgn = v => (v > 0 ? '+' : v < 0 ? '-' : '') + Math.abs(v);
+  let ringLeft = typeof PF_RING_PAIRS_MAX === 'number' ? PF_RING_PAIRS_MAX : 0;
   for (const r of pairs) {
     const sp = pfOnSheet(r); if (!sp) continue;                         // зона проекта не пересчитывается — на лист не рисуем
     const o = isPfOut(r, tol), { px, py, fx, fy } = sp, c = 1.5 * km;   // план: x — север = Y чертежа
@@ -11500,20 +11509,34 @@ function dxfProjFact(ent, useLayer, pairs, tol, digits, segs, syms) {       // s
     const mm = Math.round(r.dl * 1000), mmT = String(mm), rows = [];
     if (r.dh != null) rows.push([['П', planNum(r.P.h, digits)], false], [['Д', planNum(r.F.h, digits), sgn(Math.round(r.dh * 1000))], o.h]);
     const cellW = t => t.length * cw + 1.5, rowW = cells => cells.reduce((a, t) => a + cellW(t), 0);
-    const W = Math.max(PF_ARROW_MM + 1 + mmT.length * cw, ...rows.map(([cl]) => rowW(cl))), H = PF_ARROW_MM + rows.length * PF_ROW_MM;
-    const cand = [2, 8, 16, 26, 38].flatMap(G => [[G, G], [G, -G - H], [-G - W, G], [-G - W, -G - H], [G, -H / 2], [-G - W, -H / 2], [-W / 2, G], [-W / 2, -G - H]]).map(([dx, dy]) => [fx + dx * km, fy + dy * km]);   // G — мм от точки до блока: сначала рядом, потом дальше (с выноской)
+    let W = Math.max(PF_ARROW_MM + 1 + mmT.length * cw, ...rows.map(([cl]) => rowW(cl))), H = PF_ARROW_MM + rows.length * PF_ROW_MM;
+    const candOf = () => [2, 8, 16, 26, 38].flatMap(G => [[G, G], [G, -G - H], [-G - W, G], [-G - W, -G - H], [G, -H / 2], [-G - W, -H / 2], [-W / 2, G], [-W / 2, -G - H]]).map(([dx, dy]) => [fx + dx * km, fy + dy * km]), cand = candOf();   // G — мм от точки до блока: сначала рядом, потом дальше (с выноской)
     const near = ([x, y]) => ({ x: Math.max(x, Math.min(x + W * km, fx)), y: Math.max(y, Math.min(y + H * km, fy)) });   // ближняя к точке точка блока — туда идёт выноска
     const symR = 1.4 * km, symB = (syms || []).filter(q => Math.hypot(q.x - fx, q.y - fy) > 2 * symR && Math.abs(q.x - fx) < 80 * km && Math.abs(q.y - fy) < 80 * km).map(q => ({ x0: q.x - symR, y0: q.y - symR, x1: q.x + symR, y1: q.y + symR }));   // знаки соседних точек (свой знак и проектный крест рядом — не препятствие)
-    const reachS = (38 + 24) * km + Math.max(W, H) * km, segN = typeof pfCross === 'function' ? (segs || []).filter(([a, b]) => Math.max(a.x, b.x) > fx - reachS && Math.min(a.x, b.x) < fx + reachS && Math.max(a.y, b.y) > fy - reachS && Math.min(a.y, b.y) < fy + reachS) : [];   // линии плана рядом: выноска их не пересекает
+    const reachS = (60 + 24) * km + Math.max(W, H) * km, segN = typeof pfCross === 'function' ? (segs || []).filter(([a, b]) => Math.max(a.x, b.x) > fx - reachS && Math.min(a.x, b.x) < fx + reachS && Math.max(a.y, b.y) > fy - reachS && Math.min(a.y, b.y) < fy + reachS) : [];   // линии плана рядом: выноска их не пересекает
     const hits = c => typeof segHitsBox !== 'function' ? 0 : (segN.length ? pfCross({ x: fx, y: fy }, near(c), segN, 0.3 * km) : 0) + dxfBoxes.filter(b => !b.sheet && !(fx >= b.x0 && fx <= b.x1 && fy >= b.y0 && fy <= b.y1) && segHitsBox({ x: fx, y: fy }, near(c), b)).length + symB.filter(b => segHitsBox({ x: fx, y: fy }, near(c), b)).length;   // сколько подписей пересечёт выноска; рамка подписи самой точки накрывает точку — её не считаем
     const okB = ([x, y]) => free(x, y, x + W * km, y + H * km), freeC = cand.filter(okB);
     let at = cand[0], best = Infinity; for (const c of freeC) { const h = hits(c); if (h < best) { best = h; at = c; if (!h) break; } }   // свободное место с выноской без пересечений; нет такого — где их меньше всего
     let bent = null;                                                    // прямая выноска всё же задевает подпись — пробуем ломаную, сначала у ближних мест
     if (best > 0 && best < Infinity && typeof segHitsBox === 'function') { const reach = (38 + 24) * km + Math.max(W, H) * km, obst = dxfBoxes.filter(b => !b.sheet && !(fx >= b.x0 && fx <= b.x1 && fy >= b.y0 && fy <= b.y1) && b.x1 > fx - reach && b.x0 < fx + reach && b.y1 > fy - reach && b.y0 < fy + reach).concat(symB);   // только подписи и знаки рядом: дальние выноску не заденут
       for (const c of freeC.slice(0, 16)) { const p = pfLeader({ x: fx, y: fy }, { x0: c[0], y0: c[1], x1: c[0] + W * km, y1: c[1] + H * km }, obst, km, segN); if (p) { at = c; bent = p; break; } } }
+    let noLead = '';                                                    // сборка 182: выноска всё ещё что-то пересекает (или места нет) — ищем по кольцу; не нашлось — рамка без выноски, с номером точки
+    if (best > 0 && !bent && ringLeft-- > 0 && typeof pfRing === 'function' && typeof segHitsBox === 'function') {
+      const reach = (60 + 24) * km + Math.max(W, H) * km, obst = dxfBoxes.filter(b => !b.sheet && !(fx >= b.x0 && fx <= b.x1 && fy >= b.y0 && fy <= b.y1) && b.x1 > fx - reach && b.x0 < fx + reach && b.y1 > fy - reach && b.y0 < fy + reach).concat(symB);
+      const reachL = (60 + 2 * Math.max(W, H) + 2 * PF_ROW_MM + 12) * km, inL = (x0, y0, x1, y1) => x1 > fx - reachL && x0 < fx + reachL && y1 > fy - reachL && y0 < fy + reachL;   // всё, чего может коснуться рамка у этой точки (и рамка с номером)
+      const boxL = dxfBoxes.filter(b => !b.sheet && inL(b.x0, b.y0, b.x1, b.y1)), segL = (segs || []).filter(([a, b]) => inL(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)));
+      const okL = ([x, y]) => { const x1 = x + W * km, y1 = y + H * km, q = { x0: x, y0: y, x1, y1 }; return !boxL.some(b => b.x0 < x1 && b.x1 > x && b.y0 < y1 && b.y1 > y) && !segL.some(([a, b]) => segHitsBox(a, b, q)); };   // то же, что okB, но по ближним спискам
+      let found = false;
+      for (const c of pfRing(fx, fy, W, H, km)) { if (!okL(c)) continue;
+        if (!hits(c)) { at = c; found = true; break; }
+        const p = pfLeader({ x: fx, y: fy }, { x0: c[0], y0: c[1], x1: c[0] + W * km, y1: c[1] + H * km }, obst, km, segN); if (p) { at = c; bent = p; found = true; break; } }
+      if (!found && r.no) { const lbl = 'т. ' + r.no, W0 = W, H0 = H; W = Math.max(W, lbl.length * cw + 1.5); H += PF_ROW_MM;   // строка с номером — сверху рамки
+        const c = candOf().concat(pfRing(fx, fy, W, H, km)).find(okL); if (c) { at = c; noLead = lbl; } else { W = W0; H = H0; } }
+    }
     const [bx, by] = at;
     const cx = Math.max(bx, Math.min(bx + W * km, fx)), cy = Math.max(by, Math.min(by + H * km, fy));
-    if (bent) for (let i = 1; i < bent.length; i++) seg(lo, bent[i - 1].x, bent[i - 1].y, bent[i].x, bent[i].y); else seg(lo, fx, fy, cx, cy);   // направляющая к ближней точке блока (ломаная — в обход подписей)
+    if (bent) for (let i = 1; i < bent.length; i++) seg(lo, bent[i - 1].x, bent[i - 1].y, bent[i].x, bent[i].y); else if (!noLead) seg(lo, fx, fy, cx, cy);   // направляющая к ближней точке блока (ломаная — в обход подписей)
+    if (noLead) txt(bx + 0.75 * km, by + (H - PF_ROW_MM + 0.75) * km, noLead);   // выноски нет — рамку с точкой связывает номер
     // верх блока: стрелка в сторону смещения и число мм
     const ay = by + (rows.length * PF_ROW_MM + PF_ARROW_MM / 2) * km, ax = bx + PF_ARROW_MM / 2 * km;
     if (mm > 0) { const th = Math.atan2(fy - py, fx - px), u = Math.cos(th), v = Math.sin(th), L0 = PF_ARROW_MM / 2 * km, hd = 1.2 * km;
