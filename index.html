@@ -2063,7 +2063,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 182;
+const APP_BUILD = 183;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -12284,7 +12284,9 @@ function ozMapDraw(root, size, pad) {
   const mode = ozMapMode(); if (mode === 'off' || !data.lines.some(l => l && (mode === 'all' ? true : ozOwnSet(l)))) return;
   const mpp = metersPerPx(), zones = ozZonesPlane(data.lines, mode, OZ_MAP_MIN_PX * mpp).filter(z => Math.max(z.w.a, z.w.b) / mpp >= OZ_MAP_MIN_PX); if (!zones.length) return;
   const g = el('g', { fill: 'none', stroke: OZ_MAP_COLOR, 'stroke-width': Math.max(1, 0.25 * MM), 'stroke-dasharray': `${2 * MM} ${1.2 * MM}`, opacity: 0.85, 'pointer-events': 'none' }, root);
-  for (const ln of ozMapLines(zones)) { const pts = ln.map(a => map.latLngToContainerPoint(a));
+  const vb = map.getBounds().pad(0.15), vc = [vb.getSouthWest(), vb.getNorthEast(), vb.getNorthWest(), vb.getSouthEast()], vmemo = new Map();
+  const view = zone => { if (!vmemo.has(zone)) { const q = vc.map(ll => planeXY(ll, zone)); vmemo.set(zone, [Math.min(...q.map(p => p.y)), Math.min(...q.map(p => p.x)), Math.max(...q.map(p => p.y)), Math.max(...q.map(p => p.x))]); } return vmemo.get(zone); };   // кадр карты с запасом — в плоскости зоны (x — восток, y — север)
+  for (const ln of ozMapLines(zones, Math.max(OZ_MAP_CUT_STEP_M, 2 * mpp), view)) { const pts = ln.map(a => map.latLngToContainerPoint(a));
     if (Math.max(...pts.map(q => q.x)) < -pad || Math.min(...pts.map(q => q.x)) > size.x + pad || Math.max(...pts.map(q => q.y)) < -pad || Math.min(...pts.map(q => q.y)) > size.y + pad) continue;
     el('path', { d: 'M' + pts.map(q => q.x.toFixed(1) + ' ' + q.y.toFixed(1)).join('L') }, g); }
 }
@@ -12308,12 +12310,44 @@ function ozZonesPlane(lines, mode, minM) {
   return out;
 }
 // границы зон для экрана: [[ [lat, lng], … ], …] — ломаные; у площадки — замкнутый контур
-function ozMapLines(zones) {
+// step — шаг проверки вдоль границы при подрезке, м (на экране — около двух точек экрана)
+const OZ_MAP_CUT_STEP_M = 0.5, OZ_MAP_CUT_MAX = 60000;                   // шаг подрезки по умолчанию; проверок подрезки на один кадр — больше не режем (кадр не должен тормозить)
+function ozClipBox(P, bb) {                                             // куски ломаной P внутри прямоугольника bb [x0, y0, x1, y1]
+  const out = []; let cur = null;
+  for (let i = 1; i < P.length; i++) { const a = P[i - 1], b = P[i], dx = b.x - a.x, dy = b.y - a.y; let t0 = 0, t1 = 1, ok = true;
+    for (const [p, q] of [[-dx, a.x - bb[0]], [dx, bb[2] - a.x], [-dy, a.y - bb[1]], [dy, bb[3] - a.y]]) {
+      if (Math.abs(p) < 1e-12) { if (q < 0) { ok = false; break; } continue; }
+      const r = q / p; if (p < 0) { if (r > t1) { ok = false; break; } if (r > t0) t0 = r; } else { if (r < t0) { ok = false; break; } if (r < t1) t1 = r; } }
+    if (!ok || t1 - t0 < 1e-12) { cur = null; continue; }
+    const e = t1 < 1 ? { x: a.x + dx * t1, y: a.y + dy * t1 } : b;
+    if (cur && t0 === 0) cur.push(e); else { cur = [t0 > 0 ? { x: a.x + dx * t0, y: a.y + dy * t0 } : a, e]; out.push(cur); }
+    if (t1 < 1) cur = null; }
+  return out;
+}
+// view — необязательно: zone → [x0, y0, x1, y1], видимая часть карты в плоскости этой зоны; тогда режется (и возвращается) только видимая часть подрезаемых границ
+function ozMapLines(zones, step, view) {
   const out = [], back = (P, zone) => P.map(q => { const ll = fromSk42(q.y, q.x, zone); return [ll.lat, ll.lng]; });
+  const canCut = typeof ozOutside === 'function', st = step > 0 ? step : typeof OZ_MAP_CUT_STEP_M === 'number' ? OZ_MAP_CUT_STEP_M : 0.5, budget = typeof OZ_MAP_CUT_MAX === 'number' ? OZ_MAP_CUT_MAX : 60000;
+  // чем режем: зоны ниток магистрального трубопровода и площадок (как на листе, dxfOz); режем только в своей шестиградусной зоне — там координаты общие
+  const mains = canCut ? zones.filter(z => z.w && (z.w.main || z.w.site) && (z.ring || z.V)).map(z => z.ring ? { V: z.ring, Vc: [...z.ring, z.ring[0]], r: z.w.a, poly: true, src: z, zone: z.zone } : { V: z.V, r: Math.max(z.w.a, z.w.b), src: z, zone: z.zone }) : [];
+  const plen = P => P.reduce((t, q, i) => i ? t + Math.hypot(q.x - P[i - 1].x, q.y - P[i - 1].y) : 0, 0), jobs = []; let total = 0;
+  const add = (z, off) => {                                             // граница зоны z: что рисовать и чем резать
+    const cutBy = (z.w.part ? mains : z.w.main || z.w.site ? mains.filter(m => m.src !== z) : []).filter(m => m.zone === z.zone); if (!cutBy.length) { jobs.push({ z, runs: [off] }); return; }
+    const bb = typeof view === 'function' && typeof ozClipBox === 'function' ? view(z.zone) : null, runs = bb ? ozClipBox(off, bb) : [off];
+    total += runs.reduce((t, r) => t + Math.ceil(plen(r) / st), 0) * cutBy.length; jobs.push({ z, runs, cutBy });
+  };
   for (const z of zones) { try {
-    if (z.ring) { const r = ozRingOffset(z.ring, z.w.a); if (r.length > 2) out.push(back(r, z.zone)); continue; }
-    for (const d of [z.w.a, -z.w.b]) { const o = ozOffset(z.V, d); if (o.length > 1) out.push(back(o, z.zone)); }
+    if (z.ring) { const r = ozRingOffset(z.ring, z.w.a); if (r.length > 2) add(z, r); continue; }
+    for (const d of [z.w.a, -z.w.b]) { const o = ozOffset(z.V, d); if (o.length > 1) add(z, o); }
   } catch (e) { console.warn('граница охранной зоны', e); } }
+  const cut = total <= budget;                                          // работы на кадр слишком много — не режем ничего: либо весь кадр подрезан, либо весь как раньше
+  for (const j of jobs) for (const run of j.runs) { try {
+    let pieces = [run];
+    if (j.cutBy && cut) { const threads = j.cutBy.filter(m => !m.poly), sites = j.cutBy.filter(m => m.poly);
+      if (threads.length) pieces = ozOutside(run, threads, st);
+      if (sites.length) pieces = pieces.flatMap(p => ozOutside(p, sites, st)); }
+    for (const p of pieces) out.push(back(p, j.z.zone));
+  } catch (e) { console.warn('подрезка охранной зоны', e); } }
   return out;
 }
 // расстояние от точки до ломаной и сторона: left — точка слева по ходу линии (x — восток, y — север)
