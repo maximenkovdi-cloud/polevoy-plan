@@ -2063,7 +2063,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 183;
+const APP_BUILD = 184;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -4109,15 +4109,15 @@ function planeInverse(a, b) {
 // Правило приложения: полевые цифры (сколько идти, промеры, вынос) — на местности (= план / m); цифры плана (длина и площадь
 // объекта, выгрузки) — на плане, как в КРЕДО, AutoCAD и у Росреестра. Высота над морем (~2·10⁻⁵) не учитывается.
 const GK_R = 6371000;
-function gkScale(ll) {
-  const c = crs(), s = sk42(ll.lat, ll.lng);
+function gkScale(ll, zone) {                                             // zone — если плоское расстояние считали в этой зоне (точка может лежать уже в соседней): масштаб берём в ней же
+  const c = crs(), s = c.zoned && zone > 0 ? { zone, y: planeXY(ll, zone).y } : sk42(ll.lat, ll.lng);
   const yc = c.zoned ? s.y - s.zone * 1e6 - 500000 : s.y - ((msk && msk.x0) || 0), k0 = c.zoned ? 1 : (msk && msk.k) || 1;   // у МСК ложное восточное смещение — msk.x0 (это +x_0 в proj)
   const q = yc * yc / (2 * GK_R * GK_R);
   return k0 * (1 + q + q * q / 6);
 }
 const midLL = (a, b) => L.latLng((a.lat + b.lat) / 2, (a.lng + b.lng) / 2);
 // расстояние на местности между a и b: плоское расстояние, делённое на масштаб в середине отрезка
-function groundDist(a, b) { a = L.latLng(a); b = L.latLng(b); return planeInverse(a, b).d / gkScale(midLL(a, b)); }
+function groundDist(a, b) { a = L.latLng(a); b = L.latLng(b); return planeInverse(a, b).d / gkScale(midLL(a, b), zoneOf(a.lng)); }   // сборка 184: масштаб — в зоне точки a, как и само расстояние (отрезок через границу шестиградусных зон)
 // длина и площадь объекта на плане — в зоне первой вершины (как в выгрузке DXF)
 function planePts(latlngs) { const zone = zoneOf(latlngs[0][1]); return latlngs.map(a => planeXY(L.latLng(a), zone)); }
 function planeLength(latlngs, closed) {
@@ -4163,7 +4163,7 @@ function updateToObj() {
   toObjLayer.clearLayers();
   const el = $('fromMe');
   if (!selected || !gps) { if (el) el.innerHTML = 'нет GPS <button class="btn" data-act="gpson" style="min-height:30px;padding:2px 10px;margin-left:6px">включить</button>'; return; }
-  const me = L.latLng(gps.lat, gps.lng), t = objTarget(selected.kind, selected.obj), pl = planeInverse(me, t), d = pl.d / gkScale(midLL(me, t)), az = azimuth(me, t);   // сколько идти — на местности
+  const me = L.latLng(gps.lat, gps.lng), t = objTarget(selected.kind, selected.obj), pl = planeInverse(me, t), d = pl.d / gkScale(midLL(me, t), zoneOf(me.lng)), az = azimuth(me, t);   // сколько идти — на местности
   if (el) el.textContent = distText(d) + ` · ${angPlain(pl.dir, me)}` + (angCfg.kind === 'dir' ? ` · азимут ист. ${degMin(az)}` : '') + (spoof ? ' · GPS под подозрением' : '');
   if (d < 0.05) return;
   // тонкий фиолетовый пунктир и одна стрелка рядом со мной: синий занят GPS и водопроводом, много стрелок — шум (замечание картографа)
@@ -7199,7 +7199,7 @@ function drawStats(end) {
   const zone = zoneOf(V[0].lng), P = [...V, end].map(ll => planeXY(ll, zone)), closed = !!(LINES[mode.type] || {}).closed;
   let len = 0;
   for (let i = 1; i < P.length; i++) len += Math.hypot(P[i].x - P[i - 1].x, P[i].y - P[i - 1].y);
-  const segLen = Math.hypot(P[P.length - 1].x - P[P.length - 2].x, P[P.length - 1].y - P[P.length - 2].y) / gkScale(midLL(V[V.length - 1], end));   // отрезок — на местности
+  const segLen = Math.hypot(P[P.length - 1].x - P[P.length - 2].x, P[P.length - 1].y - P[P.length - 2].y) / gkScale(midLL(V[V.length - 1], end), zone);   // отрезок — на местности
   if (closed && P.length > 2) len += Math.hypot(P[0].x - P[P.length - 1].x, P[0].y - P[P.length - 1].y);   // у контура — периметр
   let area = 0;                                                         // площадь — только у замкнутых (контур строения, участок); у трубы или забора она бессмысленна
   if (closed && P.length >= 3) { const o = P[0]; for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length]; area += (a.y - o.y) * (b.x - o.x) - (b.y - o.y) * (a.x - o.x); } area = Math.abs(area) / 2; }
@@ -7219,7 +7219,7 @@ function updateAim(snap) {
     html = `<span class="nw">Длина <b>${distText(s.len)}</b></span> · <span class="nw">отр. ${distText(s.segLen)}${s.dir != null ? ` ${angText(s.dir, map.getCenter())}` : ''}</span>${s.area > 0.01 ? ` · <span class="nw">S <b>${areaText(s.area)}</b></span>` : ''}`;
   } else if (gps) {
     const me = L.latLng(gps.lat, gps.lng), c = map.getCenter(), r = planeInverse(me, c), old = Date.now() - gps.at > AIM_STALE_MS;
-    r.d /= gkScale(midLL(me, c));                                       // сколько идти — на местности
+    r.d /= gkScale(midLL(me, c), zoneOf(me.lng));                                       // сколько идти — на местности
     html = (spoof ? '⚠ GPS ложный? · ' : '') + `<span class="nw">От меня <b>${distText(r.d)}</b></span>` + (r.d > 0.05 ? ` · <span class="nw">${angText(r.dir, me)}</span>` : '') +
       (old ? ' · GPS устарел' : gps.acc > 3 ? ` · ±${Math.round(gps.acc)} м` : '');
   }
