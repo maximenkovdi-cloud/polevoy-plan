@@ -2075,7 +2075,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 190;
+const APP_BUILD = 191;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -2821,7 +2821,7 @@ function pointLabel(p) {
   if (/^w_/.test(p.type) && hasH(p.h) && wellBottom(p) != null) return [p.name, `${planNum(p.h, 2)}/${planNum(wellBottom(p), 2)}`].filter(Boolean).join(' ');            // отметка высоты — сама отметка, два знака (1:500)
   if (s.defect) { const a = p.attr || {}; return a.fixed ? [p.name || s.defect, 'устр.' + (a.fixedAt ? ' ' + dayMonth(a.fixedAt) : '')].join(' ') : [p.name || s.defect, dayMonth(a.found)].filter(Boolean).join(' ') + (a.urgent ? ', авар.' : ''); }
   if (s.arm) { const a = p.attr || {}; return [s.arm + (p.name ? '-' + p.name : ''), hasH(a.d) ? 'Ø' + a.d : '', a.state || ''].filter(Boolean).join(' '); }
-  if (s.pole) { const a = p.attr || {}; return [p.name, a.tr === true ? 'тр.' : '', typeof a.volt === 'string' ? a.volt : ''].filter(Boolean).join(' '); }
+  if (s.pole) { const a = p.attr || {}; return [p.name, a.tr === true ? 'тр.' : '', typeof a.volt === 'string' ? a.volt : '', ...(typeof poleMarks === 'function' ? poleMarks(a) : [])].filter(Boolean).join(' '); }
   if (s.tree && p.attr) { const c = treeChar(p.attr); return [p.name, ...c.names, c.metric, p.attr.hist ? 'историч.' : ''].filter(Boolean).join(' '); }   // порода и размеры — по требованию заказчика (дендроплан), историч. — п. 523
   return [s.prefix, p.name, s.suffix].filter(Boolean).join(' ');
 }
@@ -4401,6 +4401,8 @@ function poleWires(a) {
   const w = Array.isArray(a && a.wires) ? a.wires : [];
   return w.map(Number).filter(v => Number.isFinite(v) && v >= 0 && v < 360).map(v => Math.round(v) % 360).filter((v, i, arr) => arr.indexOf(v) === i).slice(0, POLE_MAX_WIRES);
 }
+// пометки опоры в подписи: переход в подземный кабель — «каб.», строящаяся линия — «строящ.» (как действующая, с подписью)
+function poleMarks(a) { return [a && a.cab === true ? 'каб.' : '', a && a.bld === true ? 'строящ.' : ''].filter(Boolean); }
 function poleSvg(p) {
   const a = p.attr || {}, u = 24 / SYM_MM, c = 12, f = n => n.toFixed(2), rot = Number(p.rot) || 0;
   const kind = POLE_KINDS.some(k => k[0] === a.kind) ? a.kind : 'lv', mat = POLE_MATS.some(m => m[0] === a.mat) ? a.mat : 'wood';
@@ -4455,7 +4457,7 @@ const azDiff = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360
 // карточка опоры: тип, материал, трансформатор, напряжение и круг направлений — касание круга ставит стрелку (в перчатках — крупно)
 function editPole(p) {
   const a = p.attr || {};
-  let st = { kind: POLE_KINDS.some(k => k[0] === a.kind) ? a.kind : 'lv', mat: POLE_MATS.some(m => m[0] === a.mat) ? a.mat : 'wood', tr: a.tr === true, wires: poleWires(a), stays: poleStays(a), edit: 'wires', sel: -1, volt: typeof a.volt === 'string' ? a.volt : '' };
+  let st = { kind: POLE_KINDS.some(k => k[0] === a.kind) ? a.kind : 'lv', mat: POLE_MATS.some(m => m[0] === a.mat) ? a.mat : 'wood', tr: a.tr === true, wires: poleWires(a), stays: poleStays(a), edit: 'wires', sel: -1, volt: typeof a.volt === 'string' ? a.volt : '', cab: a.cab === true, bld: a.bld === true };
   const near = poleNeighbours(p), fromLines = [...new Set(poleWiresFromLines(p))];
   const seg = (name, list, val) => `<div class="seg" data-seg="${name}" style="flex-wrap:wrap;margin:4px 0 10px">${list.map(([v, t]) => `<button type="button" data-v="${v}" class="${v === val ? 'on' : ''}">${esc(t)}</button>`).join('')}</div>`;
   const R = 120, C = 130;
@@ -4474,6 +4476,8 @@ function editPole(p) {
       <label>Линия</label>${seg('kind', POLE_KINDS, st.kind)}
       <label>Опора</label>${seg('mat', POLE_MATS, st.mat)}
       <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="poleTr"${st.tr ? ' checked' : ''} style="width:26px;height:26px"> Трансформатор на опоре</label>
+      <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="poleCab"${st.cab ? ' checked' : ''} style="width:26px;height:26px"> Переход в подземный кабель — подпись «каб.»</label>
+      <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="poleBld"${st.bld ? ' checked' : ''} style="width:26px;height:26px"> Линия строится — подпись «строящ.»</label>
       <label for="poleVolt">Напряжение, провода (подпись)</label><input id="poleVolt" value="${esc(st.volt)}" placeholder="${st.kind === 'comm' ? '8 пр.' : st.kind === 'hv' ? '10 кВ' : '0,4 кВ'}" autocomplete="off">
       <div class="seg" id="poleEdit" style="margin:10px 0 4px"><button type="button" data-e="wires" class="${st.edit === 'wires' ? 'on' : ''}">Провода (${st.wires.length})</button><button type="button" data-e="stays" class="${st.edit === 'stays' ? 'on' : ''}">Оттяжки, подкосы (${st.stays.length})</button></div>
       <label>${st.edit === 'wires' ? `Провода: коснитесь круга в сторону провода (${st.wires.length} из ${POLE_MAX_WIRES})` : `Оттяжки: коснитесь круга в сторону оттяжки (${st.stays.length} из ${POLE_MAX_STAYS}) — на плане штрих с засечкой`}</label>${dial()}
@@ -4485,6 +4489,7 @@ function editPole(p) {
       <div class="acts"><button class="btn" data-close>Отмена</button><button class="btn primary" id="poleSave">Сохранить</button></div></div>`);
     document.querySelectorAll('#sheetPanel [data-seg] button').forEach(b => b.onclick = () => { keep(); st[b.parentNode.dataset.seg] = b.dataset.v; render(); });
     $('poleTr').onchange = e => { keep(); st.tr = e.target.checked; render(); };
+    $('poleCab').onchange = e => { st.cab = e.target.checked; }; $('poleBld').onchange = e => { st.bld = e.target.checked; };
     $('poleEdit').onclick = e => { const b = e.target.closest('[data-e]'); if (!b) return; keep(); st.edit = b.dataset.e; st.sel = -1; render(); };
     const arr = () => st.edit === 'stays' ? st.stays : st.wires, maxN = () => st.edit === 'stays' ? POLE_MAX_STAYS : POLE_MAX_WIRES;
     $('poleDial').onclick = e => {
@@ -4509,7 +4514,8 @@ function editPole(p) {
       if (st.wires.length < POLE_MAX_WIRES) { st.wires.push(az); st.sel = st.wires.length - 1; } render(); });
     $('poleSave').onclick = () => {
       keep();
-      p.attr = { ...a, kind: st.kind, mat: st.mat, tr: st.tr, wires: poleWires({ wires: st.wires }), stays: poleStays({ stays: st.stays }), volt: st.volt };
+      p.attr = { ...a, kind: st.kind, mat: st.mat, tr: st.tr, wires: poleWires({ wires: st.wires }), stays: poleStays({ stays: st.stays }), volt: st.volt, cab: st.cab, bld: st.bld };
+      if (!p.attr.cab) delete p.attr.cab; if (!p.attr.bld) delete p.attr.bld;
       if (!p.attr.tr) delete p.attr.tr; if (!p.attr.volt) delete p.attr.volt; if (!p.attr.stays.length) delete p.attr.stays;
       closeSheet(); save(); drawPoints(); frame(); showCard('point', p);
     };
