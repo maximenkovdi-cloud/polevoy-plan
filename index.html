@@ -807,6 +807,8 @@ const LINE_GROUPS = [
     { id: 'orchard', name: 'Сад фруктовый', kind: 'veg', style: 'orchard', closed: true, w: 0.2, color: VEG },
     { id: 'berry', name: 'Ягодник', kind: 'veg', style: 'berry', closed: true, w: 0.2, color: VEG },
     { id: 'orchard_berry', name: 'Сад фруктовый с ягодником', kind: 'veg', style: 'orchardBerry', closed: true, w: 0.2, color: VEG },
+    { id: 'vineyard', name: 'Виноградник', kind: 'veg', style: 'vineyard', closed: true, w: 0.2, color: VEG },
+    { id: 'orchard_vine', name: 'Сад фруктовый с виноградником', kind: 'veg', style: 'orchardVine', closed: true, w: 0.2, color: VEG },
     { id: 'grass_wet', name: 'Трава влаголюбивая (осока, пушица)', kind: 'veg', style: 'grassWet', closed: true, w: 0.2, color: VEG },
     { id: 'reeds', name: 'Камыш, тростник (заросли)', kind: 'veg', style: 'reeds', closed: true, w: 0.2, color: VEG },
     { id: 'steppe', name: 'Трава степная (ковыль, типчак)', kind: 'veg', style: 'steppe', closed: true, w: 0.2, color: VEG },
@@ -2088,7 +2090,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 201;
+const APP_BUILD = 202;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -2839,7 +2841,7 @@ function pointLabel(p) {
   return [s.prefix, p.name, s.suffix].filter(Boolean).join(' ');
 }
 // Угодья (зн. 401, 402, 409, 410, 417 и «Огороды»): шаг значков в мм плана — в ряду, между рядами и сдвиг чётного ряда («в шахматном порядке»)
-const VEG_GRID = { meadow: [14, 7, 7], grassHigh: [14, 7, 7], berry: [10, 5, 5], orchard: [5, 5, 0], lawn: [10, 5, 5], grassWet: [14, 7, 7], reeds: [14, 7, 7], orchardBerry: [5, 5, 0], steppe: [14, 7, 7], moss: [14, 7, 7], lichen: [14, 7, 7], nursery: [12, 6, 6] };
+const VEG_GRID = { meadow: [14, 7, 7], grassHigh: [14, 7, 7], berry: [10, 5, 5], orchard: [5, 5, 0], lawn: [10, 5, 5], grassWet: [14, 7, 7], reeds: [14, 7, 7], orchardBerry: [5, 5, 0], steppe: [14, 7, 7], moss: [14, 7, 7], lichen: [14, 7, 7], nursery: [12, 6, 6], vineyard: [8, 5, 4], orchardVine: [5, 5, 0] };
 const VEG_CAPTION = { nursery: '(плод. пит.)' };   // постоянная надпись внутри контура (зн. 414)
 const VEG_WORD = { arable: ['пашня', 'п.'], garden: ['огород', 'ог.'] };   // пашня и огород — словом внутри контура; тесно — сокращением
 function vegGrid(style) { const v = Object.prototype.hasOwnProperty.call(VEG_GRID, style) ? VEG_GRID[style] : null; return v ? { dx: v[0], dy: v[1], shift: v[2] } : null; }
@@ -2849,6 +2851,11 @@ function vegSign(style) {
   if (style === 'grassHigh') return { segs: [[-0.8, -0.8, -0.8, 0.8], [0, -0.8, 0, 0.8], [0.8, -0.8, 0.8, 0.8]], dots: [] };
   if (style === 'orchard') return { segs: [], dots: [[0, 0, 0.75, false]] };
   if (style === 'berry') return { segs: [], dots: [[0, 0, 0.2, true]] };
+  if (style === 'vineyard' || style === 'orchardVine') {   // зн. 411: значок 1,5 × 2,0 мм — изгиб лозы и стойка; ряды через 5 мм (просвет 3,0), в ряду через 8,0 мм
+    const b = [[0.75, -0.45], [0.45, -0.7], [-0.35, -0.7], [-0.75, -0.4], [-0.45, -0.1], [0.45, 0.1], [0.75, 0.4], [0.35, 0.7], [-0.45, 0.7], [-0.75, 0.45]];
+    const vine = { segs: [...b.slice(1).map((p, i) => [b[i][0], b[i][1], p[0], p[1]]), [0, -1, 0, 1]], dots: [] };
+    return style === 'vineyard' ? vine : { segs: [], dots: [[0, 0, 0.75, false]], alt: vine };   // зн. 413: кружок сада и виноград через один
+  }
   if (style === 'steppe') return { segs: [], dots: [[-0.6, 0, 0.15, true], [0, 0, 0.15, true], [0.6, 0, 0.15, true]] };   // зн. 406: три точки в ряд, ширина 1,5 мм
   if (style === 'moss') return { segs: [[0, 0.5, 0, -0.5]], dots: [[-0.5, 0.4, 0.1, true], [0.5, 0.4, 0.1, true]] };   // зн. 407: штрих 1,0 мм и по точке с боков, ширина 1,2 мм
   if (style === 'lichen') return { segs: [[0, 0.6, 0, -0.6], [-0.4, 0.6, -0.5, -0.4], [0.4, 0.6, 0.5, -0.4], [-0.8, 0.6, -1, 0], [0.8, 0.6, 1, 0]], dots: [] };   // зн. 408: веер из пяти штрихов, 2,0 × 1,2 мм
@@ -4009,6 +4016,8 @@ function linePreview(spec, w, h, color) {
           : st === 'orchardBerry' ? `<circle cx="${w / 2 - 5}" cy="${m}" r="2" fill="none" stroke="currentColor"/><circle cx="${w / 2 + 5}" cy="${m}" r="0.9" fill="currentColor"/>`
           : st === 'grassWet' ? `<path d="M${w / 2 - 1} ${m + 3}v-4l-2 -2M${w / 2 + 1} ${m + 3}v-4l2 -2" fill="none" stroke="currentColor"/>`
           : st === 'reeds' ? `<path d="M${w / 2} ${m + 4}v-8M${w / 2 - 1.5} ${m + 4}v-4l-2.5 -2M${w / 2 + 1.5} ${m + 4}v-4l2.5 -2" fill="none" stroke="currentColor"/>`
+          : st === 'vineyard' ? `<path d="M${w / 2 - 5 + 2.25} ${m - 1.35}l-0.9 -0.75h-2.4l-1.2 0.9l0.9 0.9l2.7 0.6l0.9 0.9l-1.2 0.9h-2.4l-0.9 -0.75M${w / 2 - 5} ${m - 3}v6" fill="none" stroke="currentColor"/><path d="M${w / 2 + 5 + 2.25} ${m - 1.35}l-0.9 -0.75h-2.4l-1.2 0.9l0.9 0.9l2.7 0.6l0.9 0.9l-1.2 0.9h-2.4l-0.9 -0.75M${w / 2 + 5} ${m - 3}v6" fill="none" stroke="currentColor"/>`
+          : st === 'orchardVine' ? `<circle cx="${w / 2 - 5}" cy="${m}" r="2" fill="none" stroke="currentColor"/><path d="M${w / 2 + 5 + 2.25} ${m - 1.35}l-0.9 -0.75h-2.4l-1.2 0.9l0.9 0.9l2.7 0.6l0.9 0.9l-1.2 0.9h-2.4l-0.9 -0.75M${w / 2 + 5} ${m - 3}v6" fill="none" stroke="currentColor"/>`
           : st === 'steppe' ? [-3, 0, 3].map(dx => `<circle cx="${w / 2 + dx}" cy="${m}" r="0.8" fill="currentColor"/>`).join('')
           : st === 'moss' ? `<path d="M${w / 2} ${m + 2.5}v-5" stroke="currentColor"/><circle cx="${w / 2 - 2.5}" cy="${m + 2}" r="0.6" fill="currentColor"/><circle cx="${w / 2 + 2.5}" cy="${m + 2}" r="0.6" fill="currentColor"/>`
           : st === 'lichen' ? `<path d="M${w / 2} ${m + 3}v-6M${w / 2 - 2} ${m + 3}l-0.5 -5M${w / 2 + 2} ${m + 3}l0.5 -5M${w / 2 - 4} ${m + 3}l-1 -3M${w / 2 + 4} ${m + 3}l1 -3" fill="none" stroke="currentColor"/>`
@@ -4793,7 +4802,7 @@ function editRelief(line, isNew) {
 }
 function editVeg(line, isNew) {
   const spec = LINES[line.type], a = line.attr || {};
-  if (spec.style === 'border' || spec.style === 'lawn' || spec.style === 'flower' || spec.style === 'steppe' || spec.style === 'moss' || spec.style === 'lichen' || spec.style === 'nursery' || spec.style === 'meadow' || spec.style === 'grassHigh' || spec.style === 'berry' || spec.style === 'grassWet' || spec.style === 'reeds') {   // свойств нет — сразу готово
+  if (spec.style === 'border' || spec.style === 'lawn' || spec.style === 'flower' || spec.style === 'vineyard' || spec.style === 'steppe' || spec.style === 'moss' || spec.style === 'lichen' || spec.style === 'nursery' || spec.style === 'meadow' || spec.style === 'grassHigh' || spec.style === 'berry' || spec.style === 'grassWet' || spec.style === 'reeds') {   // свойств нет — сразу готово
     if (isNew) data.lines.push(line);
     save(); showCard('line', line); return;
   }
@@ -4811,8 +4820,8 @@ function editVeg(line, isNew) {
     if (isNew) data.lines.push(line);
     save(); redrawAll(); showCard('line', line);
   }, isNew ? 'Готово' : 'Сохранить');
-  openForm(spec.name, [{ key: 'caption', label: 'Порода и средняя высота, м', value: a.caption, placeholder: spec.style === 'hedge' ? 'например 2.0 или акация 2.5' : spec.style === 'orchard' || spec.style === 'orchardBerry' ? 'например ябл. 4' : spec.style === 'arable' || spec.style === 'garden' ? 'необязательно' : 'например сирень 2.5',
-    hint: spec.style === 'orchard' || spec.style === 'orchardBerry' ? 'Пишется внутри контура (ГКИНП, зн. 409). Можно оставить пустым.' : spec.style === 'arable' || spec.style === 'garden' ? 'Допишется после слова «' + (spec.style === 'arable' ? 'пашня' : 'огород') + '». Можно оставить пустым.' : 'Пишется на плане (ГКИНП, зн. 395, 397). Можно оставить пустым.' }], v => {
+  openForm(spec.name, [{ key: 'caption', label: 'Порода и средняя высота, м', value: a.caption, placeholder: spec.style === 'hedge' ? 'например 2.0 или акация 2.5' : spec.style === 'orchardVine' || spec.style === 'orchard' || spec.style === 'orchardBerry' ? 'например ябл. 4' : spec.style === 'arable' || spec.style === 'garden' ? 'необязательно' : 'например сирень 2.5',
+    hint: spec.style === 'orchardVine' || spec.style === 'orchard' || spec.style === 'orchardBerry' ? 'Пишется внутри контура (ГКИНП, зн. 409). Можно оставить пустым.' : spec.style === 'arable' || spec.style === 'garden' ? 'Допишется после слова «' + (spec.style === 'arable' ? 'пашня' : 'огород') + '». Можно оставить пустым.' : 'Пишется на плане (ГКИНП, зн. 395, 397). Можно оставить пустым.' }], v => {
     line.attr = { ...a, caption: v.caption || '' };
     if (isNew) data.lines.push(line);
     save(); showCard('line', line);
