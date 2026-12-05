@@ -2075,7 +2075,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 193;
+const APP_BUILD = 194;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -5419,15 +5419,98 @@ function vertexPts() {
   for (const l of data.lines) if (Array.isArray(l.nos)) l.nos.forEach((no, i) => { const ll = l.latlngs[i]; if (ll && no) out.push({ id: l.id + '#' + i, no, lat: ll[0], lng: ll[1], h: l.hs && l.hs[i] ? l.hs[i].h : null, type: l.type, vertexOf: l }); });
   return out;
 }
+/* ───────────── Файл тахеометра Leica GSI (GSI-8 и GSI-16; строка GSI-16 начинается со «*»).
+   Строка — слова через пробел: 2 цифры номера слова, 4 знака сведений (последний — единицы), знак, данные.
+   11 — номер точки; 81, 82, 83 — восток, север, отметка точки; 84, 85, 86 — то же для станции; 41 и 71 — код.
+   Единицы: 0 — метры до мм, 6 — до 0,1 мм, 8 — до 0,01 мм; 1 и 7 — футы. Берём только записанные координаты: углы и расстояния (21, 22, 31) не пересчитываем. ───────────── */
+const GSI_DIV = { '0': 1000, '1': 1000, '6': 10000, '7': 10000, '8': 100000, '.': 1000 }, GSI_FT_M = 0.3048, GSI_MAX_LINES = 200000;
+function gsiLooks(txt) {
+  const L0 = String(txt || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 20);
+  return L0.length > 0 && L0.filter(l => /^\*?\d{2}[\d.]{4}[+-]\S/.test(l)).length >= Math.ceil(L0.length / 2);
+}
+function gsiWord(w) {
+  const m = /^(\d{2})([\d.]{4})([+-])(\S+)$/.exec(w); if (!m) return null;
+  return { wi: m[1], unit: m[2][3], neg: m[3] === '-', data: m[4] };
+}
+// строка → слова по ширине (данные — 8 знаков, в GSI-16 — 16): номер точки с пробелом внутри («AB 1») не рвётся; слово короче положенного — до следующего слова
+function gsiWords(line, len) {
+  const words = []; let p = 0, bad = false;
+  while (p < line.length) {
+    if (/\s/.test(line[p])) { p++; continue; }
+    const m = /^(\d{2})([\d.]{4})([+-])/.exec(line.slice(p, p + 7));
+    if (!m) { bad = true; const q = line.slice(p).search(/\s/); p = q < 0 ? line.length : p + q; continue; }
+    const rest = line.slice(p + 7), sp = rest.search(/\s+\d{2}[\d.]{4}[+-]/), n = sp >= 0 && sp < len ? sp : len;
+    words.push({ wi: m[1], unit: m[2][3], neg: m[3] === '-', data: rest.slice(0, n).trim() }); p += 7 + n;
+  }
+  return { words, bad };
+}
+function gsiNum(w) {                                                    // координата или отметка слова — в метрах; не число или незнакомые единицы — null
+  const div = GSI_DIV[w.unit]; if (!div) return null;
+  const d = w.data; let v;
+  if (/^\d+$/.test(d)) v = Number(d) / div; else if (/^\d*\.\d+$/.test(d)) v = Number(d); else return null;
+  if (w.unit === '1' || w.unit === '7') v *= GSI_FT_M;
+  return isFinite(v) ? (w.neg ? -v : v) : null;
+}
+const gsiText = w => w.data.replace(/^0+(?=.)/, '').trim();              // номер точки и код — без ведущих нулей
+function gsiParse(txt) {
+  const rows = [], st = new Map(), stName = new Map(), stKey = (n0, e0) => 'X ' + n0.toFixed(2) + ' Y ' + e0.toFixed(2); let skipped = 0, noXY = 0, cur = '', nextCode = '';
+  for (const raw of String(txt || '').split(/\r?\n/).slice(0, GSI_MAX_LINES)) {
+    const star = /^\s*\*/.test(raw), line = raw.trim().replace(/^\*/, ''); if (!line) continue;
+    const W = {}; let bad = false;
+    const T = gsiWords(line, star ? 16 : 8); bad = T.bad; for (const w of T.words) if (!(w.wi in W)) W[w.wi] = w;
+    if (!Object.keys(W).length) { skipped++; continue; }
+    if (!W['11']) {                                                      // строка без номера точки: код — к следующей точке; станция — координатами
+      const e0 = W['84'] ? gsiNum(W['84']) : null, n0 = W['85'] ? gsiNum(W['85']) : null;
+      if (W['41']) nextCode = gsiText(W['41']); else if (e0 != null && n0 != null) { cur = stName.get(stKey(n0, e0)) || stKey(n0, e0); nextCode = ''; } else skipped++;
+      continue;
+    }
+    const no = gsiText(W['11']), e = W['81'] ? gsiNum(W['81']) : null, n = W['82'] ? gsiNum(W['82']) : null;
+    const se = W['84'] ? gsiNum(W['84']) : null, sn = W['85'] ? gsiNum(W['85']) : null;
+    if (e == null || n == null) {
+      if (se != null && sn != null) { cur = no; nextCode = ''; stName.set(stKey(sn, se), no); if (!st.has(cur)) st.set(cur, 0); }   // строка станции: её номер — имя станции для точек ниже
+      else if (W['81'] || W['82'] || bad) skipped++; else noXY++;        // только углы и расстояния — координат нет
+      continue;
+    }
+    if (se != null && sn != null) cur = stName.get(stKey(sn, se)) || stKey(sn, se);   // станция записана прямо в строке точки
+    const h = W['83'] ? gsiNum(W['83']) : null, code = W['41'] ? gsiText(W['41']) : W['71'] ? gsiText(W['71']) : nextCode;
+    nextCode = '';
+    st.set(cur, (st.get(cur) || 0) + 1);
+    rows.push({ no: no || String(rows.length + 1), x: n, y: e, h, code: code === '0' ? '' : code, st: cur });
+  }
+  return { rows, skipped, noXY, stations: [...st.entries()].filter(([, k]) => k > 0).map(([name, k]) => ({ st: name, n: k })) };
+}
+// файл GSI → строки для загрузки съёмки; станций несколько — спросить, с каких брать. Возвращает { rows, skipped, note } или null (отказ, пусто)
+function gsiRows(txt) {
+  const P = gsiParse(txt);
+  if (!P.rows.length) { toast(P.noXY ? `В файле GSI только углы и расстояния (строк: ${P.noXY}) — координат точек нет. Выгрузите из прибора файл с координатами (слова 81, 82, 83)` : 'Файл похож на GSI, но точек с координатами в нём не нашёл'); return Promise.resolve(null); }
+  const note = picked => `<br>Файл тахеометра GSI: ${picked.length > 1 || picked[0].st ? 'станций — ' + picked.length + ' (' + picked.map(q => esc(q.st || 'без станции')).slice(0, 8).join(', ') + (picked.length > 8 ? '…' : '') + ')' : 'станции в файле не записаны'}${P.noXY ? '; строк без координат (только углы и расстояния): ' + P.noXY + ' — не загружены' : ''}.`;
+  if (P.stations.length < 2) return Promise.resolve({ rows: P.rows, skipped: P.skipped, note: note(P.stations) });
+  return new Promise(resolve => {
+    showSheet(`<div class="sh-head"><b>Файл тахеометра: с каких станций брать точки</b><button class="x" data-close>×</button></div><div class="form">
+      <div class="hint" style="margin-bottom:6px">Снимите галочки у станций, которые не нужны (например, вчерашние).</div>
+      ${P.stations.map((q, i) => `<label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" data-gsi="${i}" checked style="width:26px;height:26px"> ${esc(q.st || 'без станции')} — ${q.n} ${plural(q.n, 'точка', 'точки', 'точек')}</label>`).join('')}
+      <div class="acts"><button class="btn" data-close>Отмена</button><button class="btn primary" id="gsiGo">Загрузить</button></div></div>`);
+    let done = false; const end = v => { if (done) return; done = true; closeSheet(); resolve(v); };
+    $('sheet').onclick = e => { if (e.target === $('sheet') || e.target.closest('[data-close]')) end(null); };
+    $('gsiGo').onclick = () => {
+      const on = [...document.querySelectorAll('#sheetPanel [data-gsi]')].filter(c => c.checked).map(c => P.stations[+c.dataset.gsi]);
+      if (!on.length) { toast('Отметьте хотя бы одну станцию'); return; }
+      const keep = new Set(on.map(q => q.st));
+      end({ rows: P.rows.filter(r => keep.has(r.st)), skipped: P.skipped, note: note(on) });
+    };
+  });
+}
 function surveyImport() {
   const inp = document.createElement('input');
-  inp.type = 'file'; inp.accept = '.txt,.csv,.xyz,.prn,text/plain,text/csv';
+  inp.type = 'file'; inp.accept = '.txt,.csv,.xyz,.prn,.gsi,text/plain,text/csv,application/octet-stream';
   inp.onchange = async () => {
     const file = inp.files && inp.files[0]; if (!file) return;
     let txt; const buf = await file.arrayBuffer();
     try { txt = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { txt = new TextDecoder('windows-1251').decode(buf); }
-    const { rows, skipped } = parseSoText(txt), placed = rows.map(r => { try { return soPlace(r); } catch (e) { return null; } }).filter(Boolean);
-    if (!placed.length) { toast(`В файле не нашёл точек «№ X Y H код» (${planeName()})`); return; }
+    const gsi = typeof gsiLooks === 'function' && gsiLooks(txt) ? await gsiRows(txt) : undefined;   // файл тахеометра Leica GSI — те же точки, только в своей записи
+    if (gsi === null) return;
+    const { rows, skipped } = gsi || parseSoText(txt), placed = rows.map(r => { try { return soPlace(r); } catch (e) { return null; } }).filter(Boolean);
+    if (!placed.length) { toast(gsi ? `Точки из файла GSI не легли в систему координат «${planeName()}» — проверьте систему в настройках` : `В файле не нашёл точек «№ X Y H код» (${planeName()})`); return; }
     const c = map.getCenter(), far = placed.filter(p => L.latLng(p.lat, p.lng).distanceTo(c) > SO_FAR_KM * 1000).length;
     if (far && !(await ask(`${far} из ${placed.length} точек дальше ${SO_FAR_KM} км отсюда. Похоже, файл в другой системе координат (сейчас ${esc(planeName())}). Загрузить всё равно?`, 'Загрузить'))) return;
     const before = new Set([...data.points.map(p => String(p.no)), ...vertexPts().map(p => String(p.no))]);
@@ -5438,7 +5521,7 @@ function surveyImport() {
     data.points.push(...R.pts); data.lines.push(...R.lines); save(); redrawAll();
     map.fitBounds(L.latLngBounds(placed.map(p => [p.lat, p.lng])).pad(0.2));
     showSheet(`<div class="sh-head"><b>Съёмка загружена</b><button class="x" data-close>×</button></div><div class="form">
-      <div class="meas-verdict ${R.unknown.length || dupNo ? 'mid' : 'ok'}"><div>Строк: <b>${placed.length}</b> → точек-знаков: <b>${R.pts.length}</b>, вершин линий: <b>${R.inLines}</b> в <b>${R.lines.length}</b> ${plural(R.lines.length, 'линии', 'линиях', 'линиях')}${skipped ? `; строк не понял: ${skipped}` : ''}.
+      <div class="meas-verdict ${R.unknown.length || dupNo ? 'mid' : 'ok'}"><div>Строк: <b>${placed.length}</b> → точек-знаков: <b>${R.pts.length}</b>, вершин линий: <b>${R.inLines}</b> в <b>${R.lines.length}</b> ${plural(R.lines.length, 'линии', 'линиях', 'линиях')}${skipped ? `; строк не понял: ${skipped}` : ''}.${gsi && gsi.note ? gsi.note : ''}
         ${R.gaps ? `<br>Разрывов по номерам: ${R.gaps} — там линия начата заново (номеров нет в файле).` : ''}${R.lone ? `<br>Линий из одной точки: ${R.lone} — поставлены простыми точками.` : ''}${dupNo ? `<br><b>Номера совпали с уже снятыми: ${dupNo}</b> — поиск и пересчёт по номеру возьмут первую; переименуйте при необходимости.` : ''}</div></div>
       ${R.unknown.length ? `<div class="hint" style="margin-top:8px;color:#c62828"><b>Неизвестные коды</b> — точки поставлены простыми и в горизонтали не идут (включить — «Точки рельефа»), код в названии:</div>
         <div class="list">${R.unknown.slice(0, 30).map(([k, n]) => `<div class="item"><span><b>${esc(k)}</b> — ${n} ${plural(n, 'точка', 'точки', 'точек')}</span></div>`).join('')}</div>
@@ -10434,7 +10517,7 @@ function exportMenu() {
     { header: 'Загрузить' },
     { id: 'import', icon: '⇧', text: 'Загрузить KML / KMZ с фото / копию плана / выписку ЕГРН (XML, ZIP)' },
     { id: 'transform', icon: '⤧', text: 'Пересчитать план по общим точкам (сдвиг, поворот, невязки)' },
-    { id: 'survimport', icon: '⇧', text: 'Съёмка из файла «№ X Y H код» — знаки и линии по кодам, отчёт о неизвестных кодах' }
+    { id: 'survimport', icon: '⇧', text: 'Съёмка из файла «№ X Y H код» или тахеометра Leica (GSI) — знаки и линии по кодам, отчёт о неизвестных кодах' }
   ], act => { const why = typeof exportEmpty === 'function' ? exportEmpty(act, data.points, data.lines) : ''; if (why) { toast(why); return; } MENU[act](); });
 }
 // настройки: переключатели — лист остаётся открытым, видно, что включилось
