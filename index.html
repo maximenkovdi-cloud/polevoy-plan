@@ -2081,7 +2081,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 197;
+const APP_BUILD = 198;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -2832,7 +2832,7 @@ function pointLabel(p) {
   return [s.prefix, p.name, s.suffix].filter(Boolean).join(' ');
 }
 // Угодья (зн. 401, 402, 409, 410, 417 и «Огороды»): шаг значков в мм плана — в ряду, между рядами и сдвиг чётного ряда («в шахматном порядке»)
-const VEG_GRID = { meadow: [14, 7, 7], grassHigh: [14, 7, 7], berry: [10, 5, 5], orchard: [5, 5, 0] };
+const VEG_GRID = { meadow: [14, 7, 7], grassHigh: [14, 7, 7], berry: [10, 5, 5], orchard: [5, 5, 0], lawn: [10, 5, 5] };
 const VEG_WORD = { arable: ['пашня', 'п.'], garden: ['огород', 'ог.'] };   // пашня и огород — словом внутри контура; тесно — сокращением
 function vegGrid(style) { const v = Object.prototype.hasOwnProperty.call(VEG_GRID, style) ? VEG_GRID[style] : null; return v ? { dx: v[0], dy: v[1], shift: v[2] } : null; }
 // значок угодья, мм плана от его центра: штрихи [x1, y1, x2, y2] и кружки [x, y, радиус, залит]
@@ -4473,9 +4473,11 @@ function poleSvg(p) {
   const tw = 1.5 * u / 2, th = 1.0 * u / 2, body = a.tr === true ? `<rect x="${f(c - tw)}" y="${f(c - th)}" width="${f(2 * tw)}" height="${f(2 * th)}" fill="currentColor"/>` : POINTS['pole_' + mat].svg;
   const edge = (ux, uy) => a.tr === true ? Math.min(tw / Math.max(Math.abs(ux), 1e-9), th / Math.max(Math.abs(uy), 1e-9)) : mat === 'truss' ? 6 / Math.max(Math.abs(ux), Math.abs(uy)) : mat === 'rc' ? 5.8 : 5;   // от края знака опоры
   let s = '';
+  const fences = typeof poleFenceSide === 'function' && typeof data !== 'undefined' && data && Array.isArray(data.lines) && isFinite(p.lat) && isFinite(p.lng) ? data.lines.filter(l => l && LINES[l.type] && LINES[l.type].kind === 'fence') : [];
   for (const az of poleWires(a)) {
-    const t = (az - rot) * Math.PI / 180, ux = Math.sin(t), uy = -Math.cos(t), len = 4.5 * u, r0 = edge(ux, uy), tx = c + ux * len, ty = c + uy * len;
-    s += `<path d="M${f(c + ux * r0)} ${f(c + uy * r0)}L${f(tx)} ${f(ty)}" ${st}/>`;
+    const side = fences.length ? poleFenceSide(p, az, fences) : null, ts = side == null ? 0 : (side - rot) * Math.PI / 180, ox = side == null ? 0 : Math.sin(ts) * POLE_FENCE_SHIFT_MM * u, oy = side == null ? 0 : -Math.cos(ts) * POLE_FENCE_SHIFT_MM * u;
+    const t = (az - rot) * Math.PI / 180, ux = Math.sin(t), uy = -Math.cos(t), len = 4.5 * u, r0 = edge(ux, uy), tx = c + ux * len + ox, ty = c + uy * len + oy;
+    s += `<path d="M${f(c + ux * r0 + ox)} ${f(c + uy * r0 + oy)}L${f(tx)} ${f(ty)}" ${st}/>`;
     if (kind === 'comm') { const k = 0.5 * u; s += `<path d="M${f(tx - uy * k)} ${f(ty + ux * k)}L${f(tx + uy * k)} ${f(ty - ux * k)}" ${st}/>`; continue; }   // засечка поперёк на конце (зн. 137)
     const ang = Math.atan2(uy, ux), hl = 1.0 * u, sp = 0.45;
     for (const back of kind === 'hv' ? [0, 1.0 * u] : [0]) {
@@ -4499,6 +4501,32 @@ function poleSvg(p) {
     const tx = c + ux * L3, ty = c + uy * L3, k = 0.3 * u; s += `<path d="M${f(tx - uy * k)} ${f(ty + ux * k)}L${f(tx + uy * k)} ${f(ty - ux * k)}" ${sw}/>`;
   }
   return s + body;
+}
+// ЛЭП над ограждением вдоль него (п. 179): знак опоры — на своём месте, стрелку смещают в сторону до 0,3 мм, чтобы не закрыть знак ограды.
+// Ограда «вдоль»: проходит не дальше 0,3 м от опоры, идёт от неё в сторону провода хотя бы 1 м и отличается от него по направлению не больше чем на 10°.
+const POLE_FENCE_SHIFT_MM = 0.3, POLE_FENCE_NEAR_M = 0.3, POLE_FENCE_DEG = 10, POLE_FENCE_MIN_M = 1;
+// азимут, в сторону которого сдвинуть стрелку провода az, или null; сторона одна для обоих концов ограды — стрелки туда и обратно уходят вместе
+function poleFenceSide(p, az, lines) {
+  if (!p || !isFinite(p.lat) || !isFinite(p.lng) || !isFinite(az) || !Array.isArray(lines)) return null;
+  const kx = Math.cos(p.lat * Math.PI / 180) * 111320, ky = 110540, t = az * Math.PI / 180, ux = Math.sin(t), uy = Math.cos(t);
+  for (const l of lines) {
+    const sp = l && LINES[l.type];
+    if (!sp || sp.kind !== 'fence' || !Array.isArray(l.latlngs) || l.state === 'project') continue;
+    for (let i = 0; i + 1 < l.latlngs.length; i++) {
+      const A = l.latlngs[i], B = l.latlngs[i + 1];
+      if (!A || !B) continue;
+      const ax = (A[1] - p.lng) * kx, ay = (A[0] - p.lat) * ky, bx = (B[1] - p.lng) * kx, by = (B[0] - p.lat) * ky, dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy);
+      if (!(len >= POLE_FENCE_MIN_M)) continue;
+      if (Math.min(ax, bx) > POLE_FENCE_NEAR_M || Math.max(ax, bx) < -POLE_FENCE_NEAR_M || Math.min(ay, by) > POLE_FENCE_NEAR_M || Math.max(ay, by) < -POLE_FENCE_NEAR_M) continue;   // звено целиком в стороне — дальше не считаем
+      const k =Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (len * len)));
+      if (Math.hypot(ax + k * dx, ay + k * dy) > POLE_FENCE_NEAR_M) continue;
+      const th = ((Math.atan2(dx, dy) * 180 / Math.PI) % 180 + 180) % 180, d = Math.abs((((az - th) % 180) + 180) % 180);
+      if (Math.min(d, 180 - d) > POLE_FENCE_DEG) continue;
+      if (Math.max(ax * ux + ay * uy, bx * ux + by * uy) < POLE_FENCE_MIN_M) continue;
+      return (th + 90) % 360;
+    }
+  }
+  return null;
 }
 const POLE_MAX_STAYS = 4;
 const poleStays = a => poleWires({ wires: a && a.stays }).slice(0, POLE_MAX_STAYS);
