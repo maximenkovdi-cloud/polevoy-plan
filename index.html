@@ -2075,7 +2075,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 194;
+const APP_BUILD = 195;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -4406,6 +4406,14 @@ function poleMarks(a) { return [a && a.cab === true && !(typeof poleCabAz === 'f
 // Переход воздушной линии в подземный кабель (зн. 116, 138; пп. 183, 215): от последней опоры в сторону кабеля — отрезок 3,0 мм
 // с поперечным штрихом 1,0 мм на конце. Направление — заданное в карточке (cabAz); не задано, а провод один — продолжение провода.
 const POLE_CAB_MM = 3.0, POLE_CAB_TICK_MM = 1.0;
+// Консоль опоры длиной от 2 м — «усики» (п. 167, зн. 106–108): короткие штрихи по обе стороны знака в направлении консоли.
+// Размер штриха в «Условных знаках» не подписан: взят по аналогии с соседними знаками — до 2,0 мм от центра (около 1,5 мм от края знака), толщина как у проводов.
+const POLE_ARM_MM = 2.0;
+function poleArmAz(a) {                                                  // направление консоли; не задано — поперёк первого провода, проводов нет — запад-восток
+  if (!a || a.con !== true) return null;
+  const v = a.conAz; if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 360) return Math.round(v) % 360;
+  const w = poleWires(a); return w.length ? (w[0] + 90) % 360 : 90;
+}
 function poleCabAz(a) {
   if (!a || a.cab !== true) return null;
   const v = a.cabAz; if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 360) return Math.round(v) % 360;
@@ -4428,6 +4436,11 @@ function poleSvg(p) {
       s += `<path d="M${f(hx - Math.cos(ang - sp) * hl)} ${f(hy - Math.sin(ang - sp) * hl)}L${f(hx)} ${f(hy)}L${f(hx - Math.cos(ang + sp) * hl)} ${f(hy - Math.sin(ang + sp) * hl)}" ${st}/>`;
     }
   }
+  const armAz = typeof poleArmAz === 'function' ? poleArmAz(a) : null;
+  if (armAz != null) for (const az of [armAz, armAz + 180]) {            // «усики» консоли — по штриху с каждой стороны знака
+    const t = (az - rot) * Math.PI / 180, ux = Math.sin(t), uy = -Math.cos(t), r0 = edge(ux, uy), r1 = Math.max(POLE_ARM_MM * u, r0 + 0.5 * u);
+    s += `<path d="M${f(c + ux * r0)} ${f(c + uy * r0)}L${f(c + ux * r1)} ${f(c + uy * r1)}" ${st}/>`;
+  }
   const cabAz = typeof poleCabAz === 'function' ? poleCabAz(a) : null;
   if (cabAz != null) {                                                  // переход в кабель: отрезок 3,0 мм от опоры и ограничительный штрих 1,0 мм поперёк
     const t = (cabAz - rot) * Math.PI / 180, ux = Math.sin(t), uy = -Math.cos(t), r0 = edge(ux, uy), tx = c + ux * POLE_CAB_MM * u, ty = c + uy * POLE_CAB_MM * u, k = POLE_CAB_TICK_MM * u / 2;
@@ -4442,7 +4455,7 @@ function poleSvg(p) {
 }
 const POLE_MAX_STAYS = 4;
 const poleStays = a => poleWires({ wires: a && a.stays }).slice(0, POLE_MAX_STAYS);
-const poleDirs = a => [...poleWires(a), ...poleStays(a), ...(typeof poleCabAz === 'function' && poleCabAz(a) != null ? [poleCabAz(a)] : [])];             // всё, что торчит из опоры, — подписи туда не ставить
+const poleDirs = a => [...poleWires(a), ...poleStays(a), ...(typeof poleCabAz === 'function' && poleCabAz(a) != null ? [poleCabAz(a)] : []), ...(typeof poleArmAz === 'function' && poleArmAz(a) != null ? [poleArmAz(a), (poleArmAz(a) + 180) % 360] : [])];             // всё, что торчит из опоры, — подписи туда не ставить
 // азимут с точки a на точку b (по часовой от севера), для коротких расстояний
 const llAz = (a, b) => { const dx = (b.lng - a.lng) * Math.cos(a.lat * Math.PI / 180), dy = b.lat - a.lat; return ((Math.atan2(dx, dy) * 180 / Math.PI) + 360) % 360; };
 // направления проводов по линиям ЛЭП и связи, проходящим через опору (вершина в пределах 3 м): на соседние вершины
@@ -4470,30 +4483,31 @@ const azDiff = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360
 // карточка опоры: тип, материал, трансформатор, напряжение и круг направлений — касание круга ставит стрелку (в перчатках — крупно)
 function editPole(p) {
   const a = p.attr || {};
-  let st = { kind: POLE_KINDS.some(k => k[0] === a.kind) ? a.kind : 'lv', mat: POLE_MATS.some(m => m[0] === a.mat) ? a.mat : 'wood', tr: a.tr === true, wires: poleWires(a), stays: poleStays(a), edit: 'wires', sel: -1, volt: typeof a.volt === 'string' ? a.volt : '', cab: a.cab === true, bld: a.bld === true, cabs: typeof a.cabAz === 'number' && Number.isFinite(a.cabAz) && a.cabAz >= 0 && a.cabAz < 360 ? [Math.round(a.cabAz) % 360] : [] };
+  let st = { kind: POLE_KINDS.some(k => k[0] === a.kind) ? a.kind : 'lv', mat: POLE_MATS.some(m => m[0] === a.mat) ? a.mat : 'wood', tr: a.tr === true, wires: poleWires(a), stays: poleStays(a), edit: 'wires', sel: -1, volt: typeof a.volt === 'string' ? a.volt : '', cab: a.cab === true, bld: a.bld === true, cabs: typeof a.cabAz === 'number' && Number.isFinite(a.cabAz) && a.cabAz >= 0 && a.cabAz < 360 ? [Math.round(a.cabAz) % 360] : [], con: a.con === true, cons: typeof a.conAz === 'number' && Number.isFinite(a.conAz) && a.conAz >= 0 && a.conAz < 360 ? [Math.round(a.conAz) % 360] : [] };
   const near = poleNeighbours(p), fromLines = [...new Set(poleWiresFromLines(p))];
   const seg = (name, list, val) => `<div class="seg" data-seg="${name}" style="flex-wrap:wrap;margin:4px 0 10px">${list.map(([v, t]) => `<button type="button" data-v="${v}" class="${v === val ? 'on' : ''}">${esc(t)}</button>`).join('')}</div>`;
   const R = 120, C = 130;
   const dial = () => {
     const ray = (list, dash, mine) => list.map((az, i) => { const t = az * Math.PI / 180, x = C + Math.sin(t) * R * (dash ? 0.7 : 1), y = C - Math.cos(t) * R * (dash ? 0.7 : 1), on = mine && i === st.sel;
       return `<line x1="${C}" y1="${C}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${on ? 'var(--accent, #1976d2)' : 'currentColor'}" stroke-width="${on ? 6 : 4}" stroke-linecap="round"${dash ? ' stroke-dasharray="10 7"' : ''} opacity="${mine ? 1 : 0.45}"/><text x="${(C + Math.sin(t) * (R - 22)).toFixed(1)}" y="${(C - Math.cos(t) * (R - 22) + 5).toFixed(1)}" font-size="14" text-anchor="middle" fill="currentColor" stroke="var(--panel)" stroke-width="3" paint-order="stroke">${az}°</text>`; }).join('');
-    const rays = ray(st.wires, false, st.edit === 'wires') + ray(st.stays, true, st.edit === 'stays') + (st.cab ? ray(st.cabs, true, st.edit === 'cab') : '');
+    const rays = ray(st.wires, false, st.edit === 'wires') + ray(st.stays, true, st.edit === 'stays') + (st.cab ? ray(st.cabs, true, st.edit === 'cab') : '') + (st.con ? ray(st.cons, true, st.edit === 'con') : '');
     const ticks = [0, 90, 180, 270].map((az, i) => { const t = az * Math.PI / 180; return `<text x="${(C + Math.sin(t) * (R + 4)).toFixed(1)}" y="${(C - Math.cos(t) * (R + 4) + 5).toFixed(1)}" font-size="13" text-anchor="middle" fill="var(--muted)">${'СВЮЗ'[i]}</text>`; }).join('');
     return `<svg id="poleDial" viewBox="0 0 ${2 * C} ${2 * C}" style="width:min(78vw,300px);height:auto;display:block;margin:0 auto;touch-action:none;color:var(--ink)">
       <circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="var(--line)" stroke-width="2" stroke-dasharray="4 6"/>${ticks}${rays}
       <g transform="translate(${C - 36} ${C - 36}) scale(3)">${poleSvg({ attr: { kind: st.kind, mat: st.mat, tr: st.tr, wires: [] } })}</g></svg>`;
   };
-  const arr0 = () => st.edit === 'cab' ? st.cabs : st.edit === 'stays' ? st.stays : st.wires;
+  const arr0 = () => st.edit === 'con' ? st.cons : st.edit === 'cab' ? st.cabs : st.edit === 'stays' ? st.stays : st.wires;
   const render = () => {
     showSheet(`<div class="sh-head"><b>Опора ЛЭП / связи</b><button class="x" data-close>×</button></div><div class="form">
       <label>Линия</label>${seg('kind', POLE_KINDS, st.kind)}
       <label>Опора</label>${seg('mat', POLE_MATS, st.mat)}
       <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="poleTr"${st.tr ? ' checked' : ''} style="width:26px;height:26px"> Трансформатор на опоре</label>
       <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="poleCab"${st.cab ? ' checked' : ''} style="width:26px;height:26px"> Переход в подземный кабель — знак: отрезок 3 мм со штрихом в сторону кабеля</label>
+      <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="poleCon"${st.con ? ' checked' : ''} style="width:26px;height:26px"> Консоль от 2 м — «усики» по обе стороны знака</label>
       <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="poleBld"${st.bld ? ' checked' : ''} style="width:26px;height:26px"> Линия строится — подпись «строящ.»</label>
       <label for="poleVolt">Напряжение, провода (подпись)</label><input id="poleVolt" value="${esc(st.volt)}" placeholder="${st.kind === 'comm' ? '8 пр.' : st.kind === 'hv' ? '10 кВ' : '0,4 кВ'}" autocomplete="off">
-      <div class="seg" id="poleEdit" style="margin:10px 0 4px"><button type="button" data-e="wires" class="${st.edit === 'wires' ? 'on' : ''}">Провода (${st.wires.length})</button><button type="button" data-e="stays" class="${st.edit === 'stays' ? 'on' : ''}">Оттяжки, подкосы (${st.stays.length})</button>${st.cab ? `<button type="button" data-e="cab" class="${st.edit === 'cab' ? 'on' : ''}">Кабель (${st.cabs.length})</button>` : ''}</div>
-      <label>${st.edit === 'cab' ? `Кабель: коснитесь круга в ту сторону, куда уходит кабель${st.cabs.length ? '' : st.wires.length === 1 ? ' (не задано — рисую как продолжение провода)' : ' (не задано — знака не будет, только подпись «каб.»)'}` : st.edit === 'wires' ? `Провода: коснитесь круга в сторону провода (${st.wires.length} из ${POLE_MAX_WIRES})` : `Оттяжки: коснитесь круга в сторону оттяжки (${st.stays.length} из ${POLE_MAX_STAYS}) — на плане штрих с засечкой`}</label>${dial()}
+      <div class="seg" id="poleEdit" style="margin:10px 0 4px"><button type="button" data-e="wires" class="${st.edit === 'wires' ? 'on' : ''}">Провода (${st.wires.length})</button><button type="button" data-e="stays" class="${st.edit === 'stays' ? 'on' : ''}">Оттяжки, подкосы (${st.stays.length})</button>${st.cab ? `<button type="button" data-e="cab" class="${st.edit === 'cab' ? 'on' : ''}">Кабель (${st.cabs.length})</button>` : ''}${st.con ? `<button type="button" data-e="con" class="${st.edit === 'con' ? 'on' : ''}">Консоль (${st.cons.length})</button>` : ''}</div>
+      <label>${st.edit === 'con' ? `Консоль: коснитесь круга вдоль консоли${st.cons.length ? '' : st.wires.length ? ' (не задано — рисую поперёк первого провода)' : ' (не задано — рисую с запада на восток)'}` : st.edit === 'cab' ? `Кабель: коснитесь круга в ту сторону, куда уходит кабель${st.cabs.length ? '' : st.wires.length === 1 ? ' (не задано — рисую как продолжение провода)' : ' (не задано — знака не будет, только подпись «каб.»)'}` : st.edit === 'wires' ? `Провода: коснитесь круга в сторону провода (${st.wires.length} из ${POLE_MAX_WIRES})` : `Оттяжки: коснитесь круга в сторону оттяжки (${st.stays.length} из ${POLE_MAX_STAYS}) — на плане штрих с засечкой`}</label>${dial()}
       <div class="row2" style="margin-top:6px"><button type="button" class="btn" id="poleLL"${st.sel < 0 ? ' disabled' : ''}>⟲ −15°</button><button type="button" class="btn" id="poleRR"${st.sel < 0 ? ' disabled' : ''}>⟳ +15°</button></div>
       <div class="row2"><button type="button" class="btn" id="poleL"${st.sel < 0 ? ' disabled' : ''}>⟲ −${POLE_SNAP_DEG}°</button><button type="button" class="btn" id="poleR"${st.sel < 0 ? ' disabled' : ''}>⟳ +${POLE_SNAP_DEG}°</button></div>
       <div class="row2"><button type="button" class="btn" id="poleDel"${st.sel < 0 ? ' disabled' : ''}>Убрать стрелку</button><button type="button" class="btn" id="poleClr"${arr0().length ? '' : ' disabled'}>Убрать все</button></div>
@@ -4503,8 +4517,9 @@ function editPole(p) {
     document.querySelectorAll('#sheetPanel [data-seg] button').forEach(b => b.onclick = () => { keep(); st[b.parentNode.dataset.seg] = b.dataset.v; render(); });
     $('poleTr').onchange = e => { keep(); st.tr = e.target.checked; render(); };
     $('poleCab').onchange = e => { keep(); st.cab = e.target.checked; st.edit = st.cab ? 'cab' : st.edit === 'cab' ? 'wires' : st.edit; st.sel = -1; render(); }; $('poleBld').onchange = e => { st.bld = e.target.checked; };
+    $('poleCon').onchange = e => { keep(); st.con = e.target.checked; st.edit = st.con ? 'con' : st.edit === 'con' ? 'wires' : st.edit; st.sel = -1; render(); };
     $('poleEdit').onclick = e => { const b = e.target.closest('[data-e]'); if (!b) return; keep(); st.edit = b.dataset.e; st.sel = -1; render(); };
-    const arr = () => st.edit === 'cab' ? st.cabs : st.edit === 'stays' ? st.stays : st.wires, maxN = () => st.edit === 'cab' ? 1 : st.edit === 'stays' ? POLE_MAX_STAYS : POLE_MAX_WIRES;
+    const arr = () => st.edit === 'con' ? st.cons : st.edit === 'cab' ? st.cabs : st.edit === 'stays' ? st.stays : st.wires, maxN = () => st.edit === 'cab' || st.edit === 'con' ? 1 : st.edit === 'stays' ? POLE_MAX_STAYS : POLE_MAX_WIRES;
     $('poleDial').onclick = e => {
       keep();
       const r = $('poleDial').getBoundingClientRect(), x = (e.clientX - r.left) / r.width * 2 * C - C, y = (e.clientY - r.top) / r.height * 2 * C - C;
@@ -4513,7 +4528,7 @@ function editPole(p) {
       const A = arr(), k = A.findIndex(w => azDiff(w, az) < POLE_SAME_DEG);
       if (k >= 0) st.sel = st.sel === k ? -1 : k;                        // рядом со стрелкой — выбрать её
       else if (A.length < maxN()) { A.push(az); st.sel = A.length - 1; }
-      else if (st.edit === 'cab') { A[0] = az; st.sel = 0; }               // кабель один — касание переставляет его
+      else if (st.edit === 'cab' || st.edit === 'con') { A[0] = az; st.sel = 0; }               // кабель один — касание переставляет его
       else toast(st.edit === 'stays' ? `Больше ${POLE_MAX_STAYS} оттяжек не рисуем — уберите лишнюю` : `Больше ${POLE_MAX_WIRES} проводов на одной опоре не бывает — уберите лишнюю стрелку`);
       render();
     };
@@ -4521,14 +4536,15 @@ function editPole(p) {
     $('poleL').onclick = () => turn(-POLE_SNAP_DEG); $('poleR').onclick = () => turn(POLE_SNAP_DEG); $('poleLL').onclick = () => turn(-15); $('poleRR').onclick = () => turn(15);
     $('sheet').onclick = e => { if (e.target.closest('[data-close]')) closeSheet(); };   // мимо окна — не закрывать: правки стрелок не теряются
     $('poleDel').onclick = () => { keep(); arr().splice(st.sel, 1); st.sel = -1; render(); };
-    $('poleClr').onclick = () => { keep(); if (st.edit === 'cab') st.cabs = []; else if (st.edit === 'stays') st.stays = []; else st.wires = []; st.sel = -1; render(); };
+    $('poleClr').onclick = () => { keep(); if (st.edit === 'con') st.cons = []; else if (st.edit === 'cab') st.cabs = []; else if (st.edit === 'stays') st.stays = []; else st.wires = []; st.sel = -1; render(); };
     if ($('poleLines')) $('poleLines').onclick = () => { keep(); st.edit = 'wires'; for (const az of fromLines) if (!st.wires.some(w => azDiff(w, az) < POLE_SAME_DEG) && st.wires.length < POLE_MAX_WIRES) st.wires.push(az); st.sel = -1; render(); };
     document.querySelectorAll('#sheetPanel [data-near]').forEach(b => b.onclick = () => { keep(); st.edit = 'wires'; const az = near[+b.dataset.near].az, k = st.wires.findIndex(w => azDiff(w, az) < POLE_SAME_DEG);
       if (k >= 0) { st.sel = k; render(); return; }                       // уже есть — выделить (убрать — кнопкой «Убрать стрелку»)
       if (st.wires.length < POLE_MAX_WIRES) { st.wires.push(az); st.sel = st.wires.length - 1; } render(); });
     $('poleSave').onclick = () => {
       keep();
-      p.attr = { ...a, kind: st.kind, mat: st.mat, tr: st.tr, wires: poleWires({ wires: st.wires }), stays: poleStays({ stays: st.stays }), volt: st.volt, cab: st.cab, bld: st.bld };
+      p.attr = { ...a, kind: st.kind, mat: st.mat, tr: st.tr, wires: poleWires({ wires: st.wires }), stays: poleStays({ stays: st.stays }), volt: st.volt, cab: st.cab, bld: st.bld, con: st.con };
+      if (st.con && st.cons.length) p.attr.conAz = st.cons[0]; else delete p.attr.conAz; if (!p.attr.con) delete p.attr.con;
       if (st.cab && st.cabs.length) p.attr.cabAz = st.cabs[0]; else delete p.attr.cabAz;
       if (!p.attr.cab) delete p.attr.cab; if (!p.attr.bld) delete p.attr.bld;
       if (!p.attr.tr) delete p.attr.tr; if (!p.attr.volt) delete p.attr.volt; if (!p.attr.stays.length) delete p.attr.stays;
@@ -5602,7 +5618,8 @@ function transformSheet() {
     if (Math.abs(dr) > 1e-9) for (const p of data.points) {
       if (p.rot != null && isFinite(+p.rot)) p.rot = +((Number(p.rot) + dr + 360) % 360).toFixed(1);
       if (p.attr && Array.isArray(p.attr.wires)) p.attr = { ...p.attr, wires: p.attr.wires.map(w => isFinite(+w) ? Math.round((Number(w) + dr + 360) % 360) % 360 : w), ...(Array.isArray(p.attr.stays) ? { stays: p.attr.stays.map(w => isFinite(+w) ? Math.round((Number(w) + dr + 360) % 360) % 360 : w) } : {}) };
-      if (p.attr && typeof p.attr.cabAz === 'number' && isFinite(p.attr.cabAz)) p.attr = { ...p.attr, cabAz: Math.round((p.attr.cabAz + dr + 360) % 360) % 360 };   // направление кабеля у опоры — вместе с проводами
+      if (p.attr && typeof p.attr.cabAz === 'number' && isFinite(p.attr.cabAz)) p.attr = { ...p.attr, cabAz: Math.round((p.attr.cabAz + dr + 360) % 360) % 360 };
+      if (p.attr && typeof p.attr.conAz === 'number' && isFinite(p.attr.conAz)) p.attr = { ...p.attr, conAz: Math.round((p.attr.conAz + dr + 360) % 360) % 360 };   // направление кабеля у опоры — вместе с проводами
     }
     tfRows = []; closeSheet(); save(); redrawAll(); toast(`Пересчитано: ${n} точек и ${data.lines.length} линий. Ошиблись — «Вернуть»`);
   };
