@@ -1817,7 +1817,7 @@ const MEAS_MIN_FIXES = 5;
 const M_PER_DEG = 111320;
 let measuring = null;
 function measTol(o) { return (MEAS_KINDS.find(k => k.id === o.kind) || MEAS_KINDS[0]).mm * o.scale / 1000; }   // м на местности
-function cmText(m) { m = Number(m); return m < 1 ? Math.round(m * 100) + ' см' : m.toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' м'; }
+function cmText(m) { m = Number(m); return Math.abs(m) < 0.0995 ? (Math.round(m * 1000) / 10).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' см' : m < 1 ? Math.round(m * 100) + ' см' : m.toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' м'; }
 
 // Среднее и разброс отсчётов. Отсчёты телефона идут подряд и похожи друг на друга, поэтому разброс бывает
 // меньше настоящей ошибки — за оценку берём большее из разброса и точности, которую сообщает приёмник.
@@ -2075,7 +2075,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 189;
+const APP_BUILD = 190;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -3894,6 +3894,8 @@ map.on('zoom', () => { if (drawnAt && !map._animatingZoom) stretchNet(null, map.
 function redrawAll() { drawPoints(); drawHits(); frame(); drawSo(); if (ctOn) ctSoon(); }
 // длина объекта — на плане (как в КРЕДО и AutoCAD); у контура — периметр
 function lineLength(line) { return planeLength(line.latlngs, !!(LINES[line.type] || {}).closed); }
+// длина линии на местности (горизонтальное проложение, без искажения проекции) — как главная строка «Длина» в карточке
+function lineGround(line) { const V = (line && line.latlngs) || [], cl = !!(LINES[line.type] || {}).closed && V.length > 2; let g = 0; for (let i = 1; i < V.length; i++) g += groundDist(V[i - 1], V[i]); if (cl) g += groundDist(V[V.length - 1], V[0]); return g; }
 // «на местности …» мелко рядом, если отличается от длины на плане больше чем на 1 см
 const GROUND_NOTE_M = 0.01;
 function groundNote(planeM, latlngs) { const g = planeM / objScale(latlngs); return Math.abs(planeM - g) >= GROUND_NOTE_M ? ` <span style="color:var(--muted)">(на местности ${mText(g, 2)} м)</span>` : ''; }
@@ -4019,7 +4021,7 @@ function showCard(kind, obj) {
     sub = [s.tag, obj.caption].filter(Boolean).map(esc).join(' ') || 'без подписи';
     const withH = (obj.hs || []).filter(Boolean).length;
     const lenP = lineLength(obj);
-    kv = [...(obj.no ? [['№', 'L' + esc(obj.no)]] : []), ['Длина', isCadKind(obj) ? mText(lenP, 2) + ' м на плоскости (как в межевом плане; длины сторон — тоже)' : (() => { const V = obj.latlngs, cl = !!(LINES[obj.type] || {}).closed && V.length > 2; let g = 0; for (let i = 1; i < V.length; i++) g += groundDist(V[i - 1], V[i]); if (cl) g += groundDist(V[V.length - 1], V[0]); return mText(g, 2) + ' м на местности' + (Math.abs(lenP - g) >= GROUND_NOTE_M ? ` <span style="color:var(--muted)">(на плоскости ${mText(lenP, 2)} м)</span>` : ''); })()], ['Вершин', obj.latlngs.length + (withH ? `, с отметками ${withH}` : ', без отметок')]];
+    kv = [...(obj.no ? [['№', 'L' + esc(obj.no)]] : []), ['Длина', isCadKind(obj) ? mText(lenP, 2) + ' м на плоскости (как в межевом плане; длины сторон — тоже)' : (() => { const g = lineGround(obj); return mText(g, 2) + ' м на местности (горизонтальное проложение)' + (Math.abs(lenP - g) >= GROUND_NOTE_M ? `<br><span style="color:var(--muted)">на плоскости проекции — ${mText(lenP, 2)} м</span>` : ''); })()], ['Вершин', obj.latlngs.length + (withH ? `, с отметками ${withH}` : ', без отметок')]];
     const ci = obj.attr && obj.attr.circle;
     if (Object.prototype.hasOwnProperty.call(BUILT_TXT, obj.built)) kv.push(['Построено', BUILT_TXT[obj.built]]);
     { const e = (obj.attr || {}).egrn; if (e) kv.push(['ЕГРН', [e.kind + (e.cn ? ' ' + e.cn : ''), e.part ? 'контур ' + e.part + ' (внутренний или часть участка)' : '', e.area != null ? 'S ' + mText(e.area, 0) + ' м²' + (e.part ? ' — на весь участок' : '') : '', e.use, e.addr].filter(Boolean).map(esc).join('<br>')]); }   // из выписки Росреестра
@@ -4054,12 +4056,12 @@ function showCard(kind, obj) {
     if (s.kind === 'route' && obj.pk0 != null && obj.pk0 !== '') kv.push(['Пикеты', `от ${esc(obj.pkFmt === 'km' ? pkFormat(Number(obj.pk0) * PICKET_STEP_M, 'km') : 'ПК ' + obj.pk0)}, ${obj.pkDir === -1 ? 'по убыванию' : 'по возрастанию'}`]);
   }
   kv.splice(obj.no ? 1 : 0, 0, ['От меня', '<span id="fromMe"></span>']);   // расстояние и азимут — сразу видно, далеко ли
-  card.innerHTML = `<div class="t">${icon}<div><div class="name">${name}</div><div class="sub">${sub}</div></div><button class="x trash-h" data-act="del" aria-label="Удалить" title="Удалить"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></button><button class="x" data-act="close">×</button></div>
+  card.innerHTML = `<div class="t">${icon}<div><div class="name">${name}</div><div class="sub">${sub}</div></div><button class="x" data-act="close">×</button></div>
     <div class="kv">${kv.map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('')}</div>
     ${obj.photos && obj.photos.length ? `<div class="photos" id="cardPhotos">${obj.photos.map(id => `<button data-photo="${esc(id)}"></button>`).join('')}</div>
       <button class="btn ai-btn${obj.ai ? ' primary' : ''}" data-act="ai">${obj.ai ? '✨ Подсказка готова — посмотреть' : pref('aiQueue', []).some(x => x.id === obj.id) ? '✨ Подсказка ждёт интернета' : '✨ Подсказать знак по фото'}</button>` : ''}
     <details class="sw-wrap"><summary>Цвет: ${esc((COLORS.find(c => c[0] === (obj.color || '')) || COLORS[0])[1])} ▾</summary><div class="swatches">${COLORS.map(([c, t]) => `<button data-color="${c}" title="${t}" class="${(obj.color || '') === c ? 'on' : ''}" style="${c ? 'background:' + c : ''}">${c ? '' : 'ГКИНП'}</button>`).join('')}</div></details>
-    <div class="acts"><button class="btn primary" data-act="stake" style="grid-column:span 2">◎ Вынести в натуру</button>${kind === 'point' ? '<button class="btn primary" data-act="ctrl" style="grid-column:span 2" title="Встать на точку ещё раз и сравнить">✓ Контроль</button>' : '<button class="btn primary" data-act="verts">Вершины</button><button class="btn primary" data-act="reshape" title="Сдвинуть, вписать или удалить вершины">✎ Править</button>'}<button class="btn" data-act="type">Знак…</button><button class="btn" data-act="edit">Изменить</button><button class="btn" data-act="photo">📷 Фото</button><button class="btn" data-act="copy">Коорд.</button><button class="btn" data-act="go" style="grid-column:1/-1">➤ Отправить координаты (куда ехать)</button><button class="btn" data-act="build" style="grid-column:1/-1">${kind === 'line' ? '⚒ Построения и подписи: параллельная, провис, площадь…' : '↻ Повернуть, сдвинуть, выноска X/Y, пикет…'}</button>${kind === 'line' && (LINES[obj.type] || {}).closed && obj.latlngs.length >= 3 ? '<button class="btn" data-act="vol" style="grid-column:1/-1">▲ Объём внутри контура (отвал, котлован)</button>' : ''}${kind === 'line' && obj.latlngs.length >= 2 ? '<button class="btn" data-act="axis" style="grid-column:span 2">⟂ Ось: пикет и смещение</button><button class="btn" data-act="soline" style="grid-column:span 2">+ Точки разбивки</button>' : ''}${kind === 'point' && obj.wait ? '<button class="btn primary" data-act="redo" style="grid-column:1/-1">📡 Доснять по GPS</button>' : ''}${outageFrom(kind, obj) ? '<button class="btn" data-act="outage" style="grid-column:1/-1">⊘ Отключить здесь: какие задвижки закрыть</button>' : ''}</div>`;
+    <div class="acts"><button class="btn primary" data-act="stake" style="grid-column:span 2">◎ Вынести в натуру</button>${kind === 'point' ? '<button class="btn primary" data-act="ctrl" style="grid-column:span 2" title="Встать на точку ещё раз и сравнить">✓ Контроль</button>' : '<button class="btn primary" data-act="verts">Вершины</button><button class="btn primary" data-act="reshape" title="Сдвинуть, вписать или удалить вершины">✎ Править</button>'}<button class="btn" data-act="type">Знак…</button><button class="btn" data-act="edit">Изменить</button><button class="btn" data-act="photo">📷 Фото</button><button class="btn" data-act="copy">Коорд.</button><button class="btn" data-act="go" style="grid-column:1/-1">➤ Отправить координаты (куда ехать)</button><button class="btn" data-act="build" style="grid-column:1/-1">${kind === 'line' ? '⚒ Построения и подписи: параллельная, провис, площадь…' : '↻ Повернуть, сдвинуть, выноска X/Y, пикет…'}</button>${kind === 'line' && (LINES[obj.type] || {}).closed && obj.latlngs.length >= 3 ? '<button class="btn" data-act="vol" style="grid-column:1/-1">▲ Объём внутри контура (отвал, котлован)</button>' : ''}${kind === 'line' && obj.latlngs.length >= 2 ? '<button class="btn" data-act="axis" style="grid-column:span 2">⟂ Ось: пикет и смещение</button><button class="btn" data-act="soline" style="grid-column:span 2">+ Точки разбивки</button>' : ''}${kind === 'point' && obj.wait ? '<button class="btn primary" data-act="redo" style="grid-column:1/-1">📡 Доснять по GPS</button>' : ''}${outageFrom(kind, obj) ? '<button class="btn" data-act="outage" style="grid-column:1/-1">⊘ Отключить здесь: какие задвижки закрыть</button>' : ''}<button class="btn" data-act="del" style="grid-column:1/-1;color:#c62828">🗑 Удалить (вернуть — кнопка ↶ слева)</button></div>`;
   cardShortApply(card);
   card.style.display = 'block';
   fillThumbs(kind, obj);
@@ -4082,6 +4084,7 @@ function showCard(kind, obj) {
     if (act === 'verts') showVertices(obj);
     if (act === 'reshape') startReshape(obj);
     if (act === 'build') buildMenu(kind, obj);
+    if (act === 'stake' && kind === 'line' && obj.latlngs.length > 1 && typeof stakeVertexItems === 'function') { const its = stakeVertexItems(obj); openList(`Вынести вершину линии L${obj.no || ''}`, its, id => { const i = Number(id); if (obj.latlngs[i]) startStake(obj.latlngs[i], 'L' + (obj.no || '') + '.' + (i + 1)); }); return; }
     if (act === 'stake') startStake(kind === 'point' ? [obj.lat, obj.lng] : obj.latlngs[0], kind === 'point' ? (pointLabel(obj) || (POINTS[obj.type] || POINTS.mark).name) : 'L' + (obj.no || '') + '.1');
     if (act === 'photo') addPhoto(kind, obj);
     if (act === 'ctrl') controlPoint(obj);
@@ -4216,7 +4219,7 @@ function showVertices(line) {
   const inp = i => `<td><input data-dep="${i}" inputmode="decimal" value="${hasH(dep[i]) ? dep[i] : ''}" placeholder="—" style="width:64px;min-height:40px;padding:6px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)"></td>`;
   const rows = line.latlngs.map((a, i) => {
     const c = sk42(a[0], a[1]), z = line.hs && line.hs[i];
-    return `<tr><td>${i + 1}</td><td>${f2(c.x)}</td><td>${f2(c.y)}</td><td>${z && hasH(z.h) ? planNum(z.h, 2) : '—'}</td><td class="vsrc">${!z ? '' : !hasH(z.h) && z.hEll != null ? 'ждёт модель геоида' : esc(heightNote(z.h, z.src, z).split(',')[0])}</td>${net ? inp(i) : ''}</tr>`;
+    return `<tr><td>${i + 1}</td><td>${f2(c.x)}</td><td>${f2(c.y)}</td><td>${z && hasH(z.h) ? planNum(z.h, 2) : '—'}</td><td class="vsrc">${!z ? '' : !hasH(z.h) && z.hEll != null ? 'ждёт модель геоида' : esc(heightNote(z.h, z.src, z).split(', ')[0])}</td>${net ? inp(i) : ''}</tr>`;
   }).join('');
   showSheet(`<div class="sh-head"><b>Вершины полилинии</b><button class="x" data-close>×</button></div>
     <div style="overflow-x:auto"><table class="sat-tab" id="vertTab"><tr><th>№</th><th>X</th><th>Y</th><th>H, м</th><th>откуда</th>${net ? '<th>глубина по прибору, м</th>' : ''}</tr>${rows}</table></div>
@@ -4235,7 +4238,7 @@ function showVertices(line) {
 function cardShortApply(card) {
   const acts = card.querySelector('.acts'); if (!acts) return;
   let hidden = 0;
-  for (const b of acts.querySelectorAll('.btn')) { const a = b.dataset.act; if (['go', 'build', 'vol', 'axis', 'soline', 'outage'].includes(a)) { b.classList.add('more-x'); hidden++; } }
+  for (const b of acts.querySelectorAll('.btn')) { const a = b.dataset.act; if (['go', 'build', 'vol', 'axis', 'soline', 'outage', 'del'].includes(a)) { b.classList.add('more-x'); hidden++; } }
   const kv = card.querySelector('.kv'), rows = kv ? kv.children.length / 2 : 0;
   if (!hidden && rows <= 3) return;
   const short = pref('cardShort', true) !== false;
@@ -4800,6 +4803,14 @@ function layoutStake() { $('stake').style.bottom = ($('bar').offsetHeight + 8) +
 function stakeVec(meLL, toLL) {
   const me = sk42(meLL.lat, meLL.lng), t = planeXY(toLL, me.zone), m = gkScale(midLL(meLL, toLL), me.zone), dx = (t.x - me.x) / m, dy = (t.y - me.y) / m;
   return { dx, dy, d: Math.hypot(dx, dy), az: (Math.atan2(t.y - me.y, t.x - me.x) * 180 / Math.PI + 360) % 360 };
+}
+// строки списка «какую вершину вынести»: номер вершины, расстояние от начала (на местности) и отметка, если есть
+function stakeVertexItems(line) {
+  const V = (line && line.latlngs) || [], out = []; let d = 0;
+  for (let i = 0; i < V.length; i++) { if (i) { try { d += groundDist(V[i - 1], V[i]); } catch (e) { d = NaN; } }
+    const z = line.hs && line.hs[i] && hasH(line.hs[i].h) ? Number(line.hs[i].h) : null;
+    out.push({ id: String(i), icon: '◎', text: `L${line.no || ''}.${i + 1}` + (i === 0 ? ' — начало' : isFinite(d) ? ` — ${mText(d, 2)} м от начала` : '') + (z != null ? `, H ${mText(z, 2)}` : '') }); }
+  return out;
 }
 function updateStake() {
   if (!stake) return;
@@ -7030,6 +7041,11 @@ function coarseGuard(go) {                                              // go �
 const HINT_TIMES = 3;
 function hintFew(key, was, msg) { const n = +was || 0; if (n >= HINT_TIMES) return false; setPref(key, n + 1); toast(msg); return true; }
 function hHintMore() { const n = +pref('hHint', 0) || 0; if (n >= 3) return ''; setPref('hHint', n + 1); return '. Отметку дают «По GPS» и «Измерить»; вписать руками — в карточке точки'; }   // новичку — три раза, потом не мешает
+// приписка к «Точка поставлена»: точка по GPS не в FIX (точность хуже RTK_FIX_M). Только предупреждение. acc — точность приёмника, м
+function gpsNotFixNote(src, meas, acc) {
+  const a = Number(acc); if (src !== 'gps' || meas || !isFinite(a) || !(a > RTK_FIX_M)) return '';
+  return `. Не FIX: точность ±${cmText(a)} — для 1:500 нужно до ${cmText(RTK_FIX_M)}, «Проверка перед сдачей» отметит точку`;
+}
 function addAt(ll, meas, src) {
   src = meas ? 'measure' : src || 'tap';
   if (mode.editId && src === 'tap') { toast('В правке: наведите крестик и коснитесь вершины. Новая вершина — кружок на отрезке или «+»'); return; }
@@ -7060,7 +7076,7 @@ function addAt(ll, meas, src) {
     save(); drawPoints();
     if (typeof ozPointWarn === 'function') try { ozPointWarn(pt); } catch (e) { console.warn('точка в охранной зоне', e); }
     if (!snap) toast((pt.type === GENERIC.point ? 'Точка поставлена' : 'Знак поставлен') + (meas ? `, ±${cmText(meas.m)}` : '') +
-      (hz ? (hz.h != null ? `, H ${mText(hz.h, 2)}` : geoidGrid ? ', отметки нет — точка вне модели геоида' : ', отметка — когда загрузится модель геоида') : src === 'tap' || src === 'center' ? ' без отметки' + hHintMore() : ', приёмник не дал высоту'));
+      (hz ? (hz.h != null ? `, H ${mText(hz.h, 2)}` : geoidGrid ? ', отметки нет — точка вне модели геоида' : ', отметка — когда загрузится модель геоида') : src === 'tap' || src === 'center' ? ' без отметки' + hHintMore() : ', приёмник не дал высоту') + (typeof gpsNotFixNote === 'function' && typeof gps !== 'undefined' && gps ? gpsNotFixNote(src, meas, gps.acc) : ''));
     const ps = POINTS[pt.type] || {};
     if (ps.frac || ps.svgFor || ps.arm || ps.defect || /^w_/.test(pt.type)) editPoint(pt);   // у надписи покрытия, отметок и колодца (лотки) — сразу спросить значения
     return pt;
@@ -12174,6 +12190,11 @@ async function exportKmz() {
   const files = [{ name: 'doc.kml', data: new TextEncoder().encode(toKml('files/')) }, ...await photoFiles('files/')];
   download(`plan_${today()}.kmz`, makeZip(files), 'application/vnd.google-earth.kmz');
 }
+// имена файлов архива — с названием объекта в начале (как у отдельных выгрузок); файлы в папках и уже названные — не трогаем
+function zipNamed(files, slug) {
+  const sl = String(slug == null ? '' : slug); if (!sl) return files;
+  return files.map(f => !f || typeof f.name !== 'string' || f.name.includes('/') || f.name.startsWith(sl + '_') ? f : { ...f, name: sl + '_' + f.name });
+}
 async function exportReport() {
   toast('Собираю архив для отчёта…');
   const enc = new TextEncoder();
@@ -12186,7 +12207,7 @@ async function exportReport() {
     ...(data.points.some(p => (POINTS[p.type] || {}).defect) ? [{ name: `defekty_${today()}.csv`, data: enc.encode(toDefectSheet()) }] : []),
     ...(data.points.some(p => p.ctrl && p.ctrl.length) ? [{ name: `kontrol_${today()}.csv`, data: enc.encode(toCtrlSheet()) }] : []),
     ...(data.lines.some(l => isNetLine(l) && (l.tdep || []).some(hasH)) ? [{ name: `trassoiskatel_${today()}.csv`, data: enc.encode(toTracerSheet()) }] : []), ...toShpFiles('shp/'), { name: `plan_${today()}.dxf`, data: toDxf() }, ...(typeof reportExtras === 'function' ? await reportExtras() : []), ...await photoFiles('photos/')];
-  download(`otchet_${today()}.zip`, makeZip(files), 'application/zip');
+  download(`otchet_${today()}.zip`, makeZip(typeof zipNamed === 'function' ? zipNamed(files, typeof fileSlug === 'function' ? fileSlug() : '') : files), 'application/zip');
 }
 
 /* ───────────── Объекты (несколько планов), паспорт объекта, проверка перед сдачей ───────────── */
@@ -13813,6 +13834,8 @@ function checkPlan() {
   add('warn', 'Отметки не привязаны к реперу', gnssH && !hgt.ref && !hgt.dh, 'Ошибка модели геоида — до дециметров. Меню → «Отметки» → привязка');
   const nos = new Map(); P.forEach(p => { if (p.no) nos.set(p.no, [...(nos.get(p.no) || []), p]); });
   add('bad', 'Одинаковые номера точек', [...nos.values()].filter(a => a.length > 1).flat().map(pt));
+  if (typeof sameNames === 'function') { const byName = typeof pref === 'function' && pref('catName', false);   // кадастровые обозначения проверяются ниже, своей строкой
+    add(byName ? 'bad' : 'info', 'Одинаковые имена точек', sameNames(P, p => typeof isCadPt === 'function' && isCadPt(p)).flat().map(pt), byName ? 'В каталоге имя идёт номером точки — КРЕДО возьмёт только первую. Переименуйте: карточка точки → «Изменить»' : 'Если имя — это номер пикета (ПГ-7), повтор — ошибка; если описание («люк») — всё верно'); }
   const wells = P.filter(p => /^w_/.test(p.type));
   add('bad', 'Колодцы без отметки люка', wells.filter(p => !hasH(p.h)).map(pt));
   add('bad', 'Колодцы без лотков', wells.filter(p => !((p.attr || {}).lot || []).some(l => l && hasH(l.h))).map(pt), 'Нажмите колодец → «Изменить» — отметки лотков и направления');
@@ -13971,7 +13994,7 @@ function mskOk(v) {
 // можно ли взять настройку из копии: k — ключ («tk.…»), v — строка из копии, all — все настройки копии
 // белый список настроек, которые можно взять из копии, и вид значения: b — да/нет, n — число, s — короткий текст без разметки, c — цвет, o — набор (объект), a — список
 const PREF_KINDS = {
-  b: ['areaFill', 'codeFold', 'ctOn', 'ctSmooth', 'dxfCatalog', 'dxfCtWhole', 'dxfFrame', 'dxfLegend', 'dxfLineNoH', 'dxfLinkAxis', 'dxfNetIdx', 'dxfOz', 'dxfPf', 'dxfRelLayers', 'dxfRouteSheets', 'dxfSyms', 'glove', 'keepScreen', 'kmPk', 'labelsAll', 'midHint',
+  b: ['areaFill', 'codeFold', 'ctOn', 'ctSmooth', 'catName', 'dxfCatalog', 'dxfCtWhole', 'dxfFrame', 'dxfLegend', 'dxfLineNoH', 'dxfLinkAxis', 'dxfNetIdx', 'dxfOz', 'dxfPf', 'dxfRelLayers', 'dxfRouteSheets', 'dxfSyms', 'glove', 'keepScreen', 'kmPk', 'labelsAll', 'midHint',
     'netColors', 'ortho', 'ozWarn', 'pdfVector', 'rain', 'relSlope', 'ring', 'sagLbl', 'snap', 'sound', 'tfScale', 'tracksShown', 'cardShort', 'voice', 'volKeys', 'welcomed'],
   n: ['antH', 'bandW', 'baseOp', 'ctMaxEdge', 'ctStep', 'ctThick', 'divN', 'hHint', 'hintLn', 'hintPt', 'planScale', 'printLegend', 'profH', 'profV', 'pxmm', 'soStep', 'xyCut'],
   s: ['base', 'ozMap', 'catSort', 'coords', 'crossSize', 'desk', 'divDir', 'lineNos', 'offAct', 'offBase', 'outletNet', 'printOrient', 'printSize', 'theme', 'wgsFmt'],
@@ -14273,7 +14296,8 @@ function toNetsSheet() {
     if (!NET_LINE_KINDS.has(sp.kind) && l.type !== 'sleeve') continue;
     const a = l.attr || {};
     const [from, to] = netEnds(l);
-    rows.push(['L' + (l.no || ''), sp.name, from, to, lineLength(l).toFixed(2), a.mat || a.mark || '', a.d || '', l.count || 1, a.volt || '', hasH(a.depth) ? Number(a.depth).toFixed(2) : '', a.year || '', a.owner || '',
+    rows.push(['L' + (l.no || ''), sp.name, from, to, (typeof lineGround === 'function' ? lineGround(l) : lineLength(l)).toFixed(2),   // на местности — как в карточке линии
+       a.mat || a.mark || '', a.d || '', l.count || 1, a.volt || '', hasH(a.depth) ? Number(a.depth).toFixed(2) : '', a.year || '', a.owner || '',
       STATE_NAME[l.state] || 'действующая', a.sleeve ? 'да' + (a.sleeveD ? ', ' + a.sleeveD : '') : '', a.hKind || '', a.trench ? 'да' + (a.trenchAt ? ', ' + a.trenchAt : '') : '', tracerText(a), netCaption(l)]);
   }
   return sheetJoin(rows);
@@ -14668,7 +14692,8 @@ function lineRing(l) { const sp = LINES[l.type] || {}, V = l.latlngs || [], ring
 function toCatalog(coded) {
   const out = [...passportLines().map(l => '// ' + l), `// №;X;Y;H;${coded ? 'Кодовая строка' : 'Код'};Описание — ${planeName()}`];
   for (const p of (typeof sortPts === 'function' ? sortPts(data.points, pref('catSort', 'as'), (a, b) => sk42(a, b)) : data.points)) { const c = sk42(p.lat, p.lng), H = pointH(p);   // порядок — как выбран в окне каталога
-    out.push([p.no || '', f3(c.x), f3(c.y), H == null ? '' : H.toFixed(3), codeOf(p.type), field([(POINTS[p.type] || POINTS.mark).name, p.name, pointNote(p)].filter(Boolean).join(' '))].join(';')); }
+    const nm = typeof catNameOf === 'function' ? catNameOf(p, typeof pref === 'function' && pref('catName', false)) : '';   // имя вместо номера — по настройке в окне каталога
+    out.push([nm || p.no || '', f3(c.x), f3(c.y), H == null ? '' : H.toFixed(3), codeOf(p.type), field([(POINTS[p.type] || POINTS.mark).name, nm ? (p.no ? '№ ' + p.no : '') : p.name, pointNote(p)].filter(Boolean).join(' '))].join(';')); }
   for (const l of data.lines) { const sp = LINES[l.type] || LINES.plain, RG = typeof lineRing === 'function' ? lineRing(l) : { V: l.latlngs, closed: !!sp.closed }, n = RG.V.length;
     if (sp.kind === 'note') continue;                                  // подписи и эскиз — не точки съёмки
     const cmd = i => !coded || n < 2 ? '' : i === 0 ? ' p' : i === n - 1 ? (RG.closed ? ' o' : ' e') : '';
@@ -14676,6 +14701,13 @@ function toCatalog(coded) {
       out.push([`L${l.no || ''}.${i + 1}`, f3(c.x), f3(c.y), z && hasH(z.h) ? Number(z.h).toFixed(3) : '', codeOf(l.type) + (coded ? '-' + (l.no || 0) : '') + cmd(i),
         i ? '' : field([sp.name, NET_LINE_KINDS.has(sp.kind) ? netCaption(l) : l.caption, coded || !RG.closed ? '' : 'замкнут'].filter(Boolean).join(' '))].join(';')); }); }
   return cp1251(out.join('\r\n') + '\r\n');
+}
+// имя точки для графы «№» каталога: без пробелов и «;» (КРЕДО читает номер одним словом); on — настройка включена. Нет имени — ''
+function catNameOf(p, on) { if (!on || !p) return ''; return String(p.name == null ? '' : p.name).trim().replace(/[\s;,]+/g, '_').slice(0, 40); }
+// точки с одинаковым именем (без учёта регистра и пробелов по краям); skip(p) — кого не считать. → [[p, p…]…]
+function sameNames(P, skip) {
+  const m = new Map(); for (const p of Array.isArray(P) ? P : []) { if (!p || (skip && skip(p))) continue; const k = String(p.name == null ? '' : p.name).trim().replace(/[\s;,]+/g, '_').slice(0, 40).toLowerCase(); if (!k) continue; if (!m.has(k)) m.set(k, []); m.get(k).push(p); }
+  return [...m.values()].filter(a => a.length > 1);
 }
 // порядок точек в каталоге: как сняты, по номеру, по часовой стрелке от севера вокруг центра, от центра наружу (радиально)
 function sortPts(list, mode, xy) {
@@ -14694,15 +14726,17 @@ function catalogMenu() {
     <div class="hint" style="margin:4px 0 10px">Точки и вершины линий: №;X;Y;H;код;описание, ${planeName()}, кодировка Windows-1251.
       В КРЕДО: «Импорт точек по шаблону», разделитель «;», символы комментария «//».</div>
     <label for="catSort">Порядок точек</label><select id="catSort" style="width:100%;min-height:44px;margin-bottom:10px">${CAT_SORTS.map(([v, t]) => `<option value="${v}"${(typeof pref === 'function' ? pref('catSort', 'as') : 'as') === v ? ' selected' : ''}>${t}</option>`).join('')}</select>
+    <label style="display:flex;gap:10px;align-items:center;min-height:44px;margin-bottom:8px"><input type="checkbox" id="catName"${typeof pref === 'function' && pref('catName', false) ? ' checked' : ''} style="width:26px;height:26px;flex:none"> Номером точки писать её имя (ПГ-7), если оно есть; прежний номер — в описание</label>
     <button class="btn primary" id="catCoded" style="width:100%">С кодами линий — КРЕДО соберёт линии сам</button>
     <div class="hint" style="margin:4px 0 10px;color:var(--muted)">У вершин: «код-номер линии» и команда p — начать, e — закончить, o — замкнуть (как в полевом кодировании КРЕДО).</div>
     <button class="btn" id="catPlain" style="width:100%">Простой — точки и вершины, без сборки линий</button>
     <button class="btn" id="catCodes" style="width:100%;margin-top:12px">Коды знаков под ваш классификатор${own ? ` (своих: ${own})` : ''}</button>`);
-  const warn = () => { const seen = new Map(); let empty = 0; for (const p of data.points) { const n = String(p.no == null ? '' : p.no).trim(); if (!n) { empty++; continue; } seen.set(n, (seen.get(n) || 0) + 1); } const dup = [...seen.values()].filter(v => v > 1).length;
+  const warn = () => { const seen = new Map(); let empty = 0; const byName = typeof pref === 'function' && pref('catName', false); for (const p of data.points) { const n = (typeof catNameOf === 'function' && catNameOf(p, byName).toLowerCase()) || String(p.no == null ? '' : p.no).trim(); if (!n) { empty++; continue; } seen.set(n, (seen.get(n) || 0) + 1); } const dup = [...seen.values()].filter(v => v > 1).length;
     if (dup || empty) setTimeout(() => toast(`В каталоге ${dup ? `повторяются номера: ${dup}` : ''}${dup && empty ? ', ' : ''}${empty ? `точек без номера: ${empty}` : ''} — КРЕДО возьмёт первую. «Проверка перед сдачей» покажет какие`), 600); };   // каталог номера не меняет — предупредить
   $('catCoded').onclick = () => { closeSheet(); download(`catalog_kody_${today()}.txt`, new Blob([toCatalog(true)], { type: 'text/plain' }), 'text/plain'); warn(); };
   $('catPlain').onclick = () => { closeSheet(); download(`catalog_${today()}.txt`, new Blob([toCatalog()], { type: 'text/plain' }), 'text/plain'); warn(); };
   $('catCodes').onclick = () => codesMenu();
+  if ($('catName')) $('catName').onchange = () => setPref('catName', $('catName').checked);
   if ($('catSort')) $('catSort').onchange = () => setPref('catSort', $('catSort').value);   // и для «Точек» CSV — тот же порядок
 }
 var usymOn = false;                                                     // таблица своих знаков прочитана (var — без «мёртвой зоны» при ранних вызовах drawPoints)
