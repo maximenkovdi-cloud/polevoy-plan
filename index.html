@@ -802,6 +802,12 @@ const LINE_GROUPS = [
     { id: 'shrub_area', name: 'Кустарник (участок)', kind: 'veg', style: 'shrub', closed: true, w: 0.2, color: VEG },
     { id: 'lawn', name: 'Газон', kind: 'veg', style: 'lawn', closed: true, w: 0.2, color: VEG },
     { id: 'flowerbed', name: 'Клумба, цветник', kind: 'veg', style: 'flower', closed: true, w: 0.2, color: VEG },
+    { id: 'meadow', name: 'Луг, разнотравье', kind: 'veg', style: 'meadow', closed: true, w: 0.2, color: VEG },
+    { id: 'grass_high', name: 'Высокотравье (от 1 м)', kind: 'veg', style: 'grassHigh', closed: true, w: 0.2, color: VEG },
+    { id: 'orchard', name: 'Сад фруктовый', kind: 'veg', style: 'orchard', closed: true, w: 0.2, color: VEG },
+    { id: 'berry', name: 'Ягодник', kind: 'veg', style: 'berry', closed: true, w: 0.2, color: VEG },
+    { id: 'arable', name: 'Пашня', kind: 'veg', style: 'arable', closed: true, w: 0.2, color: VEG },
+    { id: 'garden', name: 'Огород', kind: 'veg', style: 'garden', closed: true, w: 0.2, color: VEG },
     { id: 'hedge_live', name: 'Живая изгородь, полоса кустарника', kind: 'veg', style: 'hedge', w: 0.2, color: VEG }
   ]},
   { id: 'bparts', title: 'Части зданий', items: [
@@ -2075,7 +2081,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 196;
+const APP_BUILD = 197;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -2825,6 +2831,18 @@ function pointLabel(p) {
   if (s.tree && p.attr) { const c = treeChar(p.attr); return [p.name, ...c.names, c.metric, p.attr.hist ? 'историч.' : ''].filter(Boolean).join(' '); }   // порода и размеры — по требованию заказчика (дендроплан), историч. — п. 523
   return [s.prefix, p.name, s.suffix].filter(Boolean).join(' ');
 }
+// Угодья (зн. 401, 402, 409, 410, 417 и «Огороды»): шаг значков в мм плана — в ряду, между рядами и сдвиг чётного ряда («в шахматном порядке»)
+const VEG_GRID = { meadow: [14, 7, 7], grassHigh: [14, 7, 7], berry: [10, 5, 5], orchard: [5, 5, 0] };
+const VEG_WORD = { arable: ['пашня', 'п.'], garden: ['огород', 'ог.'] };   // пашня и огород — словом внутри контура; тесно — сокращением
+function vegGrid(style) { const v = Object.prototype.hasOwnProperty.call(VEG_GRID, style) ? VEG_GRID[style] : null; return v ? { dx: v[0], dy: v[1], shift: v[2] } : null; }
+// значок угодья, мм плана от его центра: штрихи [x1, y1, x2, y2] и кружки [x, y, радиус, залит]
+function vegSign(style) {
+  if (style === 'meadow') return { segs: [[-0.4, -0.6, -0.4, 0.6], [0.4, -0.6, 0.4, 0.6]], dots: [] };
+  if (style === 'grassHigh') return { segs: [[-0.8, -0.8, -0.8, 0.8], [0, -0.8, 0, 0.8], [0.8, -0.8, 0.8, 0.8]], dots: [] };
+  if (style === 'orchard') return { segs: [], dots: [[0, 0, 0.75, false]] };
+  if (style === 'berry') return { segs: [], dots: [[0, 0, 0.2, true]] };
+  return null;
+}
 // Подпорные стенки (зн. 280–281, п. 388). Наклонная: каменная наклонная — всегда; деревянная — по отметке в карточке.
 const WALL_WEDGE_MM = 4.4, WALL_WEDGE_MIN_MM = 1.5, WALL_WEDGE_MAX_MM = 30;
 function wallIncl(spec, a) { return !!(spec && (spec.incl || (spec.style === 'wallWood' && a && a.incl === true))); }
@@ -3559,7 +3577,13 @@ const DRAW = {
     const poly = pts.slice(0, -1);
     if (poly.length < 3) return;
     const xs = poly.map(p => p.x), ys = poly.map(p => p.y), step = (spec.style === 'shrub' ? 9 : spec.style === 'forest' ? 7 : 5) * MM;
-    const mark = (x, y) => spec.style === 'forest' ? [['circle', { cx: x, cy: y, r: 1.0 * MM, fill: 'none', stroke: 'currentColor', 'stroke-width': w }]]   // кружки естественного леса Ø 2 мм (зн. 368)
+    const vg = typeof vegGrid === 'function' ? vegGrid(spec.style) : null, vs = vg ? vegSign(spec.style) : null, word = typeof VEG_WORD === 'object' && Object.prototype.hasOwnProperty.call(VEG_WORD, spec.style) ? VEG_WORD[spec.style] : null;
+    if (word) { const c = typeof areaCentroid === 'function' ? areaCentroid(poly) : poly[0], put = t => placeFree(g, poly, c.x, c.y, 0, t, 2.6 * MM, { inside: true, italic: true });
+      if (!put(a.caption ? word[0] + ' ' + a.caption : word[0]) && !put(word[0])) put(word[1]);   // «пашня», «огород» — словом (зн. 417); не помещается — «п.», «ог.»
+      return; }
+    const mark = (x, y) => vs ? [...vs.segs.map(q => ['path', { d: `M${x + q[0] * MM} ${y + q[1] * MM}L${x + q[2] * MM} ${y + q[3] * MM}`, stroke: 'currentColor', 'stroke-width': w, fill: 'none' }]),
+      ...vs.dots.map(q => ['circle', q[3] ? { cx: x + q[0] * MM, cy: y + q[1] * MM, r: q[2] * MM, fill: 'currentColor' } : { cx: x + q[0] * MM, cy: y + q[1] * MM, r: q[2] * MM, fill: 'none', stroke: 'currentColor', 'stroke-width': w }])]
+      : spec.style === 'forest' ? [['circle', { cx: x, cy: y, r: 1.0 * MM, fill: 'none', stroke: 'currentColor', 'stroke-width': w }]]   // кружки естественного леса Ø 2 мм (зн. 368)
       : spec.style === 'shrub'
       ? [['circle', { cx: x, cy: y, r: 0.45 * MM, fill: 'none', stroke: 'currentColor', 'stroke-width': w }], ...[[0, -1], [-0.9, 0.7], [0.9, 0.7]].map(([dx, dy]) => ['circle', { cx: x + dx * MM, cy: y + dy * MM, r: 0.3 * MM, fill: 'currentColor' }])]
       : [['path', { d: `M${x - 0.5 * MM} ${y - 0.5 * MM}l${MM} ${MM}M${x + 0.5 * MM} ${y - 0.5 * MM}l${-MM} ${MM}M${x} ${y - 0.65 * MM}v${1.3 * MM}`, stroke: 'currentColor', 'stroke-width': w, fill: 'none' }]];
@@ -3569,8 +3593,9 @@ const DRAW = {
       : a.caption ? (() => { const c = poly.reduce((m, p) => ({ x: m.x + p.x / poly.length, y: m.y + p.y / poly.length }), { x: 0, y: 0 });
       return placeFree(g, poly, c.x, c.y, 0, a.caption, 2.6 * MM, { inside: true, italic: true }) ? { x: c.x, y: c.y, w: tw(a.caption, 2.6 * MM, true) / 2 + 2 * MM, h: 2.5 * MM } : null; })() : null;
     let n = 0;
-    for (let y = Math.min(...ys) + step / 2, r = 0; y < Math.max(...ys); y += step * 0.866, r++)
-      for (let x0 = Math.min(...xs) + step / 2 + (r % 2) * step / 2, k = 0; x0 < Math.max(...xs); x0 += step, k++) {
+    const sx = vg ? vg.dx * MM : step, sy = vg ? vg.dy * MM : step * 0.866, sh = vg ? vg.shift * MM : step / 2, s0 = vg ? vg.dy * MM / 2 : step / 2;   // угодья — шаг и шахматный сдвиг по таблице знака
+    for (let y = Math.min(...ys) + s0, r = 0; y < Math.max(...ys); y += sy, r++)
+      for (let x0 = Math.min(...xs) + s0 + (r % 2) * sh, k = 0; x0 < Math.max(...xs); x0 += sx, k++) {
         const x = spec.style === 'forest' ? x0 + jit(r, k) * 1.5 * MM : x0, y1 = y; { const y = spec.style === 'forest' ? y1 + jit(k + 7, r + 3) * 1.5 * MM : y1;
         if (!inPoly(x, y, poly) || n >= (dxfCap ? 6000 : 400)) continue;   // на экране — не больше 400, в DXF — весь контур                    // значки — только внутри контура, не больше 400 на экран
         if (labelBox && Math.abs(x - labelBox.x) < labelBox.w && Math.abs(y - labelBox.y) < labelBox.h) continue;   // не под надписью
@@ -3961,6 +3986,11 @@ function linePreview(spec, w, h, color) {
       : `<rect x="3" y="3" width="${w - 6}" height="${h - 6}" fill="none" stroke="currentColor" stroke-width="1.1" stroke-dasharray="${st === 'flower' ? '4 2' : '1 3'}" stroke-linecap="round"/>` +
         (st === 'forest' ? [-6, 0, 6].map(dx => `<circle cx="${w / 2 + dx}" cy="${m}" r="2.2" fill="none" stroke="currentColor" stroke-width="1"/>`).join('')
           : st === 'shrub' ? `<circle cx="${w / 2}" cy="${m + 1}" r="2" fill="none" stroke="currentColor"/><circle cx="${w / 2}" cy="${m - 4}" r="1.1" fill="currentColor"/><circle cx="${w / 2 - 4}" cy="${m + 4}" r="1.1" fill="currentColor"/><circle cx="${w / 2 + 4}" cy="${m + 4}" r="1.1" fill="currentColor"/>`
+          : st === 'meadow' ? `<path d="M${w / 2 - 1.5} ${m - 3}v6M${w / 2 + 1.5} ${m - 3}v6" stroke="currentColor"/>`
+          : st === 'grassHigh' ? `<path d="M${w / 2 - 3} ${m - 4}v8M${w / 2} ${m - 4}v8M${w / 2 + 3} ${m - 4}v8" stroke="currentColor"/>`
+          : st === 'orchard' ? [-7, 0, 7].map(dx => `<circle cx="${w / 2 + dx}" cy="${m}" r="2" fill="none" stroke="currentColor"/>`).join('')
+          : st === 'berry' ? [-6, 0, 6].map(dx => `<circle cx="${w / 2 + dx}" cy="${m + (dx ? 2 : -2)}" r="0.9" fill="currentColor"/>`).join('')
+          : st === 'arable' || st === 'garden' ? `<text x="${w / 2}" y="${m + 3}" text-anchor="middle" font-size="9" font-style="italic" fill="currentColor" stroke="none">${st === 'arable' ? 'п.' : 'ог.'}</text>`
           : `<path d="M${w / 2 - 3} ${m - 3}l6 6M${w / 2 + 3} ${m - 3}l-6 6M${w / 2} ${m - 4}v8" stroke="currentColor"/>`);
   }
   else if (spec.kind === 'road') {
@@ -4656,7 +4686,7 @@ function editRelief(line, isNew) {
 }
 function editVeg(line, isNew) {
   const spec = LINES[line.type], a = line.attr || {};
-  if (spec.style === 'border' || spec.style === 'lawn' || spec.style === 'flower') {   // свойств нет — сразу готово
+  if (spec.style === 'border' || spec.style === 'lawn' || spec.style === 'flower' || spec.style === 'meadow' || spec.style === 'grassHigh' || spec.style === 'berry') {   // свойств нет — сразу готово
     if (isNew) data.lines.push(line);
     save(); showCard('line', line); return;
   }
@@ -4674,8 +4704,8 @@ function editVeg(line, isNew) {
     if (isNew) data.lines.push(line);
     save(); redrawAll(); showCard('line', line);
   }, isNew ? 'Готово' : 'Сохранить');
-  openForm(spec.name, [{ key: 'caption', label: 'Порода и средняя высота, м', value: a.caption, placeholder: spec.style === 'hedge' ? 'например 2.0 или акация 2.5' : 'например сирень 2.5',
-    hint: 'Пишется на плане (ГКИНП, зн. 395, 397). Можно оставить пустым.' }], v => {
+  openForm(spec.name, [{ key: 'caption', label: 'Порода и средняя высота, м', value: a.caption, placeholder: spec.style === 'hedge' ? 'например 2.0 или акация 2.5' : spec.style === 'orchard' ? 'например ябл. 4' : spec.style === 'arable' || spec.style === 'garden' ? 'необязательно' : 'например сирень 2.5',
+    hint: spec.style === 'orchard' ? 'Пишется внутри контура (ГКИНП, зн. 409). Можно оставить пустым.' : spec.style === 'arable' || spec.style === 'garden' ? 'Допишется после слова «' + (spec.style === 'arable' ? 'пашня' : 'огород') + '». Можно оставить пустым.' : 'Пишется на плане (ГКИНП, зн. 395, 397). Можно оставить пустым.' }], v => {
     line.attr = { ...a, caption: v.caption || '' };
     if (isNew) data.lines.push(line);
     save(); showCard('line', line);
@@ -6027,7 +6057,7 @@ function coverOf(line) { const c = line && line.attr && line.attr.cover; return 
 const FILL_VEG = '#9fd47f', FILL_HOUSE = '#e9c98f', FILL_COVER = { А: '#9a9a9a', Бм: '#9a9a9a', Ц: '#c4c4c4', Б: '#c9b08a', Бр: '#c9b08a' }, FILL_OTHER = '#d6cfb8';
 function areaFill(spec, line) {
   if (!spec || !spec.closed || line.state === 'project') return null;
-  if (spec.kind === 'veg') return FILL_VEG;
+  if (spec.kind === 'veg') return spec.style === 'arable' || spec.style === 'garden' ? FILL_OTHER : FILL_VEG;
   if (spec.kind === 'building') return FILL_HOUSE;
   if (spec.area) return FILL_COVER[coverOf(line)] || FILL_OTHER;
   return null;
