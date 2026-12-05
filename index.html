@@ -555,7 +555,7 @@ const POINT_GROUPS = [
     { id: 'pole_truss', name: 'Опора металлическая фермовая', svg: '<rect x="6" y="6" width="12" height="12" fill="#fff" stroke="currentColor" stroke-width="1.6"/>' + Ln(6, 6, 18, 18) + Ln(18, 6, 6, 18) },
     { id: 'pole_rc', name: 'Столб железобетонный', svg: '<circle cx="12" cy="12" r="5" fill="#fff" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/>' },
     { id: 'lamp', name: 'Фонарь на столбе', svg: '<circle cx="12" cy="19" r="3" fill="#fff" stroke="currentColor" stroke-width="1.5"/>' + Ln(12, 16, 12, 6) + Ln(8, 6, 16, 6) + '<path d="M8 6v3.5M16 6v3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>' },
-    { id: 'pole_line', name: 'Опора ЛЭП / связи с проводами (настраиваемая)', pole: true, svg: '<path d="M7.5 12H2.5M2.5 12l2.6-1.6M2.5 12l2.6 1.6M16.5 12h5M21.5 12l-2.6-1.6M21.5 12l-2.6 1.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="12" cy="12" r="4.2" fill="#fff" stroke="currentColor" stroke-width="1.6"/>', svgFor: p => poleSvg(p) }
+    { id: 'pole_line', name: 'Опора ЛЭП / связи с проводами (настраиваемая)', pole: true, svg: '<path d="M7.5 12H2.5M2.5 12l2.6-1.6M2.5 12l2.6 1.6M16.5 12h5M21.5 12l-2.6-1.6M21.5 12l-2.6 1.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="12" cy="12" r="4.2" fill="#fff" stroke="currentColor" stroke-width="1.6"/>', svgFor: (p, foot) => poleSvg(p, foot) }
   ]},
   { id: 'power', title: 'Электро', items: [
     { id: 'tr_pole', name: 'Трансформатор на столбе', svg: '<rect x="5.3" y="7.55" width="13.4" height="8.9" fill="currentColor"/>', suffix: 'тр.' },   // зн. 113, п. 173: залитый прямоугольник 1,5 × 1,0 мм (знак 24 = 2,7 мм)
@@ -2081,7 +2081,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 198;
+const APP_BUILD = 199;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -2860,8 +2860,8 @@ function wallLabel(a) {
   return a && String(a.hgt == null ? '' : a.hgt).trim() !== '' && isFinite(h) && h > 0 ? planNum(h, 1) : '';
 }
 // рисунок знака: у надписи покрытия — своя буква, у крылец — поворот стеной к зданию
-function pointSvg(p) {
-  const s = POINTS[p.type] || POINTS.mark, svg = s.svgFor ? s.svgFor(p) : s.svg;
+function pointSvg(p, foot) {
+  const s = POINTS[p.type] || POINTS.mark, svg = s.svgFor ? s.svgFor(p, foot) : s.svg;
   return p.rot ? `<g transform="rotate(${Number(p.rot).toFixed(1)} 12 12)">${svg}</g>` : svg;
 }
 // дробь отметок у бортового камня: на камне / рядом с камнем (п. 268)
@@ -2957,7 +2957,7 @@ function drawPoints() {
     if (SYM_PX < PLAN_HIDE_PX && !(selected && selected.obj === p)) continue;   // на мелком масштабе знак меньше точки — не виден, как на бумаге
     const s = POINTS[p.type] || POINTS.mark, lbl = LBL_PX < LBL_HIDE_PX ? '' : pointLabel(p), sel = selected && selected.obj === p, pk = LBL_PX < LBL_HIDE_PX || !(p.attr || {}).pk || s.frac ? '' : ((pointPk(p) || {}).text || '');   // пикет-смещение — второй строкой
     const icon = new (typeof FastIcon !== 'undefined' ? FastIcon : L.DivIcon)({ className: 'sym' + (sel ? ' sel' : '') + (p.wait ? ' wait' : ''), iconSize: [TAP_PX, TAP_PX], iconAnchor: [TAP_PX / 2, TAP_PX / 2],
-      html: symbolSvg(pointSvg(p), SYM_PX, objColor(p, 'point'), true), lblHtml: (lbl || pk ? `<span class="lbl${s.frac ? ' frac' : pk ? ' two' : ''}"${s.defect || s.cadNew ? ` style="color:${objColor(p, 'point')}"` : ''}>${s.frac ? fracHtml(p) : pk ? [lbl, pk].filter(Boolean).map(t => `<i>${esc(t)}</i>`).join('') : esc(lbl)}</span>` : '') });   // знак — копия готового образца (разбор SVG на 3000 точках — секунда), подпись — своя
+      html: symbolSvg(pointSvg(p, true), SYM_PX, objColor(p, 'point'), true), lblHtml: (lbl || pk ? `<span class="lbl${s.frac ? ' frac' : pk ? ' two' : ''}"${s.defect || s.cadNew ? ` style="color:${objColor(p, 'point')}"` : ''}>${s.frac ? fracHtml(p) : pk ? [lbl, pk].filter(Boolean).map(t => `<i>${esc(t)}</i>`).join('') : esc(lbl)}</span>` : '') });   // знак — копия готового образца (разбор SVG на 3000 точках — секунда), подпись — своя
     const marker = L.marker([p.lat, p.lng], { icon }).on('click', e => { L.DomEvent.stop(e); if (mode && pickTool) { pickTap(L.latLng(p.lat, p.lng)); return; } if (mode) addAt(snapOn ? L.latLng(p.lat, p.lng) : e.latlng, null, 'tap'); else showCard('point', p); }).addTo(pointLayer);   // в рисовании касание точки — вершина ровно в ней
     pointMarkers.push({ p, marker, lbl, pk });
   }
@@ -3045,7 +3045,9 @@ function frame(mayReuse) {                                            // mayReus
   occReset();
   for (const { p } of pointMarkers) { const c = map.latLngToContainerPoint([p.lat, p.lng]); reserve({ x: c.x - SYM_R, y: c.y - SYM_R, w: 2 * SYM_R, h: 2 * SYM_R }, p.id);
     if (typeof tallInk === 'function') for (const b of tallInk(p, c, SYM_R)) reserve(b, p.id);   // стойка и флажок высокого знака — заняты
-    if ((POINTS[p.type] || {}).pole) { const L5 = 4.6 * MM, b = Math.max(3, MM); for (const az of poleDirs(p.attr)) { const t = (az * Math.PI) / 180; for (let k = 0; k <= 8; k++) { const d = SYM_R + (L5 - SYM_R) * k / 8; reserve({ x: c.x + Math.sin(t) * d - b / 2, y: c.y - Math.cos(t) * d - b / 2, w: b, h: b }, p.id); } } } }   // стрелки проводов — заняты
+    if ((POINTS[p.type] || {}).pole) { const foot = typeof poleFootMm === 'function' ? poleFootMm(p, poleMmPerM(p)) : [], b = Math.max(3, MM);
+      foot.forEach((q, i) => { const r = foot[(i + 1) % foot.length], n = Math.max(1, Math.ceil(Math.hypot(r[0] - q[0], r[1] - q[1]) * MM / b)); for (let k = 0; k <= n; k++) reserve({ x: c.x + (q[0] + (r[0] - q[0]) * k / n) * MM - b / 2, y: c.y - (q[1] + (r[1] - q[1]) * k / n) * MM - b / 2, w: b, h: b }, p.id); });   // стойки и контур между ними — заняты
+      for (const az of poleDirs(p.attr)) { const L5 = (typeof poleReachMm === 'function' ? poleReachMm(foot, az) : 4.6) * MM, t = (az * Math.PI) / 180; for (let k = 0; k <= 8; k++) { const d = SYM_R + (L5 - SYM_R) * k / 8; reserve({ x: c.x + Math.sin(t) * d - b / 2, y: c.y - Math.cos(t) * d - b / 2, w: b, h: b }, p.id); } } } }   // стрелки проводов — заняты
   for (const line of data.lines) {                                    // сама линия — препятствие для чужих надписей
     const pts = screenPts(line);
     for (let i = 1; i < pts.length; i++) {
@@ -4466,17 +4468,20 @@ function poleCabAz(a) {
   const v = a.cabAz; if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 360) return Math.round(v) % 360;
   const w = poleWires(a); return w.length === 1 ? (w[0] + 180) % 360 : null;
 }
-function poleSvg(p) {
+function poleSvg(p, foot) {
   const a = p.attr || {}, u = 24 / SYM_MM, c = 12, f = n => n.toFixed(2), rot = Number(p.rot) || 0;
+  const LG = foot && typeof poleLegs === 'function' ? poleLegs(a) : null, lk = LG ? (typeof foot === 'number' ? (isFinite(foot) && foot > 0 ? foot : 0) : poleMmPerM(p)) : 0, legOn = !!(LG && lk > 0 && LG.w * lk >= POLE_LEG_MIN_MM);
+  const lt = legOn ? (poleLegAz(a) - rot) * Math.PI / 180 : 0, legXY = legOn ? poleLegPts(LG).map(q => [(Math.sin(lt) * q[0] + Math.sin(lt - Math.PI / 2) * q[1]) * lk * u, (-Math.cos(lt) * q[0] - Math.cos(lt - Math.PI / 2) * q[1]) * lk * u]) : [];
+  const legExt = (ux, uy) => legXY.reduce((m, q) => Math.max(m, q[0] * ux + q[1] * uy), 0);   // докуда контур стоек тянется от центра в эту сторону
   const kind = POLE_KINDS.some(k => k[0] === a.kind) ? a.kind : 'lv', mat = POLE_MATS.some(m => m[0] === a.mat) ? a.mat : 'wood';
   const st = `fill="none" stroke="currentColor" stroke-width="${f((kind === 'comm' ? 0.15 : 0.2) * u)}" stroke-linecap="round" stroke-linejoin="round"`;
   const tw = 1.5 * u / 2, th = 1.0 * u / 2, body = a.tr === true ? `<rect x="${f(c - tw)}" y="${f(c - th)}" width="${f(2 * tw)}" height="${f(2 * th)}" fill="currentColor"/>` : POINTS['pole_' + mat].svg;
-  const edge = (ux, uy) => a.tr === true ? Math.min(tw / Math.max(Math.abs(ux), 1e-9), th / Math.max(Math.abs(uy), 1e-9)) : mat === 'truss' ? 6 / Math.max(Math.abs(ux), Math.abs(uy)) : mat === 'rc' ? 5.8 : 5;   // от края знака опоры
+  const edge = (ux, uy) => legOn ? legExt(ux, uy) + POLE_LEG_MM * u / 2 : a.tr === true ? Math.min(tw / Math.max(Math.abs(ux), 1e-9), th / Math.max(Math.abs(uy), 1e-9)) : mat === 'truss' ? 6 / Math.max(Math.abs(ux), Math.abs(uy)) : mat === 'rc' ? 5.8 : 5;   // от края знака опоры
   let s = '';
   const fences = typeof poleFenceSide === 'function' && typeof data !== 'undefined' && data && Array.isArray(data.lines) && isFinite(p.lat) && isFinite(p.lng) ? data.lines.filter(l => l && LINES[l.type] && LINES[l.type].kind === 'fence') : [];
   for (const az of poleWires(a)) {
     const side = fences.length ? poleFenceSide(p, az, fences) : null, ts = side == null ? 0 : (side - rot) * Math.PI / 180, ox = side == null ? 0 : Math.sin(ts) * POLE_FENCE_SHIFT_MM * u, oy = side == null ? 0 : -Math.cos(ts) * POLE_FENCE_SHIFT_MM * u;
-    const t = (az - rot) * Math.PI / 180, ux = Math.sin(t), uy = -Math.cos(t), len = 4.5 * u, r0 = edge(ux, uy), tx = c + ux * len + ox, ty = c + uy * len + oy;
+    const t = (az - rot) * Math.PI / 180, ux = Math.sin(t), uy = -Math.cos(t), len = 4.5 * u + (legOn ? Math.max(0, legExt(ux, uy) + (POLE_LEG_MM / 2 + POLE_LEG_ARROW_MM - 4.5) * u) : 0), r0 = legOn ? 0 : edge(ux, uy), tx = c + ux * len + ox, ty = c + uy * len + oy;
     s += `<path d="M${f(c + ux * r0 + ox)} ${f(c + uy * r0 + oy)}L${f(tx)} ${f(ty)}" ${st}/>`;
     if (kind === 'comm') { const k = 0.5 * u; s += `<path d="M${f(tx - uy * k)} ${f(ty + ux * k)}L${f(tx + uy * k)} ${f(ty - ux * k)}" ${st}/>`; continue; }   // засечка поперёк на конце (зн. 137)
     const ang = Math.atan2(uy, ux), hl = 1.0 * u, sp = 0.45;
@@ -4500,7 +4505,50 @@ function poleSvg(p) {
     for (let d = r0; d < L3; d += dsh + gp) { const e = Math.min(L3, d + dsh); s += `<path d="M${f(c + ux * d)} ${f(c + uy * d)}L${f(c + ux * e)} ${f(c + uy * e)}" ${sw}/>`; }
     const tx = c + ux * L3, ty = c + uy * L3, k = 0.3 * u; s += `<path d="M${f(tx - uy * k)} ${f(ty + ux * k)}L${f(tx + uy * k)} ${f(ty - ux * k)}" ${sw}/>`;
   }
+  if (legOn) {                                                          // стойки по натуре: контур (у четырёх — пунктиром, как на рисунке знака) и значок 1,0 мм в каждой
+    const h = POLE_LEG_MM * u / 2, ring = legXY.map((q, i) => (i ? 'L' : 'M') + f(c + q[0]) + ' ' + f(c + q[1])).join('') + (legXY.length > 2 ? 'Z' : '');
+    let legs = `<path d="${ring}" ${st}${LG.n === 4 ? ` stroke-dasharray="${f(1.0 * u)} ${f(0.6 * u)}"` : ''}/>`;
+    for (const q of legXY) legs += mat === 'metal' || mat === 'truss' ? `<rect x="${f(c + q[0] - h)}" y="${f(c + q[1] - h)}" width="${f(2 * h)}" height="${f(2 * h)}" fill="currentColor"/>`
+      : `<circle cx="${f(c + q[0])}" cy="${f(c + q[1])}" r="${f(h)}" fill="#fff" stroke="currentColor" stroke-width="${f(0.2 * u)}"/>`;
+    return s + legs;
+  }
   return s + body;
+}
+// Опора на нескольких стойках (зн. 106–108, планы 1:1000 и 1:500): стойки — значками 1,0 мм на своих местах, между ними контур;
+// на крупной опоре стрелки проводов удлиняют на 2 мм (п. 178). Меньше 1,5 мм между стойками на плане — обычный знак одной опоры.
+const POLE_LEG_MM = 1.0, POLE_LEG_MIN_MM = 1.5, POLE_LEG_MAX_M = 40, POLE_LEG_ARROW_MM = 2;
+// число стоек (2–4) и размеры в метрах: w — между стойками поперёк линии, d — вдоль (у двух стоек 0; не задано — как w); иначе null
+function poleLegs(a) {
+  const n = a ? Number(a.legs) : NaN, w = a ? Number(a.legW) : NaN, d = a ? Number(a.legD) : NaN;
+  if (!(n === 2 || n === 3 || n === 4) || !(w > 0 && w <= POLE_LEG_MAX_M) || a.tr === true) return null;
+  return { n, w, d: n === 2 ? 0 : d > 0 && d <= POLE_LEG_MAX_M ? d : w };
+}
+// места стоек в метрах от центра опоры: [поперёк линии, вдоль линии]; три стойки — центр тяжести треугольника в точке опоры
+function poleLegPts(L) {
+  if (!L) return [];
+  const h = L.w / 2;
+  if (L.n === 2) return [[-h, 0], [h, 0]];
+  if (L.n === 3) return [[-h, -L.d / 3], [h, -L.d / 3], [0, 2 * L.d / 3]];
+  return [[-h, -L.d / 2], [h, -L.d / 2], [h, L.d / 2], [-h, L.d / 2]];
+}
+// азимут оси «поперёк линии»: поперёк первого провода; проводов нет — с запада на восток
+function poleLegAz(a) { const w = poleWires(a); return (((w.length ? w[0] + 90 : 90) % 360) + 360) % 360; }
+// миллиметров плана в метре у этой опоры (на экране — по текущему виду, в DXF — по масштабу выгрузки); не узнать — 0
+function poleMmPerM(p) {
+  if (!p || !isFinite(p.lat) || !isFinite(p.lng) || typeof linePxPerM !== 'function') return 0;
+  try { const k = linePxPerM({ latlngs: [[p.lat, p.lng]] }) / MM; return isFinite(k) && k > 0 ? k : 0; } catch (e) { return 0; }
+}
+// стойки, как они нарисованы, в мм плана от центра опоры: [на восток, на север]; не рисуются по натуре — пусто
+function poleFootMm(p, k) {
+  const a = p && p.attr, L = poleLegs(a);
+  if (!L || !(k > 0) || L.w * k < POLE_LEG_MIN_MM) return [];
+  const t = poleLegAz(a) * Math.PI / 180, tb = t - Math.PI / 2;
+  return poleLegPts(L).map(q => [(Math.sin(t) * q[0] + Math.sin(tb) * q[1]) * k, (Math.cos(t) * q[0] + Math.cos(tb) * q[1]) * k]);
+}
+// докуда тянется стрелка провода az от центра опоры, мм плана: обычная — 4,6; у опоры на стойках — край стоек + 2,6
+function poleReachMm(foot, az) {
+  const t = az * Math.PI / 180, ext = (foot || []).reduce((m, q) => Math.max(m, q[0] * Math.sin(t) + q[1] * Math.cos(t)), 0);
+  return Math.max(4.6, foot && foot.length ? ext + POLE_LEG_MM / 2 + POLE_LEG_ARROW_MM + 0.1 : 0);
 }
 // ЛЭП над ограждением вдоль него (п. 179): знак опоры — на своём месте, стрелку смещают в сторону до 0,3 мм, чтобы не закрыть знак ограды.
 // Ограда «вдоль»: проходит не дальше 0,3 м от опоры, идёт от неё в сторону провода хотя бы 1 м и отличается от него по направлению не больше чем на 10°.
@@ -4559,6 +4607,7 @@ const azDiff = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360
 function editPole(p) {
   const a = p.attr || {};
   let st = { kind: POLE_KINDS.some(k => k[0] === a.kind) ? a.kind : 'lv', mat: POLE_MATS.some(m => m[0] === a.mat) ? a.mat : 'wood', tr: a.tr === true, wires: poleWires(a), stays: poleStays(a), edit: 'wires', sel: -1, volt: typeof a.volt === 'string' ? a.volt : '', cab: a.cab === true, bld: a.bld === true, cabs: typeof a.cabAz === 'number' && Number.isFinite(a.cabAz) && a.cabAz >= 0 && a.cabAz < 360 ? [Math.round(a.cabAz) % 360] : [], con: a.con === true, cons: typeof a.conAz === 'number' && Number.isFinite(a.conAz) && a.conAz >= 0 && a.conAz < 360 ? [Math.round(a.conAz) % 360] : [] };
+  const L0 = typeof poleLegs === 'function' ? poleLegs(a) : null; st.legs = String(L0 ? L0.n : 1); st.legW = L0 ? String(L0.w) : ''; st.legD = L0 && L0.n > 2 ? String(L0.d) : '';
   const near = poleNeighbours(p), fromLines = [...new Set(poleWiresFromLines(p))];
   const seg = (name, list, val) => `<div class="seg" data-seg="${name}" style="flex-wrap:wrap;margin:4px 0 10px">${list.map(([v, t]) => `<button type="button" data-v="${v}" class="${v === val ? 'on' : ''}">${esc(t)}</button>`).join('')}</div>`;
   const R = 120, C = 130;
@@ -4576,6 +4625,7 @@ function editPole(p) {
     showSheet(`<div class="sh-head"><b>Опора ЛЭП / связи</b><button class="x" data-close>×</button></div><div class="form">
       <label>Линия</label>${seg('kind', POLE_KINDS, st.kind)}
       <label>Опора</label>${seg('mat', POLE_MATS, st.mat)}
+      ${typeof poleLegs === 'function' ? `<label>Стоек (А-, П-образная опора, ферма на ногах)</label>${seg('legs', [['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']], st.legs)}${st.legs !== '1' ? `<label for="poleLegW">Между стойками поперёк линии, м</label><input id="poleLegW" inputmode="decimal" value="${esc(st.legW)}" placeholder="например 4.5" autocomplete="off">${st.legs !== '2' ? `<label for="poleLegD">Вдоль линии, м</label><input id="poleLegD" inputmode="decimal" value="${esc(st.legD)}" placeholder="не задано — как поперёк" autocomplete="off">` : ''}<div class="hint" style="margin:2px 0 8px">Стойки рисуются на своих местах, поперёк первого провода, центр — в точке опоры. Если между стойками на плане меньше 1,5 мм — остаётся обычный знак.</div>` : ''}` : ''}
       <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="poleTr"${st.tr ? ' checked' : ''} style="width:26px;height:26px"> Трансформатор на опоре</label>
       <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="poleCab"${st.cab ? ' checked' : ''} style="width:26px;height:26px"> Переход в подземный кабель — знак: отрезок 3 мм со штрихом в сторону кабеля</label>
       <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="poleCon"${st.con ? ' checked' : ''} style="width:26px;height:26px"> Консоль от 2 м — «усики» по обе стороны знака</label>
@@ -4618,15 +4668,21 @@ function editPole(p) {
       if (st.wires.length < POLE_MAX_WIRES) { st.wires.push(az); st.sel = st.wires.length - 1; } render(); });
     $('poleSave').onclick = () => {
       keep();
+      const legN = Number(st.legs) || 1, legW = legN > 1 ? parseNum(st.legW) : NaN, legD = legN > 2 && st.legD !== '' ? parseNum(st.legD) : NaN;
+      if (legN > 1 && st.tr) { toast('Трансформатор и несколько стоек вместе не рисуем — уберите одно из двух'); return; }
+      if (legN > 1 && !(legW > 0 && legW <= POLE_LEG_MAX_M)) { toast('Между стойками — число в метрах, например 4.5'); return; }
+      if (legN > 2 && st.legD !== '' && !(legD > 0 && legD <= POLE_LEG_MAX_M)) { toast('Вдоль линии — число в метрах или пусто'); return; }
       p.attr = { ...a, kind: st.kind, mat: st.mat, tr: st.tr, wires: poleWires({ wires: st.wires }), stays: poleStays({ stays: st.stays }), volt: st.volt, cab: st.cab, bld: st.bld, con: st.con };
       if (st.con && st.cons.length) p.attr.conAz = st.cons[0]; else delete p.attr.conAz; if (!p.attr.con) delete p.attr.con;
       if (st.cab && st.cabs.length) p.attr.cabAz = st.cabs[0]; else delete p.attr.cabAz;
       if (!p.attr.cab) delete p.attr.cab; if (!p.attr.bld) delete p.attr.bld;
+      delete p.attr.legs; delete p.attr.legW; delete p.attr.legD;
+      if (legN > 1) { p.attr.legs = legN; p.attr.legW = legW; if (legN > 2 && legD > 0) p.attr.legD = legD; }
       if (!p.attr.tr) delete p.attr.tr; if (!p.attr.volt) delete p.attr.volt; if (!p.attr.stays.length) delete p.attr.stays;
       closeSheet(); save(); drawPoints(); frame(); showCard('point', p);
     };
   };
-  const keep = () => { const v = $('poleVolt'); if (v) { st.volt = v.value.trim().slice(0, 40); } };
+  const keep = () => { const v = $('poleVolt'); if (v) { st.volt = v.value.trim().slice(0, 40); } const lw = $('poleLegW'), ld = $('poleLegD'); if (lw) st.legW = lw.value.trim().slice(0, 12); if (ld) st.legD = ld.value.trim().slice(0, 12); };
   render();
 }
 function editStreetMark(p, s) {
@@ -12240,7 +12296,7 @@ function toDxf() {
   for (const p of data.points.filter(q => okLL([q.lat, q.lng]))) {
     // точки без отметки — в свой слой «…_БЕЗ_H», чтобы их нули не попали в поверхность рельефа
     const H = pointH(p), pf = dxfProf[p.type], lay = useLayer(laySfx(pf && pf.layer ? pf.layer : dxfLayerOfPoint(p), [H == null ? 'noh' : pref('dxfRelLayers', false) ? (reliefOf(p) ? 'rel' : 'sit') : '', approxNote(p) ? 'apx' : '']), NET_KIND[p.type]), [x, y, z] = xyz([p.lat, p.lng], H);
-    const ps0 = POINTS[p.type], hs5 = t => '_' + [...t].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7).toString(36).slice(0, 5), vh = ps0 && ps0.svgFor ? hs5(ps0.svgFor(p)) : ps0 && ps0.user ? hs5(ps0.svg) : '';   // буква покрытия и т. п. — свой блок
+    const ps0 = POINTS[p.type], hs5 = t => '_' + [...t].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7).toString(36).slice(0, 5), vh = ps0 && ps0.svgFor ? hs5(ps0.svgFor(p, 1 / DXF_M_PER_MM)) : ps0 && ps0.user ? hs5(ps0.svg) : '';   // буква покрытия и т. п. — свой блок
     const blk = pf && pf.blk ? pf.blk : (String(codeOf(p.type) || 'POINT').toUpperCase().replace(/[^A-ZА-ЯЁ0-9_$-]+/g, '_').slice(0, 31 - vh.length) || 'POINT') + vh.toUpperCase();   // без типа — не падаем
     blocks.add(blk); if (!blkType.has(blk)) blkType.set(blk, p);   // по первой точке кода — её знак (тип и атрибуты)
     if (pf && pf.layer && pf.color) layers.set(lay, pf.color);         // цвет — только слою заказчика, общий слой приложения не перекрашиваем
@@ -12393,7 +12449,7 @@ function toDxf() {
   put(0, 'SECTION', 2, 'BLOCKS');
   for (const blk of blocks) {
     put(0, 'BLOCK', 8, '0', 2, blk, 70, 2, 10, 0, 20, 0, 30, 0, 3, blk);
-    const km = DXF_M_PER_MM, tp = blkType.get(blk), ps = tp && (POINTS[tp.type] || POINTS.mark), svg = ps ? (ps.svgFor ? ps.svgFor(tp) : ps.svg) : '';
+    const km = DXF_M_PER_MM, tp = blkType.get(blk), ps = tp && (POINTS[tp.type] || POINTS.mark), svg = ps ? (ps.svgFor ? ps.svgFor(tp, 1 / DXF_M_PER_MM) : ps.svg) : '';
     const u = SYM_MM / 24 * km, BX = v => f3((v - 12) * u), BY = v => f3(-(v - 12) * u);   // знак 24 ед. = SYM_MM мм листа; ось Y — вверх
     let shapes = []; try { shapes = svg ? symShapes(svg) : []; } catch (e) { shapes = []; }
     const ring = (r, w) => put(0, 'POLYLINE', 8, '0', 66, 1, 10, 0, 20, 0, 30, 0, 70, 1, 40, f3(w), 41, f3(w), 0, 'VERTEX', 8, '0', 10, f3(-r), 20, 0, 30, 0, 42, 1, 0, 'VERTEX', 8, '0', 10, f3(r), 20, 0, 30, 0, 42, 1, 0, 'SEQEND', 8, '0');   // круг с толщиной: две вершины с выпуклостью 1
