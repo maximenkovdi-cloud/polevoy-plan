@@ -2075,7 +2075,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 195;
+const APP_BUILD = 196;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -2825,6 +2825,22 @@ function pointLabel(p) {
   if (s.tree && p.attr) { const c = treeChar(p.attr); return [p.name, ...c.names, c.metric, p.attr.hist ? 'историч.' : ''].filter(Boolean).join(' '); }   // порода и размеры — по требованию заказчика (дендроплан), историч. — п. 523
   return [s.prefix, p.name, s.suffix].filter(Boolean).join(' ');
 }
+// Подпорные стенки (зн. 280–281, п. 388). Наклонная: каменная наклонная — всегда; деревянная — по отметке в карточке.
+const WALL_WEDGE_MM = 4.4, WALL_WEDGE_MIN_MM = 1.5, WALL_WEDGE_MAX_MM = 30;
+function wallIncl(spec, a) { return !!(spec && (spec.incl || (spec.style === 'wallWood' && a && a.incl === true))); }
+// длина клина наклонной стенки, мм плана: ширина проекции стенки (м) в масштабе; не задана — 4,4 мм, как раньше
+function wallWedgeMm(width, mmPerM) {
+  const w = Number(width);
+  return width !== '' && width != null && isFinite(w) && w > 0 && isFinite(mmPerM) && mmPerM > 0 ? Math.min(WALL_WEDGE_MAX_MM, Math.max(WALL_WEDGE_MIN_MM, w * mmPerM)) : WALL_WEDGE_MM;
+}
+// подпись стенки: обе отметки — дробью «верх/основание»; одна — только она; отметок нет — относительная высота до десятых (п. 388)
+function wallLabel(a) {
+  const has = v => v != null && v !== '' && isFinite(Number(v)), t = a && has(a.top) ? planNum(a.top, 2) : '', b = a && has(a.bot) ? planNum(a.bot, 2) : '';
+  if (t && b) return t + '/' + b;
+  if (t || b) return t || b;
+  const h = a && a.hgt != null ? Number(String(a.hgt).trim().replace(',', '.')) : NaN;
+  return a && String(a.hgt == null ? '' : a.hgt).trim() !== '' && isFinite(h) && h > 0 ? planNum(h, 1) : '';
+}
 // рисунок знака: у надписи покрытия — своя буква, у крылец — поворот стеной к зданию
 function pointSvg(p) {
   const s = POINTS[p.type] || POINTS.mark, svg = s.svgFor ? s.svgFor(p) : s.svg;
@@ -3122,7 +3138,7 @@ const DXF_CAP_K = 10;                                                  // еди
 function linePxPerM(line) {
   if (dxfCap) return DXF_CAP_K / DXF_M_PER_MM;
   const ll0 = L.latLng(line.latlngs[0]), c0 = map.latLngToContainerPoint(ll0);
-  return 10 / Math.max(1e-6, ll0.distanceTo(map.containerPointToLatLng([c0.x + 10, c0.y])));
+  return 100 / Math.max(1e-6, map.containerPointToLatLng([c0.x, c0.y]).distanceTo(map.containerPointToLatLng([c0.x + 100, c0.y])));   // оба конца — от целого пикселя: округление c0 давало до 5 % ошибки
 }
 /* ── Провис и габарит провода в пролёте: парабола через два подвеса и одну снятую точку на проводе; земля — по рельефу (треугольники горизонталей),
    где его нет — по прямой между отметками земли у опор. Оценка по трём точкам, а не расчёт по ПУЭ (температура, гололёд, ветер не учтены). ── */
@@ -3479,7 +3495,7 @@ const DRAW = {
     const hatch = (s, from, to, ww) => { const p = sidePt(path, s, from * sg), q = sidePt(path, s, to * sg); el('line', { x1: p.x, y1: p.y, x2: q.x, y2: q.y, stroke: 'currentColor', 'stroke-width': ww || thin, 'stroke-linecap': 'round' }, g); };
     const wedge = (s, half, len, fill) => { const p = sidePt(path, s - half * MM, 0.3 * sg), q = sidePt(path, s + half * MM, 0.3 * sg), r = sidePt(path, s, len * sg);
       el('polygon', { points: `${p.x},${p.y} ${q.x},${q.y} ${r.x},${r.y}`, fill: fill ? 'currentColor' : 'var(--symBg)', stroke: 'currentColor', 'stroke-width': fill ? 0 : thin }, g); };
-    const mark = (s, str, dy) => placeText(g, path, s, str, { dy: -dy * MM * sg, size: 2.5 * MM }) || placeText(g, path, s, str, { dy: dy * MM * sg, size: 2.5 * MM });
+    const mark = (s, str, dy, dy2) => placeText(g, path, s, str, { dy: -dy * MM * sg, size: 2.5 * MM }) || placeText(g, path, s, str, { dy: (dy2 || dy) * MM * sg, size: 2.5 * MM });
     if (spec.style === 'contour') {
       const lab = a.h != null && a.h !== '' ? String(a.h) : '';
       if (lab && total > 30 * MM) {                                   // подпись — в разрыве горизонтали (зн. 329.7)
@@ -3515,11 +3531,12 @@ const DRAW = {
     }
     if (spec.style === 'wall' || spec.style === 'wallWood') {
       segment(g, path, 0, total, w);
-      if (spec.style === 'wallWood') each(4, 2, s => wedge(s, 0.5, 0.9, false));
-      else if (spec.incl) { segment(g, path, 0, total, thin, 4.5 * sg); each(4, 2, s => wedge(s, 0.6, 4.4, true)); }
-      else each(4, 2, s => wedge(s, 0.5, 0.8, true));                // зубцы 0,8 мм через 4 мм (зн. 280.1)
-      const t = a.top != null && a.top !== '' ? planNum(a.top, 2) : '', b = a.bot != null && a.bot !== '' ? planNum(a.bot, 2) : '';
-      if (t || b) mark(total * 0.55, `${t}/${b}`, 3);                   // отметки верха и основания стенки (п. 389)
+      const fill = spec.style === 'wall', inc = typeof wallIncl === 'function' ? wallIncl(spec, a) : !!spec.incl;   // каменная — залитые зубцы, деревянная — незалитые (зн. 280, 281)
+      const wl = inc ? (typeof wallWedgeMm === 'function' ? wallWedgeMm(a.width, linePxPerM(line) / MM) : 4.4) : 0.8;
+      if (inc) { segment(g, path, 0, total, thin, (wl + 0.1) * sg); each(4, 2, s => wedge(s, fill ? 0.6 : 0.5, wl, fill)); }   // наклонная: клинья до линии основания, длина по натуре
+      else each(4, 2, s => wedge(s, 0.5, 0.8, fill));                // зубцы 0,8 мм через 4 мм (зн. 280.1, 281.1)
+      const lbl = typeof wallLabel === 'function' ? wallLabel(a) : '';
+      if (lbl) mark(total * 0.55, lbl, 3, wl + 2.2);                     // со стороны клиньев — только за ними; отметки верха и основания стенки дробью или относительная высота (п. 388)
       return;
     }
     if (spec.style === 'cliff') { segment(g, path, 0, total, w); each(0.8, 0.4, (s, i) => hatch(s, 0, i % 3 === 1 ? 2.4 : 1.2)); if (a.hgt) mark(total * 0.2, String(a.hgt), 2.6); return; }
@@ -4611,6 +4628,11 @@ function editRelief(line, isNew) {
     if (spec.strong) fields.push({ key: 'method', label: 'Способ укрепления', value: a.method || 'дерн.', placeholder: 'дерн., бет., асф., камен.' });
     if (st === 'wall' || st === 'wallWood') fields.push({ key: 'top', label: 'Отметка верха, м', type: 'number', value: a.top, placeholder: '119.6', half: true },
       { key: 'bot', label: 'Отметка основания, м', type: 'number', value: a.bot, placeholder: '117.4', half: true });
+    if ((st === 'wall' || st === 'wallWood') && typeof wallIncl === 'function') {
+      fields.push({ key: 'hgt', label: 'Высота стенки, м — если отметок нет', value: a.hgt, placeholder: '2.2', half: true, hint: 'Подписывается, только когда не заданы отметки верха и основания.' });
+      if (st === 'wallWood') fields.push({ key: 'incl', label: 'Стенка', type: 'select', value: a.incl === true ? 1 : 0, options: [[0, 'отвесная'], [1, 'наклонная']], half: true });
+      if (st === 'wallWood' || spec.incl) fields.push({ key: 'width', label: 'Ширина наклонной стенки на плане, м', type: 'number', value: a.width, placeholder: 'по натуре', half: true, hint: 'Клинья дойдут до линии основания. Не задана — клинья 4,4 мм.' });
+    }
   }
   fields.push({ key: 'caption', label: 'Примечание', value: line.caption, placeholder: 'необязательно, в карточке' });
   openForm(spec.name, fields, v => {
@@ -4623,7 +4645,9 @@ function editRelief(line, isNew) {
     }
     if ('flip' in v) next.flip = v.flip === '1';
     if ('berg' in v) next.berg = v.berg === '1';
-    if ('hgt' in v) next.hgt = v.hgt;
+    if ('incl' in v) { if (v.incl === '1') next.incl = true; else delete next.incl; }
+    if ('hgt' in v && (st === 'wall' || st === 'wallWood')) { const hs = String(v.hgt == null ? '' : v.hgt).trim(), hn = hs === '' ? '' : parseNum(hs); if (hn !== '' && !(isFinite(hn) && hn > 0)) { toast('Высота стенки — число в метрах, например 2.2'); return false; } next.hgt = hn === '' ? '' : hs; }
+    else if ('hgt' in v) next.hgt = v.hgt;
     if ('method' in v) next.method = v.method;
     line.attr = next; line.caption = v.caption || '';
     if (isNew) data.lines.push(line);
