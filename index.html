@@ -2093,7 +2093,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 204;
+const APP_BUILD = 205;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -4591,6 +4591,14 @@ function poleFootMm(p, k) {
   if (!L || !(k > 0) || L.w * k < POLE_LEG_MIN_MM) return [];
   const t = poleLegAz(a) * Math.PI / 180, tb = t - Math.PI / 2;
   return poleLegPts(L).map(q => [(Math.sin(t) * q[0] + Math.sin(tb) * q[1]) * k, (Math.cos(t) * q[0] + Math.cos(tb) * q[1]) * k]);
+}
+// подпись точки у опоры в DXF: докуда вдоль каждого провода тянется стрелка и на сколько отодвинуть подпись, мм плана.
+// Обычная опора — как прежде (стрелка 4,5, отступ 4,8); на стойках — по краю стоек и удлинённых стрелок (сборка 205)
+function poleLabelGap(p, dirs, foot) {
+  const f = Array.isArray(foot) ? foot : [];
+  if (!f.length) return { reach: (dirs || []).map(() => 4.5), off: 4.8 };
+  const reach = (dirs || []).map(az => poleReachMm(f, az)), ext = Math.max(...f.map(q => Math.max(Math.abs(q[0]), Math.abs(q[1])))) + POLE_LEG_MM / 2;
+  return { reach, off: Math.max(4.8, ext + 0.3, ...reach.map(r => r + 0.3)) };
 }
 // докуда тянется стрелка провода az от центра опоры, мм плана: обычная — 4,6; у опоры на стойках — край стоек + 2,6
 function poleReachMm(foot, az) {
@@ -12360,9 +12368,11 @@ function toDxf() {
     const val = { НОМЕР: p.no || '', ОТМ_ПОДП: H == null ? '' : planNum(H, 2), ОТМ_НИЗ: /^w_/.test(p.type) && wellBottom(p) != null ? planNum(wellBottom(p), 2) : '', ОТМ: H == null ? '' : H.toFixed(2), КОД: codeOf(p.type), ПРИМ: [p.name, pointNote(p)].filter(Boolean).join(' '),
       ИСТОЧНИК_H: H == null ? '' : H_SRC[p.hSrc] || 'вручную', СКО: p.q && p.q.acc != null ? f3(p.q.acc) : !p.q && p.approx != null ? f3(p.approx) : '', РЕЛЬЕФ: H == null ? '' : reliefOf(p) ? '1' : '0', ПК: (p.attr || {}).pk ? ((pointPk(p) || {}).text || '') : ps0 && ps0.sign ? signPk(p) : '', ХАР: ps0 && ps0.sign ? ps0.suffix : ps0 && ps0.tree && p.attr ? (c => [...c.names, c.metric, p.attr.hist ? 'историч.' : ''].filter(Boolean).join(' '))(treeChar(p.attr)) : '' };   // порода и размеры дерева — видимой строкой   // для поверхности в GeoniCS / КРЕДО — фильтр по атрибуту
     const d0 = DXF_TEXT_M, vis = ATTRS.filter(a => !a[1]).map(a => String(val[a[0]] || '')), lw = Math.max(1, ...vis.map(t => t.length)) * d0 * DXF_CHAR_W + 0.6 * d0, lh = vis.filter(Boolean).length * 1.2 * d0 + 0.4 * d0;
-    const pw = (POINTS[p.type] || {}).pole ? poleDirs(p.attr) : [], km5 = DXF_M_PER_MM, near = q => { const tx0 = q.e ? +x + 0.6 * d0 : +x - lw, tx1 = q.e ? +x + lw : +x - 0.6 * d0, ty0 = q.n ? +y + 0.4 * d0 : +y - lh, ty1 = q.n ? +y + lh : +y - 0.5 * d0, hb = 0.45 * km5;   // настоящие края текста; запас — полширины наконечника
-      return pw.some(w => { const t = w * Math.PI / 180; for (let k = 0; k <= 16; k++) { const d = (0.5 + 4.0 * k / 16) * km5, px = +x + Math.sin(t) * d, py = +y + Math.cos(t) * d; if (px > tx0 - hb && px < tx1 + hb && py > ty0 - hb && py < ty1 + hb) return true; } return false; }); };
-    const po = q => near(q) ? 4.8 * km5 : 0;   // подпись задела бы стрелку провода — за концы стрелок
+    const pw = (POINTS[p.type] || {}).pole ? poleDirs(p.attr) : [], km5 = DXF_M_PER_MM, foot5 = pw.length && typeof poleFootMm === 'function' ? poleFootMm(p, 1 / km5) : [], gap5 = typeof poleLabelGap === 'function' ? poleLabelGap(p, pw, foot5) : { reach: pw.map(() => 4.5), off: 4.8 }, near = q => { const tx0 = q.e ? +x + 0.6 * d0 : +x - lw, tx1 = q.e ? +x + lw : +x - 0.6 * d0, ty0 = q.n ? +y + 0.4 * d0 : +y - lh, ty1 = q.n ? +y + lh : +y - 0.5 * d0, hb = 0.45 * km5;   // настоящие края текста; запас — полширины наконечника
+      const inT = (px, py, m) => px > tx0 - m && px < tx1 + m && py > ty0 - m && py < ty1 + m;
+      if (foot5.some((f, i) => { const g = foot5[(i + 1) % foot5.length]; for (let k = 0; k <= 8; k++) if (inT(+x + (f[0] + (g[0] - f[0]) * k / 8) * km5, +y + (f[1] + (g[1] - f[1]) * k / 8) * km5, hb + POLE_LEG_MM / 2 * km5)) return true; return false; })) return true;   // стойки и контур между ними — тоже заняты
+      return pw.some((w, i) => { const t = w * Math.PI / 180, R = gap5.reach[i] || 4.5; for (let k = 0; k <= 16; k++) { const d = (0.5 + (R - 0.5) * k / 16) * km5, px = +x + Math.sin(t) * d, py = +y + Math.cos(t) * d; if (inT(px, py, hb)) return true; } return false; }); };
+    const po = q => near(q) ? gap5.off * km5 : 0;   // подпись задела бы стрелку провода или стойки — за концы стрелок и край стоек
     const rectOf = q => { const o = po(q), x0 = q.e ? +x + o : +x - lw - o, y0 = q.n ? +y + o : +y - lh - o; return { x0, y0, x1: x0 + lw, y1: y0 + lh }; };
     const free = o => { const r = rectOf(o); return !dxfLbl.some(t => t.x0 < r.x1 && t.x1 > r.x0 && t.y0 < r.y1 && t.y1 > r.y0); };
     const offSegs = !(ps0 && ps0.sign) ? null : (() => { if (!allSegs) { allSegs = []; for (const q2 of data.lines) if (Array.isArray(q2.latlngs) && q2.latlngs.length >= 2 && q2.latlngs.every(okLL) && !isNote(q2)) { const P = q2.latlngs.map(ll => { const [x2, y2] = xyz(ll); return { x: +x2, y: +y2 }; }); if ((LINES[q2.type] || {}).closed && P.length > 2) P.push(P[0]); for (let i = 1; i < P.length; i++) allSegs.push([P[i - 1], P[i]]); } }
