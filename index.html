@@ -913,13 +913,21 @@ const planeName = () => crs().name;
 const zoneOf = lng => crs().zoned ? Math.floor((((lng % 360) + 360) % 360) / 6) + 1 : 0;   // долгота −180…180 и за краем карты — зоны 1–60
 const gkDef = zone => crs().def(zone);
 // Имена sk42/fromSk42 оставлены для краткости: считают в выбранной плоской системе
+// сборка 215: разобранная система запоминается по её строке — proj4 при каждом вызове заново разбирал «+proj=tmerc …» (на 3000 точек — секунды); числа те же
+const PROJ_CACHE = new Map(), PROJ_CACHE_MAX = 64;
+function projOf(def) {
+  let p = PROJ_CACHE.get(def);
+  if (!p) { if (PROJ_CACHE.size >= PROJ_CACHE_MAX) PROJ_CACHE.clear(); p = proj4('WGS84', def); PROJ_CACHE.set(def, p); }
+  return p;
+}
+function projFwd(def, c) { return typeof projOf === 'function' ? projOf(def).forward(c) : proj4('WGS84', def, c); }   // сборка 215: WGS-84 → плоская по строке системы, с запоминанием разбора
 function sk42(lat, lng) {
   const zone = zoneOf(lng);
-  const [y, x] = proj4('WGS84', gkDef(zone), [lng, lat]);
+  const def = gkDef(zone), [y, x] = typeof projOf === 'function' ? projOf(def).forward([lng, lat]) : proj4('WGS84', def, [lng, lat]);
   return { zone, x, y };       // x — на север, y — на восток (с номером зоны впереди), как принято в геодезии
 }
 function fromSk42(x, y, zone) {   // обратный пересчёт плоской системы → WGS-84 (L.LatLng)
-  const [lng, lat] = proj4(gkDef(zone), 'WGS84', [y, x]);
+  const def = gkDef(zone), [lng, lat] = typeof projOf === 'function' ? projOf(def).inverse([y, x]) : proj4(def, 'WGS84', [y, x]);
   return L.latLng(lat, lng);
 }
 const f2 = v => v.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false });   // координаты слитно, как в журналах: 6181590,47
@@ -2095,7 +2103,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 214;
+const APP_BUILD = 215;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -4232,7 +4240,7 @@ function azimuth(a, b) {
 }
 // Геодезия в плоскости (ГСК-2011 / СК-42 / МСК), как в КРЕДО: обе точки — в зоне первой, расстояние = √(ΔX²+ΔY²),
 // дирекционный угол α = atan2(ΔY, ΔX) от северного направления осевого меридиана (сетки), по часовой стрелке
-function planeXY(ll, zone) { const [y, x] = proj4('WGS84', gkDef(zone), [ll.lng, ll.lat]); return { x, y }; }
+function planeXY(ll, zone) { const [y, x] = (typeof projFwd === 'function' ? projFwd : (d, c) => proj4('WGS84', d, c))(gkDef(zone), [ll.lng, ll.lat]); return { x, y }; }
 function planeInverse(a, b) {
   const zone = zoneOf(a.lng), p = planeXY(a, zone), q = planeXY(b, zone), dx = q.x - p.x, dy = q.y - p.y;
   return { d: Math.hypot(dx, dy), dir: (Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360 };
@@ -5013,6 +5021,7 @@ function lepFrac(str) {                                                  // «10
   if (!m) return null;
   let pre = t.slice(0, m.index), top = m[0].replace(/\s+/g, ' ').trim(); const glued = pre.match(/\S*-\s*$/);   // «ВЛ-10 кВ» — приставка через дефис остаётся с напряжением
   if (glued) { top = glued[0].replace(/\s+$/, '') + top; pre = pre.slice(0, glued.index); }
+  else { const ab = pre.match(/(?:^|\s)(ВЛ[ИЗ]?|КВЛ|КЛ|ЛЭП)\s+$/i); if (ab) { top = ab[1] + ' ' + top; pre = pre.slice(0, ab.index); } }   // сборка 215: «ВЛ 10 кВ» через пробел — тоже над линией
   const bot = (pre + ' ' + t.slice(m.index + m[0].length)).replace(/^[\s,;/]+|[\s,;/]+$/g, '').replace(/\s+/g, ' ');
   return { top, bot };
 }
@@ -5927,7 +5936,7 @@ let tfRows = [];                                                         // [{ n
 function transformSheet() {
   const zone0 = (() => { const p = data.points.find(q => isFinite(+q.lat)); if (p) return sk42(p.lat, p.lng).zone; const l = data.lines.find(q => Array.isArray(q.latlngs) && q.latlngs.some(a => isFinite(+a[0]) && isFinite(+a[1]))); if (!l) return null; const a = l.latlngs.find(a => isFinite(+a[0]) && isFinite(+a[1])); return sk42(a[0], a[1]).zone; })();   // план из одних линий по кодам — зона по вершине
   if (zone0 == null) { toast('В плане нет ни точек, ни линий'); return; }
-  const def = gkDef(zone0), xy = (lat, lng) => { const [y, x] = proj4('WGS84', def, [lng, lat]); return { x, y }; };
+  const def = gkDef(zone0), xy = (lat, lng) => { const [y, x] = (typeof projFwd === 'function' ? projFwd : (d, c) => proj4('WGS84', d, c))(def, [lng, lat]); return { x, y }; };
   const withScale = !!pref('tfScale', false);
   const all = data.points.concat(vertexPts()), tol = 0.1 * planScale / 1000;   // допуск невязки — 0,1 мм на плане (5 см на 1:500)
   const zoneY = Y => !crs().zoned ? { zone: zone0, y: Y } : Y < 1e6 ? { zone: zone0, y: zone0 * 1e6 + Y } : planeZone(Y);   // МСК — без номера зоны в Y   // Y без номера зоны — в зоне плана, а не центра карты
@@ -6060,7 +6069,7 @@ function soRecord(ref) {
     const p = soById(ref.id);
     if (!p) { toast('Точку удалили, пока шло измерение'); return; }
     const c = sk42(ll.lat, ll.lng), q = { ...c }, t = soTol();
-    if (crs().zoned && c.zone !== p.zone) { const [y, x] = proj4('WGS84', gkDef(p.zone), [ll.lng, ll.lat]); q.x = x; q.y = y; }   // в зоне проекта
+    if (crs().zoned && c.zone !== p.zone) { const [y, x] = (typeof projFwd === 'function' ? projFwd : (d, c) => proj4('WGS84', d, c))(gkDef(p.zone), [ll.lng, ll.lat]); q.x = x; q.y = y; }   // в зоне проекта
     const H = normalHeight(ll.lat, ll.lng, meas.hEll), dx = q.x - p.x, dy = q.y - p.y, dl = Math.hypot(dx, dy), dh = p.h != null && H != null ? H - p.h : null;
     const ok = Math.round(dl * 1000) <= Math.round(t.plan * 1000) && (dh == null || Math.abs(Math.round(dh * 1000)) <= Math.round(t.h * 1000)), hSkip = p.h != null && H == null;   // проектная отметка есть, а высоту не получили
     p.done = { x: +q.x.toFixed(3), y: +q.y.toFixed(3), h: H == null ? null : +H.toFixed(3), dx: +dx.toFixed(3), dy: +dy.toFixed(3), dl: +dl.toFixed(3), dh: dh == null ? null : +dh.toFixed(3),
@@ -6177,7 +6186,7 @@ function conformTin(pts, segs) {
 // исходные данные объёма: контур и все отметки внутри — в одной зоне (по первой вершине контура), в местных метрах
 function volumeInputs(line) {
   const z0 = sk42(line.latlngs[0][0], line.latlngs[0][1]).zone, def = gkDef(z0);
-  const xy = (lat, lng) => { const [e, n] = proj4('WGS84', def, [lng, lat]); return { x: n, y: e }; };
+  const xy = (lat, lng) => { const [e, n] = (typeof projFwd === 'function' ? projFwd : (d, c) => proj4('WGS84', d, c))(def, [lng, lat]); return { x: n, y: e }; };
   const xy0 = line.latlngs.map(a => xy(a[0], a[1])), o = { x: xy0[0].x, y: xy0[0].y };
   const loc = c => ({ x: c.x - o.x, y: c.y - o.y }), poly = xy0.map(loc);
   const edge = poly.map((c, i) => ({ ...c, h: line.hs && line.hs[i] && hasH(line.hs[i].h) ? Number(line.hs[i].h) : null }));
@@ -6359,7 +6368,7 @@ function cadParcels() {
   const lines = data.lines.filter(l => isCadLine(l) && l.latlngs.length >= 2);
   if (!lines.length) return { rings: [], open: [] };
   const z0 = sk42(lines[0].latlngs[0][0], lines[0].latlngs[0][1]).zone, def = gkDef(z0);
-  const xy = a => { const [e, n] = proj4('WGS84', def, [a[1], a[0]]); return { x: n, y: e }; };
+  const xy = a => { const [e, n] = (typeof projFwd === 'function' ? projFwd : (d, c) => proj4('WGS84', d, c))(def, [a[1], a[0]]); return { x: n, y: e }; };
   const nodes = [], nodeOf = c => { let k = nodes.findIndex(q => Math.hypot(q.x - c.x, q.y - c.y) <= CAD_JOIN_M); if (k < 0) { nodes.push({ ...c }); k = nodes.length - 1; } return k; };
   // линия раздела часто примыкает к середине другой части (к вершине или на отрезок) — там часть режется на две
   const V0 = lines.map(l => l.latlngs.map(xy)), ends = V0.flatMap((v, i) => [{ c: v[0], i }, { c: v[v.length - 1], i }]);
@@ -6713,6 +6722,7 @@ const ctThickN = () => { const v = Number(pref('ctThick', 0)); return Number.isI
 const ctMaxEdge = () => { const v = Number(pref('ctMaxEdge', 25)); return v >= 5 && v <= 500 ? v : 25; };   // пикеты на 1:500 — через 15–20 м; длиннее — «белое пятно»
 // Сборка 213: наибольшее расстояние между пикетами (ГКИНП-02-033-82, п. 15.4, табл. 24 — тахеометрическая съёмка): масштаб → сечение → м.
 // Сечения 0,25 в таблице нет — берётся как для 0,5 (строже нормы не придумываем); масштаба нет в таблице — null, остаётся «не соединять дальше».
+const CT_SPARSE_THIN = 10;   // сборка 215: пятно по норме — только если в треугольник помещается круг больше 1/10 нормы (у края сетки бывают клинья 6 + 18 = 24 м)
 const PK_GAP_NORM = { 500: { 0.5: 15, 1: 15 }, 1000: { 0.5: 20, 1: 30 }, 2000: { 0.5: 40, 1: 40, 2: 50 } };
 function pkGapNorm(scale, step) {
   const row = PK_GAP_NORM[scale]; if (!row) return null;
@@ -6720,11 +6730,16 @@ function pkGapNorm(scale, step) {
 }
 // «белое пятно» по норме: пустое место внутри треугольника пикетов шире, чем в квадрате со стороной gap (на квадратной сетке с шагом gap — ровно на границе, не пятно).
 // Остроугольный — радиус описанной окружности (её центр внутри); тупоугольный (точки вдоль бордюра) — половина длинной стороны, иначе узкий клин дал бы ложное пятно
-function ctSparse(a, b, c, gap) {
+function ctSparse(a, b, c, gap) {   // сборка 215: у треугольника хотя бы две стороны длиннее нормы — у какого-то пикета ближайшие соседи дальше нормы (квадрат 15 × 15: стороны 15, 15 и диагональ — не пятно; шахматка 18 м — пятно; клин вдоль бордюра 10 + 10 = 20 — не пятно)
   const A = Math.abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) / 2; if (!(A > 0) || !(gap > 0)) return false;
   const e = [Math.hypot(b.x - a.x, b.y - a.y), Math.hypot(c.x - b.x, c.y - b.y), Math.hypot(a.x - c.x, a.y - c.y)].sort((u, v) => u - v);
-  const R = e[2] * e[2] >= e[0] * e[0] + e[1] * e[1] ? e[2] / 2 : e[0] * e[1] * e[2] / (4 * A);
-  return R > gap / Math.SQRT2 + 1e-6;
+  return e[1] > gap + 1e-6;
+}
+// соседние треугольники-пятна (общая сторона) — одно место: «мест — 3», а не «37 треугольников»
+function ctSpots(holes) {
+  const key = q => q.x + ',' + q.y, par = holes.map((_, i) => i), up = i => { while (par[i] !== i) i = par[i] = par[par[i]]; return i; }, edge = new Map();
+  holes.forEach((h, i) => { for (let k = 0; k < h.length; k++) { const a = key(h[k]), b = key(h[(k + 1) % h.length]), e = a < b ? a + '|' + b : b + '|' + a; if (edge.has(e)) par[up(i)] = up(edge.get(e)); else edge.set(e, i); } });
+  return new Set(holes.map((_, i) => up(i))).size;
 }
 // исходные данные: точки и структурные отрезки в местной системе (одна зона — по первой точке), отчёт «вошло / выпало»
 function ctInputs() {
@@ -6733,8 +6748,8 @@ function ctInputs() {
   const first = rel[0] || data.lines.find(l => CT_STRUCT.has(l.type) && lineZs(l));
   if (!first) return { pts: [], segs: [], rep, zone: null };
   const zone = first.latlngs ? sk42(first.latlngs[0][0], first.latlngs[0][1]).zone : sk42(first.lat, first.lng).zone, def = gkDef(zone);
-  const f0 = first.latlngs ? first.latlngs[0] : [first.lat, first.lng], [e0, n0] = proj4('WGS84', def, [f0[1], f0[0]]), o = { x: Math.round(n0), y: Math.round(e0) };   // местное начало: треугольники считаются точнее
-  const xy = (lat, lng) => { const [e, n] = proj4('WGS84', def, [lng, lat]); return { x: n - o.x, y: e - o.y }; };
+  const f0 = first.latlngs ? first.latlngs[0] : [first.lat, first.lng], [e0, n0] = (typeof projFwd === 'function' ? projFwd : (d, c) => proj4('WGS84', d, c))(def, [f0[1], f0[0]]), o = { x: Math.round(n0), y: Math.round(e0) };   // местное начало: треугольники считаются точнее
+  const xy = (lat, lng) => { const [e, n] = (typeof projFwd === 'function' ? projFwd : (d, c) => proj4('WGS84', d, c))(def, [lng, lat]); return { x: n - o.x, y: e - o.y }; };
   const pts = [], segs = [], idx = (c, h) => { const k = pts.findIndex(q => Math.hypot(q.x - c.x, q.y - c.y) < RELIEF_DUP_M); if (k >= 0) return k; pts.push({ x: c.x, y: c.y, h }); return pts.length - 1; };
   for (const p of rel) idx(xy(p.lat, p.lng), pointH(p));
   const toes = data.lines.filter(l => CT_STRUCT.has(l.type) && l.attr && Array.isArray(l.attr.toe) && Array.isArray(l.attr.toeHs) && l.attr.toeHs.length === l.attr.toe.length).map(l => ({ type: l.type, latlngs: l.attr.toe, hs: l.attr.toeHs }));   // подошва откоса — тоже структурная линия
@@ -6768,7 +6783,8 @@ function ctBuild() {
   out.gapNorm = typeof pkGapNorm === 'function' ? pkGapNorm(planScale, step) : null;   // сборка 213: реже нормы ГКИНП (табл. 24) — тоже «белое пятно»
   if (out.gapNorm) { const had = new Set(out.holes.map(h => h.map(q => q.x + ',' + q.y).join(';')));
     for (const t of T0) { const pts = t.map(i => ({ x: P[i].x, y: P[i].y })), key = pts.map(q => q.x + ',' + q.y).join(';');
-      if (!had.has(key) && !long(t) && !overBreak(t) && [0, 1, 2].every(k => cnt.get(ekk(t[k], t[(k + 1) % 3])) === 2) && ctSparse(pts[0], pts[1], pts[2], out.gapNorm)) out.holes.push(pts); } }   // длинные — дело правила выше; через обрыв — не скат
+      if (!had.has(key) && !long(t) && !overBreak(t) && inR(t) > out.gapNorm / CT_SPARSE_THIN && ctSparse(pts[0], pts[1], pts[2], out.gapNorm)) out.holes.push(pts); } }   // узкий клин у края (точки почти на одной прямой) — не пятно   // длинные — дело правила выше; через обрыв — не скат; сборка 215: и у края участка (узкая полоса трассы)
+  out.spots = typeof ctSpots === 'function' ? ctSpots(out.holes) : out.holes.length;
   out.tris = T.length;
   const lev = new Map();                                                 // уровень → отрезки [ключ ребра A, точка A, ключ ребра B, точка B]
   const ek = (a, b) => a < b ? a + '_' + b : b + '_' + a;
@@ -6942,7 +6958,7 @@ function contourSheet() {
   showSheet(`<div class="sh-head"><b>Горизонтали</b><button class="x" data-close>×</button></div><div class="form">
     <div class="hint" style="margin:2px 0 8px">Строятся по точкам «в рельеф» (Меню → «Точки рельефа») и по отметкам бровок, подошв, обрывов, подпорных стенок — через эти линии горизонталь не перескакивает. В план не записываются: пересчитываются сами, в DXF уходят слоем «ГОРИЗОНТАЛИ».</div>
     <div class="meas-verdict ${rep.dups ? 'bad' : R.holes.length || !R.lines.length ? 'mid' : 'ok'}" style="margin-bottom:8px"><div>Вошло точек: <b>${rep.points}</b>, линий с отметками: <b>${rep.lines}</b>${R.tris ? `, треугольников ${R.tris}` : ''}.<br>
-      Выпало: не в рельефе — ${rep.off}, в рельефе без отметки — ${rep.noH}${R.holes.length ? `, <b>редко снятых мест внутри участка — ${R.holes.length}</b>${R.gapNorm ? ' (пустое место шире нормы ГКИНП, табл. 24: для 1:' + planScale + ' между пикетами не больше ' + R.gapNorm + ' м)' : ''} (на карте — красным пунктиром, доснимите пикеты)` : ''}.${R.cutBrk ? `<br>Оборваны у обрывов и стенок: ${R.cutBrk}.` : ''}${rep.dups ? `<br><b>Совпадающих точек с разными отметками: ${rep.dups}</b> — исправьте в «Точках рельефа», иначе горизонтали «завьются».` : ''}</div></div>
+      Выпало: не в рельефе — ${rep.off}, в рельефе без отметки — ${rep.noH}${R.holes.length ? `, <b>редко снятых мест — ${R.spots || R.holes.length}</b>${R.gapNorm ? ' (пустое место шире нормы ГКИНП, табл. 24: для 1:' + planScale + ' между пикетами не больше ' + R.gapNorm + ' м)' : ''} (на карте — красным пунктиром, доснимите пикеты)` : ''}.${R.cutBrk ? `<br>Оборваны у обрывов и стенок: ${R.cutBrk}.` : ''}${rep.dups ? `<br><b>Совпадающих точек с разными отметками: ${rep.dups}</b> — исправьте в «Точках рельефа», иначе горизонтали «завьются».` : ''}</div></div>
     <div class="row2"><div><label for="ctStep">Сечение, м</label><select id="ctStep">${CT_STEPS.map(v => `<option value="${v}"${v === R.step ? ' selected' : ''}>${mText(v, v < 1 ? 2 : 1)}</option>`).join('')}</select></div>
       <div><label for="ctThick">Утолщать каждую</label><select id="ctThick">${[2, 3, 4, 5, 10].map(v => `<option value="${v}"${v === R.N ? ' selected' : ''}>${v}-ю</option>`).join('')}</select></div></div>
     <div class="row2"><div><label for="ctMax">Не соединять дальше, м</label><input id="ctMax" inputmode="decimal" value="${ctMaxEdge()}" autocomplete="off"></div>
@@ -6954,7 +6970,7 @@ function contourSheet() {
   $('ctSm').onchange = () => { setPref('ctSmooth', $('ctSm').value === '1'); contourSheet(); };
   $('ctMax').onchange = () => { const v = parseNum($('ctMax').value); if (v >= 5 && v <= 500) setPref('ctMaxEdge', v); else toast('От 5 до 500 м'); contourSheet(); };
   $('ctOff').onclick = () => { ctOn = false; setPref('ctOn', false); drawContours(); closeSheet(); };
-  $('ctGo').onclick = () => { ctOn = true; setPref('ctOn', true); ctCache = null; ctWant = true; drawContours(); closeSheet(); const n = ctResult().lines.length; const hl = ctResult().holes.length; toast(n ? `Горизонталей: ${n}${hl ? ', редко снятых мест: ' + hl : ''}` : hl ? `Горизонтали не получились: точки сняты реже ${ctMaxEdge()} м — места показаны красным` : 'Горизонтали не получились: перепад меньше сечения или мало точек'); };
+  $('ctGo').onclick = () => { ctOn = true; setPref('ctOn', true); ctCache = null; ctWant = true; drawContours(); closeSheet(); const n = ctResult().lines.length; const hl = ctResult().spots || ctResult().holes.length; toast(n ? `Горизонталей: ${n}${hl ? ', редко снятых мест: ' + hl : ''}` : hl ? `Горизонтали не получились: точки сняты реже ${ctMaxEdge()} м — места показаны красным` : 'Горизонтали не получились: перепад меньше сечения или мало точек'); };
 }
 function ctClipOut(pts, rects) {
   let parts = [pts];
@@ -8725,6 +8741,7 @@ function filletApply(line, i, Fl, zone) {
 }
 function filletVertex(line) {
   if (['power', 'air'].includes((LINES[line.type] || {}).kind)) { toast('У ЛЭП и линий связи вершины — опоры: скругление убрало бы опору. Скругляют бордюры, дороги, ограды'); return; }
+  if (['indexed', 'cable'].includes((LINES[line.type] || {}).kind) || line.type === 'sleeve') { toast('У сетей вершины — углы поворота: их координаты нужны в исполнительной схеме (ГОСТ Р 51872-2024). Скругляют бордюры, дороги, ограды'); return; }   // сборка 215: ролевая проверка — приёмщик забракует «нарисованную» дугой сеть
   if (typeof routeId === 'function' && routeId(line)) { toast('Линия входит в трассу — от скругления сдвинутся сквозные пикеты. Сначала уберите её из трассы (карточка линии → «Построения и подписи» → «Убрать эту линию из трассы»)'); return; }
   if (hasPk(line)) { toast('У трассы задан начальный ПК — скругление укоротит линию, пикеты съедут. Сначала уберите ПК в «Изменить»'); return; }
   if (Array.isArray(line.pd) && line.pd.length) { toast('У линии есть проектные отметки профиля — от скругления они съедут по длине. Скруглите до ввода проектных отметок'); return; }
@@ -10739,7 +10756,7 @@ const CAL_STEPS = ['Приблизьте карту посильнее и нав
   'Проверка: наведите крестик на 3-ю точку ЧЕРТЕЖА (в стороне от линии между первыми двумя) и нажмите «Отметить»',
   'Наведите крестик на это же место НА МЕСТНОСТИ или встаньте на него и нажмите «По GPS»'];
 // плоские координаты [восток, север] места в системе привязки (своя система чертежа, не «текущая» — её могут сменить по ходу)
-function calPlane(ll, c, zone) { const q = proj4('WGS84', crsById(c.crs).def(zone), [ll[1], ll[0]]); return [q[0], q[1]]; }
+function calPlane(ll, c, zone) { const q = (typeof projFwd === 'function' ? projFwd : (d, c) => proj4('WGS84', d, c))(crsById(c.crs).def(zone), [ll[1], ll[0]]); return [q[0], q[1]]; }
 function calInv(c, E, N) {                                              // плоские координаты временного чертежа → координаты чертежа
   const s = c.sim, d = s.a * s.a + s.b * s.b, u = E - s.tx, v = N - s.ty;
   return [(s.a * u + s.b * v) / d, (s.a * v - s.b * u) / d];
@@ -11256,7 +11273,7 @@ async function offlineInfo() {
 // координаты крестика в системе id — чтобы при выборе сразу было видно, какие цифры получатся (как в «Тактической карте»)
 function crsPreview(id) {
   try {
-    const c = crsById(id), ll = map.getCenter(), zone = c.zoned ? Math.floor(ll.lng / 6) + 1 : 0, [y, x] = proj4('WGS84', c.def(zone), [ll.lng, ll.lat]);
+    const c = crsById(id), ll = map.getCenter(), zone = c.zoned ? Math.floor(ll.lng / 6) + 1 : 0, [y, x] = (typeof projFwd === 'function' ? projFwd : (d, c) => proj4('WGS84', d, c))(c.def(zone), [ll.lng, ll.lat]);
     return isFinite(x) && isFinite(y) ? `X ${f2(x)} Y ${f2(y)}` : '—';
   } catch (e) { return '—'; }
 }
@@ -12256,7 +12273,7 @@ function pfOnSheet(r) {                                                 // → {
   if (r.zone == null || typeof crs !== 'function' || !crs().zoned) return same;
   try { const a = fromSk42(r.P.x, r.P.y, r.zone), b = fromSk42(r.F.x, r.F.y, r.zone); if (![a.lat, a.lng, b.lat, b.lng].every(isFinite)) return null;
     const ca = sk42(a.lat, a.lng); if (ca.zone === r.zone) return same;
-    const [fy0, fx0] = proj4('WGS84', gkDef(ca.zone), [b.lng, b.lat]);  // факт — в той же зоне, что проект на листе: стрелка смещения не рвётся на границе зон
+    const [fy0, fx0] = (typeof projFwd === 'function' ? projFwd : (d, c) => proj4('WGS84', d, c))(gkDef(ca.zone), [b.lng, b.lat]);  // факт — в той же зоне, что проект на листе: стрелка смещения не рвётся на границе зон
     return [ca.x, ca.y, fx0, fy0].every(isFinite) ? { px: ca.y, py: ca.x, fx: fy0, fy: fx0 } : null;
   } catch (e) { return null; }
 }
@@ -14536,6 +14553,7 @@ function checkPlan() {
   add('warn', 'Сети без материала / марки', nets.filter(l => !((l.attr || {}).mat || (l.attr || {}).mark)).map(ln));
   if (typeof POLE_MATS !== 'undefined') add('info', 'Опоры без материала — рисуются деревянными', P.filter(p => (POINTS[p.type] || {}).pole && !POLE_MATS.some(m => m[0] === (p.attr || {}).mat)).map(pt), 'Нажмите опору → «Изменить» → «Опора»: дерево, ж/б, металл или ферма');
   add('warn', 'ЛЭП без напряжения', data.lines.filter(l => (LINES[l.type] || {}).kind === 'power' && l.type !== 'lep_lv' && l.state !== 'project' && !String((l.attr || {}).volt || '').trim() && (typeof ozKv !== 'function' || ozKv(l.caption) == null)).map(ln), 'Карточка ЛЭП → «Изменить» → «Напряжение» (10 кВ, 0,4 кВ): пойдёт в подпись и в охранную зону');
+  add('warn', 'ЛЭП: напряжение без единиц (кВ или В)', data.lines.filter(l => ['power', 'air'].includes((LINES[l.type] || {}).kind) && /\d/.test(String((l.attr || {}).volt || '')) && typeof lepFrac === 'function' && !lepFrac(String(l.attr.volt))).map(ln), 'Впишите «10 кВ» или «0,4 кВ» — иначе на чертеже голое число без единиц');   // сборка 215: ролевая проверка
   // висящие концы: конец сети не у колодца, опоры, другой точки и не на другой линии сети
   const xy = a => sk42(a[0], a[1]), near = (c, d) => Math.hypot(c.x - d.x, c.y - d.y) <= DANGLE_M;
   const anchors = P.map(p => sk42(p.lat, p.lng)), netPts = nets.map(l => ({ l, v: l.latlngs.map(xy) }));
@@ -14579,8 +14597,8 @@ function checkPlan() {
   add('info', 'Нет ни одного контрольного измерения', P.length >= 20 && !P.some(p => p.ctrl && p.ctrl.length), 'Карточка точки → «✓ Контроль» на 5–10 % точек');
   { const cl = closePairs(P, CLOSE_PT_M); add('warn', `Точки ближе ${cmText(CLOSE_PT_M)} друг к другу — сняты дважды?`, [...new Set(cl.flat())].map(pt), 'Одну из пары удалите или объедините; если это разные предметы — всё верно'); }
   add('info', `Подписи точек не помещаются на листе 1:${planScale} — лягут друг на друга`, lblClashes(P).map(pt), 'В DXF раздвиньте подписи вручную или уберите лишние; на экране — «Подписи: все»');
-  if (typeof ctOn !== 'undefined' && ctOn && typeof ctResult === 'function') { let R = null; try { R = ctResult(); } catch (e) { console.warn('редко снятые места', e); }
-    if (R && R.holes && R.holes.length) add('info', `Рельеф: редко снятых мест — ${R.holes.length}${R.gapNorm ? ' (шире нормы ГКИНП, табл. 24: для 1:' + planScale + ' между пикетами не больше ' + R.gapNorm + ' м)' : ''}`, true, 'На карте — красным пунктиром. Доснимите пикеты, пока на объекте'); }
+  if (typeof ctOn !== 'undefined' && typeof ctResult === 'function' && (ctOn || data.points.some(inRelief))) { let R = null; try { R = ctResult(); } catch (e) { console.warn('редко снятые места', e); }   // сборка 215: и при выключенных горизонталях — в поле их обычно не включают
+    if (R && R.holes && R.holes.length) add('info', `Рельеф: редко снятых мест — ${R.spots || R.holes.length}${R.gapNorm ? ' (шире нормы ГКИНП, табл. 24: для 1:' + planScale + ' между пикетами не больше ' + R.gapNorm + ' м)' : ''}`, true, ctOn ? 'На карте — красным пунктиром. Доснимите пикеты, пока на объекте' : 'Включите горизонтали (Меню → «Горизонтали по точкам рельефа») — места покажутся красным пунктиром. Доснимите пикеты, пока на объекте'); }
   if (typeof ctOn !== 'undefined' && ctOn && typeof ctNoLabel === 'function') { let R = null, nl = []; try { R = ctResult(); nl = ctNoLabel(R); } catch (e) { console.warn('подписи горизонталей', e); }
     if (nl.length) { const hs = [...new Set(nl.map(L => ctText(L.h, R.step)))]; add('info', `Горизонтали без подписи${nl.some(L => L.thick) ? ' (утолщённые)' : ''} — ${nl.length}: ${hs.slice(0, 8).join(', ')}${hs.length > 8 ? '…' : ''}`, true, 'Подпись ставится только на свободное место — у этих рядом знаки или крутые изгибы, или место заняли другие подписи. В DXF подпишите вручную или раздвиньте знаки'); } }
   return out;
@@ -15153,11 +15171,19 @@ function toDefectSheet() {
   return sheetJoin(rows);
 }
 // сеть, на которой стоит знак (в метрах, без экрана — годится и для выгрузки)
+// сборка 215: вершины линии в плоской системе — один раз на текст вершин и систему (pipeLine звали для каждой точки, и каждый раз все сети пересчитывались заново)
+const NET_LINE_XY = new WeakMap();
+function netLineXY(l) {
+  const k = gkDef(zoneOf(l.latlngs.length ? l.latlngs[0][1] : 0)) + '|' + l.latlngs.join(';'), c = NET_LINE_XY.get(l);
+  if (c && c.k === k) return c;
+  const v = l.latlngs.map(a => sk42(a[0], a[1])), bb = v.reduce((b, q) => [Math.min(b[0], q.x), Math.min(b[1], q.y), Math.max(b[2], q.x), Math.max(b[3], q.y)], [Infinity, Infinity, -Infinity, -Infinity]);
+  const r = { k, v, bb }; NET_LINE_XY.set(l, r); return r;
+}
 function pipeLine(p, only) {                                            // only — какие линии подходят (для отключения — только трубопроводы: кабель рядом не мешает)
   const c = sk42(p.lat, p.lng);
   let best = null, bd = PIPE_SNAP_M;
   for (const l of data.lines) { if (!isNetLine(l) || l.type === 'sleeve' || (only && !only(l))) continue;   // футляр совпадает с трубой — задвижка стоит на трубе
-    const v = l.latlngs.map(a => sk42(a[0], a[1]));
+    const X = typeof netLineXY === 'function' ? netLineXY(l) : { v: l.latlngs.map(a => sk42(a[0], a[1])), bb: [-Infinity, -Infinity, Infinity, Infinity] }, v = X.v; if (c.x < X.bb[0] - bd || c.x > X.bb[2] + bd || c.y < X.bb[1] - bd || c.y > X.bb[3] + bd) continue;   // далеко от рамки линии — ближе PIPE_SNAP_M не будет
     for (let i = 1; i < v.length; i++) { const a = v[i - 1], b = v[i], dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((c.x - a.x) * dx + (c.y - a.y) * dy) / L2));
       const d = Math.hypot(a.x + t * dx - c.x, a.y + t * dy - c.y); if (d < bd) { bd = d; best = l; } } }
   return best;
@@ -15275,7 +15301,7 @@ function shpPrj(zone) {
 function toShpFiles(dir) {
   const lngs = [...data.points.map(p => p.lng), ...data.lines.flatMap(l => l.latlngs.map(a => a[1]))].filter(isFinite).sort((a, b) => a - b);
   if (!lngs.length) return [];
-  const zone = zoneOf(lngs[lngs.length >> 1]), def = gkDef(zone), xy = a => { const [x, y] = proj4('WGS84', def, [a[1], a[0]]); return { x, y }; };
+  const zone = zoneOf(lngs[lngs.length >> 1]), def = gkDef(zone), xy = a => { const [x, y] = (typeof projFwd === 'function' ? projFwd : (d, c) => proj4('WGS84', d, c))(def, [a[1], a[0]]); return { x, y }; };
   const okLine = l => l.latlngs.every(a => isFinite(a[0]) && isFinite(a[1]));
   const ring = pts => { const r = pts.concat([pts[0]]); let s2 = 0; for (let i = 1; i < r.length; i++) s2 += (r[i].x - r[i - 1].x) * (r[i].y + r[i - 1].y); return s2 > 0 ? r : r.reverse(); };   // внешний контур — по часовой
   const layers = [
@@ -15895,7 +15921,7 @@ const GridLayer = L.Layer.extend({
     group.clearLayers();
     if (this._labels) { this._labels.remove(); this._labels = null; }
     const zone = zoneOf(m.getCenter().lng);
-    const toGk = p => { const ll = m.containerPointToLatLng(p); const [y, x] = proj4('WGS84', gkDef(zone), [ll.lng, ll.lat]); return { x, y }; };
+    const toGk = p => { const ll = m.containerPointToLatLng(p); const [y, x] = (typeof projFwd === 'function' ? projFwd : (d, c) => proj4('WGS84', d, c))(gkDef(zone), [ll.lng, ll.lat]); return { x, y }; };
     const corners = [[0, 0], [size.x, 0], [0, size.y], [size.x, size.y]].map(toGk);
     const minX = Math.min(...corners.map(c => c.x)), maxX = Math.max(...corners.map(c => c.x));
     const minY = Math.min(...corners.map(c => c.y)), maxY = Math.max(...corners.map(c => c.y));
