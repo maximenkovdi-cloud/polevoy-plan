@@ -2093,7 +2093,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 206;
+const APP_BUILD = 207;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -8461,6 +8461,46 @@ function arc3(a, b, c, sag) {
   const part = (t0, w) => { const n = Math.max(1, Math.ceil(w / step - 1e-9)), out = []; for (let k = 1; k < n; k++) { const t = t0 + dir * w * k / n; out.push({ x: cx + r * Math.cos(t), y: cy + r * Math.sin(t) }); } return out; };
   return { r, cx, cy, len: r * (w1 + w2), ab: part(ta, w1), bc: part(tb, w2) };
 }
+// DXF (сборка 207): вершины, лежащие подряд на одной окружности (скруглённая вершина, окружность), уходят дугой —
+// у вершины «выпуклость» (группа 42, тангенс четверти угла дуги); сами вершины те же. Не меньше 5 вершин, отход от окружности до 2 мм, излом в вершине до 40°.
+const DXF_ARC_TOL_M = 0.002, DXF_ARC_MIN_PTS = 5, DXF_ARC_MAX_TURN = 40, DXF_ARC_MAX_RUN = 360;   // длинная дуга — кусками до 360 вершин: проверка куска не растёт квадратом
+function dxfArcBulges(P, closed) {
+  const n = Array.isArray(P) ? P.length : 0; if (n < DXF_ARC_MIN_PTS - (closed ? 1 : 0) || !P.every(p => p && isFinite(p.x) && isFinite(p.y))) return null;
+  const len = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
+  const turn = (a, b, c) => { const ax = b.x - a.x, ay = b.y - a.y, bx = c.x - b.x, by = c.y - b.y; return len(a, b) > 1e-4 && len(b, c) > 1e-4 ? Math.atan2(ax * by - ay * bx, ax * bx + ay * by) * 180 / Math.PI : NaN; };
+  let r0 = 0;   // у замкнутой — начать с угла или прямого места, чтобы дуга через первую вершину не разорвалась
+  if (closed) for (let v = 0; v < n; v++) { const t = Math.abs(turn(P[(v - 1 + n) % n], P[v], P[(v + 1) % n])); if (!(t > 1e-6) || t > DXF_ARC_MAX_TURN) { r0 = v; break; } }
+  const Q = closed ? [...P.slice(r0), ...P.slice(0, r0), P[r0]] : P, m = Q.length, q = new Array(m).fill(0);
+  const fits = (a, e) => {
+    let sg = 0;
+    for (let i = a + 1; i < e; i++) { const t = turn(Q[i - 1], Q[i], Q[i + 1]); if (!(Math.abs(t) > 1e-9) || Math.abs(t) > DXF_ARC_MAX_TURN || (sg && Math.sign(t) !== sg)) return null; sg = Math.sign(t); }
+    if (!(len(Q[e - 1], Q[e]) > 1e-4)) return null;
+    // окружность — по всем вершинам куска (наименьшие квадраты, от первой вершины): координаты DXF округлены до мм, по трём точкам центр уходит
+    const ox = Q[a].x, oy = Q[a].y; let k = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, sxz = 0, syz = 0, sz = 0;
+    for (let i = a; i <= e; i++) { const x = Q[i].x - ox, y = Q[i].y - oy, z = x * x + y * y; k++; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y; sxz += x * z; syz += y * z; sz += z; }
+    const det3 = (a1, b1, c1, a2, b2, c2, a3, b3, c3) => a1 * (b2 * c3 - b3 * c2) - b1 * (a2 * c3 - a3 * c2) + c1 * (a2 * b3 - a3 * b2);
+    const D0 = det3(sxx, sxy, sx, sxy, syy, sy, sx, sy, k); if (!(Math.abs(D0) > 0)) return null;
+    const D = det3(-sxz, sxy, sx, -syz, syy, sy, -sz, sy, k) / D0, E = det3(sxx, -sxz, sx, sxy, -syz, sy, sx, -sz, k) / D0, F = det3(sxx, sxy, -sxz, sxy, syy, -syz, sx, sy, -sz) / D0;
+    const A = { cx: ox - D / 2, cy: oy - E / 2, r: Math.sqrt(D * D / 4 + E * E / 4 - F) };
+    if (!isFinite(A.r) || A.r > ARC3_MAX_R) return null;
+    for (let i = a; i <= e; i++) if (Math.abs(Math.hypot(Q[i].x - A.cx, Q[i].y - A.cy) - A.r) > DXF_ARC_TOL_M) return null;
+    return A;
+  };
+  let a = 0, any = false;
+  while (a + DXF_ARC_MIN_PTS - 1 < m) {
+    let e = a + DXF_ARC_MIN_PTS - 1, A = fits(a, e); if (!A) { a++; continue; }
+    for (let B; e + 1 < m && e - a < DXF_ARC_MAX_RUN && (B = fits(a, e + 1)); ) { e++; A = B; }
+    const bu = [], ang = [];
+    for (let i = a; i < e; i++) { const ux = Q[i].x - A.cx, uy = Q[i].y - A.cy, vx = Q[i + 1].x - A.cx, vy = Q[i + 1].y - A.cy, t = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy); ang.push(Math.abs(t)); bu.push(Math.tan(t / 4)); }
+    const sweep = ang.reduce((s2, t) => s2 + t, 0);
+    if (A.r * (1 - Math.cos(Math.min(sweep, Math.PI) / 2)) < ARC3_FLAT_M) { a = Math.max(a + 1, e - DXF_ARC_MIN_PTS + 2); continue; }   // почти прямая (стрелка всего куска меньше 1 см) — не дуга; дугу сразу за ней — не пропустить
+    bu.forEach((b, j) => { q[a + j] = b; });
+    any = true; a = e;
+  }
+  if (!any) return null;
+  const out = new Array(n).fill(0); for (let i = 0; i < n; i++) out[closed ? (i + r0) % n : i] = q[i];
+  return out;
+}
 // вставка вершин дуги вокруг вершины i: линия, высоты, номера и глубины идут за своими вершинами; новые вершины — без отметок и номеров
 function arc3Apply(line, i, A, zone) {
   const V = line.latlngs, n = V.length, closed = !!(LINES[line.type] || {}).closed, ins = P => xyLL(P, zone);
@@ -12423,8 +12463,9 @@ function toDxf() {
         for (let i = a; i <= b; i++) ent(0, 'VERTEX', 8, z3 ? lay : layN, 10, f3(V3[i].x), 20, f3(V3[i].y), 30, z3 ? V3[i].z.toFixed(3) : 0, 70, z3 ? 32 : 0); ent(0, 'SEQEND', 8, z3 ? lay : layN); };
       seg(0, ka, false); seg(ka, kb, true); seg(kb, V3.length - 1, false);
     } else for (const part of NL ? NL.parts : [V3]) {
+      const bu = !zs && !NL && typeof dxfArcBulges === 'function' ? dxfArcBulges(part, !!sp.closed) : null;   // дуги — только у плоской линии: в 3D-полилинии DXF дуг нет
       ent(0, 'POLYLINE', 8, layAx, ...(lt ? [6, lt.name] : []), 66, 1, 10, 0, 20, 0, 30, 0, 70, (zs ? 8 : 0) | (sp.closed && !NL ? 1 : 0));
-      for (const q of part) ent(0, 'VERTEX', 8, layAx, 10, f3(q.x), 20, f3(q.y), 30, zs ? q.z.toFixed(3) : 0, 70, zs ? 32 : 0);
+      part.forEach((q, i) => ent(0, 'VERTEX', 8, layAx, 10, f3(q.x), 20, f3(q.y), 30, zs ? q.z.toFixed(3) : 0, ...(bu && bu[i] ? [42, bu[i].toFixed(8)] : []), 70, zs ? 32 : 0));
       ent(0, 'SEQEND', 8, layAx);
     }
     if (ozOn) { const w = ozWidth(l) || (typeof ozSite === 'function' ? ozSite(l, V3, data.lines, m => m.latlngs.map(ll => { const c = sk42(ll[0], ll[1]); return { x: +f3(c.y), y: +f3(c.x) }; })) : null);
