@@ -2093,7 +2093,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 208;
+const APP_BUILD = 209;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -5709,10 +5709,53 @@ function gsiReduce(stn, W, ht) {
   else return null;
   if (!(hd > GSI_MIN_HD) || !isFinite(hd)) return null;                 // отвесный луч (V = 0 или 180) — не точка
   const a = hz * Math.PI / 180;
-  return { e: stn.e + hd * Math.sin(a), n: stn.n + hd * Math.cos(a), h: stn.h != null && dh != null ? stn.h + (stn.hi || 0) + dh - (ht || 0) : null };
+  return { e: stn.e + hd * Math.sin(a), n: stn.n + hd * Math.cos(a), h: stn.h != null && dh != null ? stn.h + (stn.hi || 0) + dh - (ht || 0) : null, hd, hz };
+}
+// Сборка 209: доориентирование круга по задней точке (необязательно). m — замер на заднюю точку { e0, n0, hz }, известная точка — kx (север), ky (восток).
+// Поправка круга d = дирекционный угол «станция → точка» − отсчёт Hz; dist — расстояние по координатам (сверить с замером)
+function gsiBackTurn(m, kx, ky) {
+  if (!m || ![m.e0, m.n0, m.hz, kx, ky].every(isFinite)) return null;
+  const dist = Math.hypot(ky - m.e0, kx - m.n0); if (!(dist > GSI_MIN_HD)) return null;
+  const az = Math.atan2(ky - m.e0, kx - m.n0) * 180 / Math.PI;
+  return { d: ((az - m.hz) % 360 + 540) % 360 - 180, dist };
+}
+// посчитанные точки станции st — повернуть на d градусов вокруг станции; прочие строки — как есть (новый массив)
+function gsiTurn(rows, st, d) {
+  return rows.map(r => {
+    if (!r.red || r.st !== st || !r.o || !isFinite(d)) return r;
+    const hz = r.o.hz + d, a = hz * Math.PI / 180;
+    return { ...r, x: r.o.n0 + r.o.hd * Math.cos(a), y: r.o.e0 + r.o.hd * Math.sin(a), o: { ...r.o, hz } };
+  });
+}
+// замер на заднюю точку правдоподобен: расстояния сходятся до 0,5 м (у длинных — до 1 %)
+const GSI_BACK_TOL_M = 0.5, GSI_BACK_TOL_K = 0.01;
+function gsiBackFits(hd, dist) { return isFinite(hd) && isFinite(dist) && Math.abs(hd - dist) <= Math.max(GSI_BACK_TOL_M, GSI_BACK_TOL_K * dist); }
+function gsiDms(d) { const t = Math.round(Math.abs(d) * 3600); return (d < 0 ? '−' : '+') + Math.floor(t / 3600) + '°' + String(Math.floor(t % 3600 / 60)).padStart(2, '0') + '′' + String(t % 60).padStart(2, '0') + '″'; }
+// спросить заднюю точку по станциям: замер в файле с номером точки, которая есть в файле с координатами или на плане. Кандидатов нет — как было
+function gsiOrientAsk(P, v) {
+  if (!v || !Array.isArray(P.raw) || !P.raw.length) return v;
+  const byNo = new Map();
+  for (const r of P.rows) if (!r.red && r.no && !byNo.has(r.no)) byNo.set(r.no, { x: r.x, y: r.y, src: 'в файле' });
+  for (const p of data.points || []) if (p && p.no != null && isFinite(p.lat) && isFinite(p.lng) && !byNo.has(String(p.no))) { const c = sk42(p.lat, p.lng); byNo.set(String(p.no), { x: c.x, y: c.y, src: 'на плане', map: true }); }
+  const sts = [...new Set(v.rows.filter(r => r.red).map(r => r.st))];
+  const cands = sts.map(st => ({ st, list: P.raw.filter(m => m.st === st && byNo.has(m.no)).map(m => { const k = byNo.get(m.no), ky = k.map && m.e0 < 1e6 && k.y >= 1e6 ? k.y % 1e6 : k.y; return { m, k, t: gsiBackTurn(m, k.x, ky) }; }).filter(c => c.t && gsiBackFits(c.m.hd, c.t.dist)).sort((a, b) => Math.abs(a.m.hd - a.t.dist) - Math.abs(b.m.hd - b.t.dist)) })).filter(c => c.list.length);   // номер совпал случайно — расстояния не сойдутся
+  if (!cands.length) return v;
+  return new Promise(resolve => {
+    showSheet(`<div class="sh-head"><b>Ориентирование круга по задней точке</b><button class="x" data-close>×</button></div><div class="form">
+      <div class="hint" style="margin-bottom:6px">Если круг на станции не ориентировали, выберите замер на известную точку — точки станции повернутся. Сверьте расстояния: по замеру и по координатам должны почти совпасть (точки с расхождением больше 0,5 м не предлагаются). Станцию ставили дважды на одном пункте — поворот ляжет на обе установки.</div>
+      ${cands.map((c, i) => `<label style="display:block;margin:6px 0 2px">Станция <b>${esc(c.st || 'без станции')}</b></label><select data-ori="${i}" style="width:100%;min-height:44px"><option value="">не доориентировать (круг как в приборе)</option>${c.list.map((q, j) => `<option value="${j}">т. ${esc(q.m.no)} (${q.k.src}): поворот ${gsiDms(q.t.d)}; по замеру ${f2(q.m.hd)} м, по координатам ${f2(q.t.dist)} м, расхождение ${Math.round(Math.abs(q.m.hd - q.t.dist) * 100)} см</option>`).join('')}</select>`).join('')}
+      <div class="acts"><button class="btn" data-close>Отмена</button><button class="btn primary" id="gsiOri">Загрузить</button></div></div>`);
+    let done = false; const end = x => { if (done) return; done = true; closeSheet(); resolve(x); };
+    $('sheet').onclick = e => { if (e.target === $('sheet') || e.target.closest('[data-close]')) end(null); };
+    $('gsiOri').onclick = () => {
+      let rows = v.rows; const said = [];
+      for (const sel of document.querySelectorAll('#sheetPanel [data-ori]')) { const c = cands[+sel.dataset.ori], q = sel.value === '' ? null : c.list[+sel.value]; if (!q) continue; rows = gsiTurn(rows, c.st, q.t.d); said.push(`станция ${esc(c.st || 'без станции')} доориентирована по т. ${esc(q.m.no)}: круг повёрнут на ${gsiDms(q.t.d)}`); }
+      end({ ...v, rows, note: v.note + (said.length ? '<br>' + said.join('; ') + '.' : '') });
+    };
+  });
 }
 function gsiParse(txt) {
-  const rows = [], st = new Map(), stName = new Map(), stKey = (n0, e0) => 'X ' + n0.toFixed(2) + ' Y ' + e0.toFixed(2); let skipped = 0, noXY = 0, reduced = 0, cur = '', nextCode = '', stn = null, ht = 0, hiNext = null;
+  const rows = [], st = new Map(), stName = new Map(), stKey = (n0, e0) => 'X ' + n0.toFixed(2) + ' Y ' + e0.toFixed(2); let skipped = 0, noXY = 0, reduced = 0, cur = '', nextCode = '', stn = null, ht = 0, hiNext = null; const raws = [];
   for (const raw of String(txt || '').split(/\r?\n/).slice(0, GSI_MAX_LINES)) {
     const star = /^\s*\*/.test(raw), line = raw.trim().replace(/^\*/, ''); if (!line) continue;
     const W = {}; let bad = false;
@@ -5736,7 +5779,8 @@ function gsiParse(txt) {
       if (se != null && sn != null) cur = stName.get(stKey(sn, se)) || stKey(sn, se);
       const code = W['41'] ? gsiText(W['41']) : W['71'] ? gsiText(W['71']) : nextCode; nextCode = '';
       st.set(cur, (st.get(cur) || 0) + 1); reduced++;
-      rows.push({ no: no || String(rows.length + 1), x: R.n, y: R.e, h: R.h, code: code === '0' ? '' : code, st: cur, red: true });
+      const o = { e0: stn.e, n0: stn.n, hd: R.hd, hz: R.hz }; raws.push({ st: cur, no, ...o });   // для доориентирования по задней точке
+      rows.push({ no: no || String(rows.length + 1), x: R.n, y: R.e, h: R.h, code: code === '0' ? '' : code, st: cur, red: true, o });
       continue;
     }
     if (e == null || n == null) {
@@ -5751,19 +5795,20 @@ function gsiParse(txt) {
     rows.push({ no: no || String(rows.length + 1), x: n, y: e, h, code: code === '0' ? '' : code, st: cur });
   }
   // посчитанная точка, которая в файле есть и с координатами прибора (или посчитана второй раз — второй круг), — лишняя
-  for (const r of rows) r.st = stName.get(r.st) || r.st;                // станция названа ниже своих замеров — те же имена у всех её точек
+  for (const r of rows.concat(raws)) r.st = stName.get(r.st) || r.st;                // станция названа ниже своих замеров — те же имена у всех её точек
   const key = r => r.st + '\u0000' + r.no, exact = new Set(rows.filter(r => !r.red).map(key)), seen = new Set();
   const out = rows.filter(r => { if (!r.red) return true; const k = key(r); if (exact.has(k) || seen.has(k)) return false; seen.add(k); return true; });
   const redDup = rows.length - out.length; reduced -= redDup;
   for (const k of st.keys()) st.set(k, 0); for (const r of out) st.set(r.st, (st.get(r.st) || 0) + 1);
-  return { rows: out, skipped, noXY, reduced, redDup, stations: [...st.entries()].filter(([, k]) => k > 0).map(([name, k]) => ({ st: name, n: k })) };
+  return { rows: out, skipped, noXY, reduced, redDup, raw: raws, stations: [...st.entries()].filter(([, k]) => k > 0).map(([name, k]) => ({ st: name, n: k })) };
 }
 // файл GSI → строки для загрузки съёмки; станций несколько — спросить, с каких брать. Возвращает { rows, skipped, note } или null (отказ, пусто)
 function gsiRows(txt) {
   const P = gsiParse(txt);
   if (!P.rows.length) { toast(P.noXY ? `В файле GSI только углы и расстояния (строк: ${P.noXY}), а посчитать их не получилось: нет координат станции (слова 84, 85) или расстояния. Выгрузите из прибора файл с координатами (слова 81, 82, 83) или с записью станции` : 'Файл похож на GSI, но точек с координатами в нём не нашёл'); return Promise.resolve(null); }
   const note = picked => `<br>Файл тахеометра GSI: ${picked.length > 1 || picked[0].st ? 'станций — ' + picked.length + ' (' + picked.map(q => esc(q.st || 'без станции')).slice(0, 8).join(', ') + (picked.length > 8 ? '…' : '') + ')' : 'станции в файле не записаны'}${P.reduced ? '; посчитано по углам и расстояниям от станции: ' + P.reduced + (P.redDup ? ' (повторов убрано: ' + P.redDup + ')' : '') + '. <b>Проверьте ориентирование:</b> горизонтальный круг взят как ориентирован прибор — сверьте с известной точкой' : ''}${P.noXY ? '; строк без координат (только углы и расстояния): ' + P.noXY + ' — не загружены' : ''}.`;
-  if (P.stations.length < 2) return Promise.resolve({ rows: P.rows, skipped: P.skipped, note: note(P.stations) });
+  const ori = v => v && P.reduced && typeof gsiOrientAsk === 'function' ? gsiOrientAsk(P, v) : v;   // задняя точка — только если есть посчитанные точки
+  if (P.stations.length < 2) return Promise.resolve(ori({ rows: P.rows, skipped: P.skipped, note: note(P.stations) }));
   return new Promise(resolve => {
     showSheet(`<div class="sh-head"><b>Файл тахеометра: с каких станций брать точки</b><button class="x" data-close>×</button></div><div class="form">
       <div class="hint" style="margin-bottom:6px">Снимите галочки у станций, которые не нужны (например, вчерашние).</div>
@@ -5777,7 +5822,7 @@ function gsiRows(txt) {
       const keep = new Set(on.map(q => q.st));
       end({ rows: P.rows.filter(r => keep.has(r.st)), skipped: P.skipped, note: note(on) });
     };
-  });
+  }).then(ori);
 }
 function surveyImport() {
   const inp = document.createElement('input');
