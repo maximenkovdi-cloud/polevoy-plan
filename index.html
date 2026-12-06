@@ -2093,7 +2093,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 211;
+const APP_BUILD = 212;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -8084,6 +8084,7 @@ function buildMenu(kind, obj) {
       ...(typeof routeJoin === 'function' && !routeId(obj) ? [{ id: 'route', text: '⛓ Объединить в трассу: сквозные пикеты, знаки и профиль (линии остаются отдельными)' }] : []),
       ...(typeof routeJoin === 'function' && routeId(obj) ? [{ id: 'routeprof', text: '⛓ Профиль всей трассы (PDF)' }, { id: 'routeved', text: '⛓ Ведомость отметок заложения по всей трассе (CSV)' }, { id: 'route', text: '⛓ Трасса: добавить продолжение' }, { id: 'routeoff', text: '⛓ Убрать эту линию из трассы' }, { id: 'routeall', text: '⛓ Разобрать трассу целиком' }] : [])]),
     ...(typeof arcVertex === 'function' && obj.latlngs.length >= 3 ? [{ id: 'arc3', text: '◠ Скруглить вершину под крестиком: дуга через три точки (бордюр, поворот)' }] : []),
+    ...(typeof filletVertex === 'function' && obj.latlngs.length >= 3 ? [{ id: 'fillet', text: '◜ Скругление радиусом: дуга, касательная к обеим прямым (угол дороги, бордюра)' }] : []),
     { id: 'rev', text: '⇄ Развернуть направление' }, { id: 'move', text: '⇲ Сдвинуть или копировать' },
     { id: 'rot', text: '⟳ Повернуть на угол' }, { id: 'mir', text: '⇋ Зеркально отразить' },
     ...(closed && obj.latlngs.length >= 4 ? [{ id: 'square', text: '∟ Выпрямить углы (дом, снятый по GPS)' }] : []),
@@ -8107,6 +8108,7 @@ function buildMenu(kind, obj) {
     if (a === 'split') splitLine(obj);
     if (a === 'join') chooseLine('Коснитесь линии, которую присоединить к L' + (obj.no || ''), t => joinLines(obj, t));
     if (a === 'arc3') arcVertex(obj);
+    if (a === 'fillet') filletVertex(obj);
     if (a === 'rev') reverseLine(obj);
     if (a === 'route') routeJoin(obj);
     if (a === 'routeprof') routeProfile(obj);
@@ -8667,6 +8669,64 @@ function arcVertex(line) {
     save(); redrawAll(); showCard('line', line);
     toast(`L${line.no || ''}: дуга радиусом ${f2(A.r / k)} м, добавлено вершин: ${add}${(data.points || []).some(p => (p.attr || {}).pk === line.id) ? ' — линия стала длиннее, подписи пикет-смещения за кривой сдвинулись' : ''} — ↶ вернёт`);
   });
+}
+// Сборка 212: скругление угла радиусом (как Carlson «PC…PT», GeoniCS «сопряжение»): прямые a–b и b–c касаются дуги радиуса R в точках PC и PT,
+// вершина угла b (пересечение прямых) уходит с линии, вместо неё — PC, вершины дуги, PT. Координаты — плоские (как у arc3).
+function filletAt(a, b, c, R, sag) {
+  if (![a, b, c].every(p => p && isFinite(p.x) && isFinite(p.y)) || !(R > 0)) return null;
+  const la = Math.hypot(a.x - b.x, a.y - b.y), lc = Math.hypot(c.x - b.x, c.y - b.y); if (!(la > 0) || !(lc > 0)) return null;
+  const u1 = { x: (a.x - b.x) / la, y: (a.y - b.y) / la }, u2 = { x: (c.x - b.x) / lc, y: (c.y - b.y) / lc };
+  const th = Math.acos(Math.max(-1, Math.min(1, u1.x * u2.x + u1.y * u2.y))), dl = Math.PI - th;   // th — угол между прямыми у вершины, dl — угол поворота
+  if (!(dl > 1e-3) || !(th > 1e-3)) return null;                        // прямая или разворот назад — скруглять нечего
+  const tq = Math.tan(dl / 2), T = R * tq, rMax = Math.min(la, lc) / tq;
+  if (T > Math.min(la, lc) + 1e-9) return { fit: false, r: R, rMax, T };
+  const pc = { x: b.x + u1.x * T, y: b.y + u1.y * T }, pt = { x: b.x + u2.x * T, y: b.y + u2.y * T };
+  const wx = u1.x + u2.x, wy = u1.y + u2.y, wl = Math.hypot(wx, wy), dc = R / Math.sin(th / 2), cx = b.x + wx / wl * dc, cy = b.y + wy / wl * dc;
+  const t0 = Math.atan2(pc.y - cy, pc.x - cx), dir = Math.sign((pc.x - cx) * (pt.y - cy) - (pc.y - cy) * (pt.x - cx)) || 1;
+  const step = 2 * Math.acos(Math.max(-1, Math.min(1, 1 - Math.min(R, sag > 0 ? sag : ARC3_SAG_M) / R)));
+  const n = Math.min(ARC3_MAX_PTS, Math.max(4, Math.ceil(dl / step - 1e-9), Math.ceil(dl / (Math.PI / 6) - 1e-9)));   // не меньше 4 частей и не больше 30° на часть — в DXF уйдёт дугой
+  const pts = [pc]; for (let k = 1; k < n; k++) { const t = t0 + dir * dl * k / n; pts.push({ x: cx + R * Math.cos(t), y: cy + R * Math.sin(t) }); } pts.push(pt);
+  return { fit: true, r: R, rMax, T, len: R * dl, cx, cy, pc, pt, pts, la, lc };
+}
+// замена вершины i на точки скругления; отметки PC и PT — по прямой между вершиной угла и соседом (если обе известны), вершины дуги — без отметок и номеров
+function filletApply(line, i, Fl, zone) {
+  const V = line.latlngs, n = V.length, ia = (i - 1 + n) % n, ic = (i + 1) % n;
+  const hs = V.map((_, k) => (line.hs && line.hs[k]) || null), nos = Array.isArray(line.nos) ? V.map((_, k) => line.nos[k] != null ? line.nos[k] : null) : null, dep = line.tdep ? V.map((_, k) => line.tdep[k] != null ? line.tdep[k] : '') : null;
+  const hb = hs[i] && hasH(hs[i].h) ? +hs[i].h : null, hAt = (k, d, L0) => hb != null && hs[k] && hasH(hs[k].h) ? { h: +(hb + (+hs[k].h - hb) * d / L0).toFixed(3) } : null;   // только отметка: имя и код вершины угла на концы дуги не переходят
+  const H = Fl.pts.map((_, j) => j === 0 ? hAt(ia, Fl.T, Fl.la) : j === Fl.pts.length - 1 ? hAt(ic, Fl.T, Fl.lc) : null);
+  V.splice(i, 1, ...xyLL(Fl.pts, zone)); hs.splice(i, 1, ...H);
+  if (nos) nos.splice(i, 1, ...Fl.pts.map(() => null)); if (dep) dep.splice(i, 1, ...Fl.pts.map(() => ''));
+  if (hs.some(Boolean)) line.hs = hs; else delete line.hs;
+  if (nos) line.nos = nos;
+  if (dep) { if (dep.some(hasH)) line.tdep = dep; else delete line.tdep; }
+  delete line.vol; if (line.attr && line.attr.circle) delete line.attr.circle;
+  return Fl.pts.length;
+}
+function filletVertex(line) {
+  if (['power', 'air'].includes((LINES[line.type] || {}).kind)) { toast('У ЛЭП и линий связи вершины — опоры: скругление убрало бы опору. Скругляют бордюры, дороги, ограды'); return; }
+  if (typeof routeId === 'function' && routeId(line)) { toast('Линия входит в трассу — от скругления сдвинутся сквозные пикеты. Сначала уберите её из трассы (карточка линии → «Построения и подписи» → «Убрать эту линию из трассы»)'); return; }
+  if (hasPk(line)) { toast('У трассы задан начальный ПК — скругление укоротит линию, пикеты съедут. Сначала уберите ПК в «Изменить»'); return; }
+  if (Array.isArray(line.pd) && line.pd.length) { toast('У линии есть проектные отметки профиля — от скругления они съедут по длине. Скруглите до ввода проектных отметок'); return; }
+  const V = line.latlngs, n = V.length, closed = !!(LINES[line.type] || {}).closed, c = map.latLngToContainerPoint(map.getCenter());
+  let i = -1, bd = Infinity; V.forEach((a, k) => { const q = map.latLngToContainerPoint(a), d = Math.hypot(q.x - c.x, q.y - c.y); if (d < bd) { bd = d; i = k; } });
+  if (i < 0 || bd > SPLIT_SNAP_PX) { toast('Наведите крестик на вершину угла'); return; }
+  if (!closed && (i === 0 || i === n - 1)) { toast('Это конец линии: наведите крестик на вершину угла, у которой есть соседи с обеих сторон'); return; }
+  const { zone, P } = lineXY(V), k = gkScale(L.latLng(V[i]), zone), A = P[(i - 1 + n) % n], B = P[i], C = P[(i + 1) % n];
+  const probe = filletAt(A, B, C, k, ARC3_SAG_M);
+  if (!probe) { toast('Скруглять нечего: у вершины линия идёт прямо (или назад)'); return; }
+  const rMax = Math.floor(probe.rMax / k * 100) / 100, nm = (line.nos || [])[i], hb = ((line.hs || [])[i] || {}).h;
+  const last = Number(pref('filletR', 0)), r0 = last > 0 && last <= rMax ? last : Math.min(rMax, 10);   // радиус — с округлением вниз до см: введённое показанное число всегда помещается
+  openForm('Скругление радиусом · L' + (line.no || ''), [
+    { key: 'r', label: `Радиус, м (не больше ${f2(rMax)} — иначе дуга выйдет за соседние вершины)`, value: f2(r0).replace('.', ','), type: 'number',
+      hint: `Вершина угла уйдёт с линии${nm != null && nm !== '' ? ' (номер ' + String(nm) + ')' : ''}${hasH(hb) ? ', её отметка разойдётся по концам дуги по прямой' : ''}; концы дуги — на прямых, дальше линия та же. ↶ вернёт.` }
+  ], v => {
+    const R = parseNum(String(v.r)); if (!(R > 0) || R > rMax + 1e-6) { toast(`Радиус — от 0 до ${f2(rMax)} м`); return false; }
+    if (lineById(line.id) !== line || line.latlngs.length !== n) { toast('План изменился — повторите'); return false; }
+    const Fl = filletAt(A, B, C, R * k, ARC3_SAG_M); if (!Fl || !Fl.fit) { toast('Дуга с таким радиусом не помещается'); return false; }
+    setPref('filletR', R); filletApply(line, i, Fl, zone);
+    save(); redrawAll(); showCard('line', line);
+    toast(`L${line.no || ''}: скругление R = ${f2(R)} м, длина дуги ${f2(Fl.len / k)} м, касательные по ${f2(Fl.T / k)} м — ↶ вернёт`);
+  }, 'Скруглить');
 }
 function reverseLine(line) {
   if (typeof routeId === 'function' && routeId(line)) { toast('Линия входит в трассу — участки идут друг за другом. Сначала уберите её из трассы (карточка линии → «Построения и подписи» → «Убрать эту линию из трассы»)'); return; }
