@@ -2093,7 +2093,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 209;
+const APP_BUILD = 210;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -6826,6 +6826,16 @@ function ctPlaceLbl(marks, free, take) {
   const placed = main.slice();
   for (const m0 of marks) { if (!m0.thin || placed.some(q => Math.hypot(q.x - m0.x, q.y - m0.y) < far)) continue; const m = free(m0) ? m0 : ctSlide(m0, free); if (!m || placed.some(q => q !== m && Math.hypot(q.x - m.x, q.y - m.y) < far)) continue; placed.push(m); take(m); }   // основные — только там, где поблизости (≈15 см плана) нет другой подписи
   return placed;
+}
+// Сборка 210: утолщённые горизонтали (если утолщённых нет — все) длиной от шага подписей (≈15 см плана), которым подпись не нашла места; места знаков учтены в ctMarks
+function ctNoLabel(R) {
+  if (!R || !Array.isArray(R.lines) || !R.lines.length || !R.marks) return [];
+  const km = DXF_M_PER_MM, need = CT_LBL_EVERY_MM * km, anyThick = R.lines.some(l => l.thick), busy = [];
+  const box = m => { const r = m.w / 2 + 0.5 * km; return { x0: m.x - r, y0: m.y - r, x1: m.x + r, y1: m.y + r }; };
+  const free = m => { const b = box(m); return !busy.some(q => b.x0 < q.x1 && b.x1 > q.x0 && b.y0 < q.y1 && b.y1 > q.y0); };
+  const got = new Set(ctPlaceLbl(R.marks.lbl || [], free, m => busy.push(box(m))).map(m => m.line));
+  const len = pts => { let d = 0; for (let i = 1; i < pts.length; i++) d += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y); return d; };
+  return R.lines.filter(L => (L.thick || !anyThick) && !got.has(L) && len(L.pts) >= need);
 }
 // разрыв горизонтали под подписью: часть линии от s0 до s1 (с зазором) убирается
 function ctCut(L, cuts, gap) {
@@ -13920,6 +13930,11 @@ function actBlocks(kind, v) {                                           // ша�
   }
   return out;
 }
+// Сборка 210: «отпечаток» приложения акта (знаки ГРО или вынесенные точки) в момент, когда акт сделан; разошёлся — данные правили после акта
+function actSig(kind) {
+  const rows = kind === 'gro' ? actGroRows() : actSoRows();
+  return 'v1:' + crc32(new TextEncoder().encode(JSON.stringify(rows)));   // v1 — на случай, если строки приложения поменяются в программе
+}
 const ACT_PARTY_KEYS = ['addr', 'orgDev', 'orgBuild', 'orgDesign', 'repDevSC', 'repDevSCn', 'repBuild', 'repBuildN', 'repBuildSC', 'repBuildSCn', 'repDesign', 'repDesignN', 'repExec', 'repExecN'];
 function actParties() {                                                 // справочник участников объекта — в паспорте (data.meta.acts.p); пустые имена — из подписей исполнительной схемы
   const m = meta(), p = ((m.acts || {}).p) || {}, short = t => String(t || '').trim();
@@ -13986,7 +14001,8 @@ function actForm(kind) {                                                // да�
   ], v => {
     if (v.date && actDate(v.date).startsWith('"__"')) { toast('Дата — в виде 02.12.2026'); return false; }
     if (v.copies && !/^\d{1,2}$/.test(v.copies)) { toast('Экземпляров — число, например 2'); return false; }
-    const keep = { ...v }; data.meta = { ...m, acts: { ...(m.acts || {}), [kind]: keep } }; save();
+    const keep = { ...v }; try { if (typeof actSig === 'function') keep.sig = actSig(kind); } catch (e) { console.warn('отпечаток акта', e); }   // для «Проверки перед сдачей»: данные акта правили после него
+    data.meta = { ...m, acts: { ...(m.acts || {}), [kind]: keep } }; save();
     const vals = { ...P, ...v, objName: String(m.object || '').trim() || v.obj };
     const blocks = [...actBlocks(kind, vals), ...actAppendix(kind, v)];
     download(`${gro ? 'akt_GRO' : 'akt_razbivki_osey'}${v.no ? '_N' + String(v.no).replace(/[^\wА-Яа-яЁё-]+/g, '_') : ''}_${today()}.docx`, makeZip(docxFiles(blocks)), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
@@ -14402,6 +14418,8 @@ function checkPlan() {
   add('warn', 'Сети с отметками: не указано, что это (земля, верх трубы, лоток)', nets.filter(l => (l.hs || []).some(z => z && hasH(z.h)) && !(l.attr || {}).hKind).map(ln), 'Карточка сети → «Изменить» → «Отметки вершин — это»');
   add('warn', 'Трассоискатель указан, а глубин по прибору нет', nets.filter(l => (l.attr || {}).tMethod && !(l.tdep || []).some(hasH)).map(ln), 'Карточка сети → «Вершины» — глубина у вершин');
   add('warn', 'Сети без материала / марки', nets.filter(l => !((l.attr || {}).mat || (l.attr || {}).mark)).map(ln));
+  if (typeof POLE_MATS !== 'undefined') add('info', 'Опоры без материала — рисуются деревянными', P.filter(p => (POINTS[p.type] || {}).pole && !POLE_MATS.some(m => m[0] === (p.attr || {}).mat)).map(pt), 'Нажмите опору → «Изменить» → «Опора»: дерево, ж/б, металл или ферма');
+  add('warn', 'ЛЭП без напряжения', data.lines.filter(l => (LINES[l.type] || {}).kind === 'power' && l.type !== 'lep_lv' && l.state !== 'project' && !String((l.attr || {}).volt || '').trim() && (typeof ozKv !== 'function' || ozKv(l.caption) == null)).map(ln), 'Карточка ЛЭП → «Изменить» → «Напряжение» (10 кВ, 0,4 кВ): пойдёт в подпись и в охранную зону');
   // висящие концы: конец сети не у колодца, опоры, другой точки и не на другой линии сети
   const xy = a => sk42(a[0], a[1]), near = (c, d) => Math.hypot(c.x - d.x, c.y - d.y) <= DANGLE_M;
   const anchors = P.map(p => sk42(p.lat, p.lng)), netPts = nets.map(l => ({ l, v: l.latlngs.map(xy) }));
@@ -14427,6 +14445,9 @@ function checkPlan() {
     if (bc.length) add('warn', `Здания: промер рулеткой расходится с координатами больше ${String(BLD_CTRL_MM).replace('.', ',')} мм плана (${cmText(BLD_CTRL_MM * planScale / 1000)})`, bc.filter(r => r.ok === false).map(r => ln(r.line)), 'СП 47.13330.2016, п. 5.1.17. Проверьте промер и углы зданий; ведомость — Выгрузка → «Контроль зданий»'); }
   if (typeof actParties === 'function' && (actGroRows().length || soList().some(p => p.done))) { const ap = actParties();
     add('info', 'Акты: участники не вписаны — в актах останутся пустые строки', !['repDevSCn', 'repBuildN', 'repDesignN', 'repExecN'].some(k => String(ap[k] || '').trim()), 'Меню → «Акты по 344/пр» → «Участники объекта»: застройщик, строительный контроль, проектировщик, исполнитель'); }
+  if (typeof actSig === 'function') for (const kind of ['gro', 'axes']) { const v = (meta().acts || {})[kind]; if (!v || !v.sig) continue;   // акты до сборки 210 отпечатка не имеют — не проверяются
+    let now = null; try { now = actSig(kind); } catch (e) { console.warn('отпечаток акта', e); }
+    if (now != null && now !== v.sig) add('warn', `${kind === 'gro' ? 'Акт освидетельствования ГРО' : 'Акт разбивки осей'}${v.no ? ' № ' + v.no : ''}${v.date ? ' от ' + v.date : ''} сделан раньше последней правки: ${kind === 'gro' ? 'знаки ГРО' : 'вынесенные точки'} с тех пор изменились`, true, 'Комплект и архив собирают акт заново по новым данным, но со старой датой. Меню → «Акты по 344/пр» — сделайте акт заново (с новой датой) или верните данные'); }
   if (typeof isTitle === 'function' && isTitle(meta())) {             // исполнительная схема: створные точки, надпись об отклонениях, подписи
     add('warn', `Сети: между точками больше ${IS_STEP_M} м`, netPts.filter(({ l, v }) => (((LINES[l.type] || {}).closed && v.length > 2) ? v.concat([v[0]]) : v).some((c, i, w) => i && Math.hypot(c.x - w[i - 1].x, c.y - w[i - 1].y) > IS_STEP_M)).map(x => ln(x.l)), `ГОСТ Р 51872-2024, Г.1.1: на прямых — не реже чем через ${IS_STEP_M} м (на незастроенной территории допустимо 100 м). Доснимите точки на створе`);
     { const pf = isPfSummary();
@@ -14442,6 +14463,8 @@ function checkPlan() {
   add('info', 'Нет ни одного контрольного измерения', P.length >= 20 && !P.some(p => p.ctrl && p.ctrl.length), 'Карточка точки → «✓ Контроль» на 5–10 % точек');
   { const cl = closePairs(P, CLOSE_PT_M); add('warn', `Точки ближе ${cmText(CLOSE_PT_M)} друг к другу — сняты дважды?`, [...new Set(cl.flat())].map(pt), 'Одну из пары удалите или объедините; если это разные предметы — всё верно'); }
   add('info', `Подписи точек не помещаются на листе 1:${planScale} — лягут друг на друга`, lblClashes(P).map(pt), 'В DXF раздвиньте подписи вручную или уберите лишние; на экране — «Подписи: все»');
+  if (typeof ctOn !== 'undefined' && ctOn && typeof ctNoLabel === 'function') { let R = null, nl = []; try { R = ctResult(); nl = ctNoLabel(R); } catch (e) { console.warn('подписи горизонталей', e); }
+    if (nl.length) { const hs = [...new Set(nl.map(L => ctText(L.h, R.step)))]; add('info', `Горизонтали без подписи${nl.some(L => L.thick) ? ' (утолщённые)' : ''} — ${nl.length}: ${hs.slice(0, 8).join(', ')}${hs.length > 8 ? '…' : ''}`, true, 'Подпись ставится только на свободное место — у этих рядом знаки или крутые изгибы, или место заняли другие подписи. В DXF подпишите вручную или раздвиньте знаки'); } }
   return out;
 }
 // пары точек ближе d (м, на плане): сетка с шагом d — сравниваются только соседние клетки
