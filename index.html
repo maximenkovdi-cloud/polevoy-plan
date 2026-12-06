@@ -205,6 +205,7 @@
   #mode .quick { display:flex; gap:6px; overflow-x:auto; flex:1; min-width:0; }
   #mode.codes .hd { flex-wrap:wrap; } #mode.codes .title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; } #mode.codes .quick { order:3; flex-basis:100%; }   /* съёмка по кодам: ряд кодов — своей строкой, во всю ширину */
   #mode .quick button { flex:none; display:flex; align-items:center; gap:4px; min-height:44px; padding:4px 10px; border:1px solid var(--line); border-radius:22px; background:var(--panel); color:var(--ink); font-size:12px; max-width:150px; }
+  #mode .quick button svg { flex:none; }   /* рисунок не сжимается длинным названием */
   #mode .quick button span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #mode .quick button.on { border:2px solid var(--accent); font-weight:700; }
   #stake { position:absolute; left:8px; right:8px; z-index:1000; background:var(--panel); color:var(--ink); border-radius:16px; box-shadow:var(--shadow); padding:10px 12px; display:none; }
@@ -887,6 +888,7 @@ const PLAN_MAX_K = 2, PLAN_HIDE_PX = 2.5, LBL_HIDE_PX = 5;   // 1 м = 2 мм н
 const SYM_MM = 2.7, TAP_PX = 44;
 let SYM_PX = Math.round(SYM_MM * MM);   // точечный знак ≈2,7 мм (колодец 2 мм, столб 1 мм); зона касания — 44 px   // точечный знак ≈2,7 мм (колодец 2 мм, столб 1 мм); зона касания — 44 px
 const RECENT_MAX = 8;          // сколько «последних» знаков помнить
+const QUICK_LINE_W = 44, QUICK_LINE_H = 24;   // сборка 214: рисунок линии на кнопках ряда «последних» и кодов — крупно, чтобы буква сети (В, К, Г…) читалась между штрихами
 
 /* ───────────── Координаты: WGS-84 → плоская система (ГСК-2011, СК-42 или своя МСК) ───────────── */
 
@@ -2093,7 +2095,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 213;
+const APP_BUILD = 214;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -7267,7 +7269,7 @@ function setMode(m) {
   if (selected) hideCard();
   box.style.display = 'block';
   const isPt = mode.kind === 'point', spec = isPt ? POINTS[mode.type] : LINES[mode.type];
-  $('modeTitle').innerHTML = (isPt ? symbolSvg(spec.svg, 26, spec.color) : linePreview(spec, 30, 24)) + (isPt ? '' : `<span>${mode.editId ? '✎ ' : ''}<b class="cnt">${mode.latlngs.length}</b> т.</span>`);
+  $('modeTitle').innerHTML = (isPt ? symbolSvg(spec.svg, 26, spec.color) : linePreview(spec, QUICK_LINE_W, QUICK_LINE_H)) + (isPt ? '' : `<span>${mode.editId ? '✎ ' : ''}<b class="cnt">${mode.latlngs.length}</b> т.</span>`);
   $('modeTitle').title = spec.name;
   const snapBtn = ['snap', snapOn ? 'Привязка: вкл' : 'Привязка: выкл', snapOn ? 'on' : ''];
   const noGps = !!spoof || gpsNoSat(), gpsBtns = [['gps', noGps ? 'GPS ✕' : 'По GPS', noGps ? 'off' : ''], ['measure', noGps ? 'Измерить ✕' : 'Измерить', noGps ? 'off' : '']];
@@ -7280,7 +7282,7 @@ function setMode(m) {
   // ряд «последних» знаков: смена знака одним касанием, без списка
   const recent = mode.editId ? [] : pref('recent.' + mode.kind, []).filter(id => (isPt ? POINTS : LINES)[id]).slice(0, 6);   // в правке знак не меняют (это в карточке)
   $('modeQuick').innerHTML = recent.map(id => { const sp = (isPt ? POINTS : LINES)[id];
-    return `<button data-quick="${id}" class="${id === mode.type ? 'on' : ''}">${isPt ? symbolSvg(sp.svg, 20, netColor(id, sp.color)) : linePreview(sp, 28, 20)}<span>${esc(sp.name)}</span></button>`; }).join('');
+    return `<button data-quick="${id}" class="${id === mode.type ? 'on' : ''}">${isPt ? symbolSvg(sp.svg, 20, netColor(id, sp.color)) : linePreview(sp, QUICK_LINE_W, QUICK_LINE_H)}<span>${esc(sp.name)}</span></button>`; }).join('');
   $('modeQuick').style.display = recent.length ? 'flex' : 'none';
   const nameFocus = document.activeElement && document.activeElement.id === 'modeName' ? document.activeElement.selectionStart : null;   // панель перерисовывается (GPS, привязка) — набор имени не обрывать
   $('modeBtns').innerHTML = btns.map(([a, t, c]) => `<button class="btn ${c || ''}" data-act="${a}">${t}</button>`).join('') + (isPt ? `<input id="modeName" class="mode-name" type="text" maxlength="${MODE_NAME_MAX}" placeholder="Имя точки" aria-label="Имя следующей точки" autocomplete="off" enterkeyhint="done" value="${esc(mode.name || '')}">` : '');   // имя — в свободной клетке рядом с «Готово»
@@ -7288,10 +7290,10 @@ function setMode(m) {
   box.classList.toggle('codes', !!mode.code);
   if (mode.code) {                                                       // съёмка по кодам: ряд кодов и свои действия
     const ct = mode.code.type, csp = POINTS[ct] || LINES[ct] || {}, line = LINES[ct] ? codeOpenLine(ct) : null, pend = !!mode.code.pend[ct];
-    $('modeTitle').innerHTML = (POINTS[ct] ? symbolSvg(csp.svg, 26, csp.color) : linePreview(csp, 30, 24)) + `<span><b>${esc(codeLabel(ct))}</b>${LINES[ct] ? ` · ${line ? line.latlngs.length + ' т.' : pend ? '1 т.' : 'новая'}` : ''}</span>`;
+    $('modeTitle').innerHTML = (POINTS[ct] ? symbolSvg(csp.svg, 26, csp.color) : linePreview(csp, QUICK_LINE_W, QUICK_LINE_H)) + `<span><b>${esc(codeLabel(ct))}</b>${LINES[ct] ? ` · ${line ? line.latlngs.length + ' т.' : pend ? '1 т.' : 'новая'}` : ''}</span>`;
     $('modeTitle').title = 'Код: ' + (csp.name || ct);
     $('modeQuick').innerHTML = codeList().concat(codeList().includes(ct) ? [] : [ct]).map(t => { const sp = POINTS[t] || LINES[t];
-      return `<button data-code="${esc(t)}" class="${t === ct ? 'on' : ''}">${POINTS[t] ? symbolSvg(sp.svg, 20, netColor(t, sp.color)) : linePreview(sp, 28, 20)}<span>${esc(codeLabel(t))}${LINES[t] && (mode.code.open[t] || mode.code.pend[t]) ? ' •' : ''}</span></button>`; }).join('') + '<button data-code="+point"><span>＋ Знак…</span></button><button data-code="+line"><span>＋ Линия…</span></button>';
+      return `<button data-code="${esc(t)}" class="${t === ct ? 'on' : ''}">${POINTS[t] ? symbolSvg(sp.svg, 20, netColor(t, sp.color)) : linePreview(sp, QUICK_LINE_W, QUICK_LINE_H)}<span>${esc(codeLabel(t))}${LINES[t] && (mode.code.open[t] || mode.code.pend[t]) ? ' •' : ''}</span></button>`; }).join('') + '<button data-code="+point"><span>＋ Знак…</span></button><button data-code="+line"><span>＋ Линия…</span></button>';
     $('modeQuick').style.display = 'flex';
     const fold = pref('codeFold', true), closedT = !!(LINES[ct] || {}).closed;   // свёрнуто — панель не съедает пол-экрана
     const cb = [...gpsBtns, ...(LINES[ct] ? [['cundo', '↶ Убрать'], ...(fold ? [] : [['cnew', 'Новая'], ['cclose', 'Замкнуть'], ...(closedT ? [['crect', '▭ По 3 углам']] : [])])] : []), ['done', 'Готово', 'primary'], ...(LINES[ct] ? [['cfold', fold ? '▾ Ещё' : '▴ Меньше']] : [])];
