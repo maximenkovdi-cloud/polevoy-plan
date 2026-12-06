@@ -2093,7 +2093,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 203;
+const APP_BUILD = 204;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -4573,8 +4573,13 @@ function poleLegPts(L) {
   if (L.n === 3) return [[-h, -L.d / 3], [h, -L.d / 3], [0, 2 * L.d / 3]];
   return [[-h, -L.d / 2], [h, -L.d / 2], [h, L.d / 2], [-h, L.d / 2]];
 }
-// азимут оси «поперёк линии»: поперёк первого провода; проводов нет — с запада на восток
-function poleLegAz(a) { const w = poleWires(a); return (((w.length ? w[0] + 90 : 90) % 360) + 360) % 360; }
+// свой поворот стоек: азимут линии у опоры, градусы 0…359; не задан — null (тогда стойки встают по первому проводу)
+function poleLegTurn(a) {
+  if (!a || typeof a.legAz !== 'number' || !Number.isFinite(a.legAz) || a.legAz < 0 || a.legAz >= 360) return null;
+  return a.legAz;
+}
+// азимут оси «поперёк линии»: поперёк заданного направления линии; не задано — поперёк первого провода; проводов нет — с запада на восток
+function poleLegAz(a) { const own = typeof poleLegTurn === 'function' ? poleLegTurn(a) : null; if (own !== null) return (own + 90) % 360; const w = poleWires(a); return (((w.length ? w[0] + 90 : 90) % 360) + 360) % 360; }
 // миллиметров плана в метре у этой опоры (на экране — по текущему виду, в DXF — по масштабу выгрузки); не узнать — 0
 function poleMmPerM(p) {
   if (!p || !isFinite(p.lat) || !isFinite(p.lng) || typeof linePxPerM !== 'function') return 0;
@@ -4649,7 +4654,7 @@ const azDiff = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360
 function editPole(p) {
   const a = p.attr || {};
   let st = { kind: POLE_KINDS.some(k => k[0] === a.kind) ? a.kind : 'lv', mat: POLE_MATS.some(m => m[0] === a.mat) ? a.mat : 'wood', tr: a.tr === true, wires: poleWires(a), stays: poleStays(a), edit: 'wires', sel: -1, volt: typeof a.volt === 'string' ? a.volt : '', cab: a.cab === true, bld: a.bld === true, cabs: typeof a.cabAz === 'number' && Number.isFinite(a.cabAz) && a.cabAz >= 0 && a.cabAz < 360 ? [Math.round(a.cabAz) % 360] : [], con: a.con === true, cons: typeof a.conAz === 'number' && Number.isFinite(a.conAz) && a.conAz >= 0 && a.conAz < 360 ? [Math.round(a.conAz) % 360] : [] };
-  const L0 = typeof poleLegs === 'function' ? poleLegs(a) : null; st.legs = String(L0 ? L0.n : 1); st.legW = L0 ? String(L0.w) : ''; st.legD = L0 && L0.n > 2 ? String(L0.d) : '';
+  const L0 = typeof poleLegs === 'function' ? poleLegs(a) : null; st.legs = String(L0 ? L0.n : 1); st.legW = L0 ? String(L0.w) : ''; st.legD = L0 && L0.n > 2 ? String(L0.d) : ''; st.legAz = L0 && typeof poleLegTurn === 'function' && poleLegTurn(a) !== null ? String(poleLegTurn(a)) : '';
   const near = poleNeighbours(p), fromLines = [...new Set(poleWiresFromLines(p))];
   const seg = (name, list, val) => `<div class="seg" data-seg="${name}" style="flex-wrap:wrap;margin:4px 0 10px">${list.map(([v, t]) => `<button type="button" data-v="${v}" class="${v === val ? 'on' : ''}">${esc(t)}</button>`).join('')}</div>`;
   const R = 120, C = 130;
@@ -4667,7 +4672,7 @@ function editPole(p) {
     showSheet(`<div class="sh-head"><b>Опора ЛЭП / связи</b><button class="x" data-close>×</button></div><div class="form">
       <label>Линия</label>${seg('kind', POLE_KINDS, st.kind)}
       <label>Опора</label>${seg('mat', POLE_MATS, st.mat)}
-      ${typeof poleLegs === 'function' ? `<label>Стоек (А-, П-образная опора, ферма на ногах)</label>${seg('legs', [['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']], st.legs)}${st.legs !== '1' ? `<label for="poleLegW">Между стойками поперёк линии, м</label><input id="poleLegW" inputmode="decimal" value="${esc(st.legW)}" placeholder="например 4.5" autocomplete="off">${st.legs !== '2' ? `<label for="poleLegD">Вдоль линии, м</label><input id="poleLegD" inputmode="decimal" value="${esc(st.legD)}" placeholder="не задано — как поперёк" autocomplete="off">` : ''}<div class="hint" style="margin:2px 0 8px">Стойки рисуются на своих местах, поперёк первого провода, центр — в точке опоры. Если между стойками на плане меньше 1,5 мм — остаётся обычный знак.</div>` : ''}` : ''}
+      ${typeof poleLegs === 'function' ? `<label>Стоек (А-, П-образная опора, ферма на ногах)</label>${seg('legs', [['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']], st.legs)}${st.legs !== '1' ? `<label for="poleLegW">Между стойками поперёк линии, м</label><input id="poleLegW" inputmode="decimal" value="${esc(st.legW)}" placeholder="например 4.5" autocomplete="off">${st.legs !== '2' ? `<label for="poleLegD">Вдоль линии, м</label><input id="poleLegD" inputmode="decimal" value="${esc(st.legD)}" placeholder="не задано — как поперёк" autocomplete="off">` : ''}<label for="poleLegAz">Азимут линии у опоры, ° (если стойки стоят не поперёк первого провода)</label><input id="poleLegAz" inputmode="decimal" value="${esc(st.legAz)}" placeholder="не задано — по первому проводу" autocomplete="off"><div class="hint" style="margin:2px 0 8px">Стойки рисуются на своих местах, поперёк первого провода (или поперёк заданного азимута), центр — в точке опоры. Если между стойками на плане меньше 1,5 мм — остаётся обычный знак.</div>` : ''}` : ''}
       <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="poleTr"${st.tr ? ' checked' : ''} style="width:26px;height:26px"> Трансформатор на опоре</label>
       <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="poleCab"${st.cab ? ' checked' : ''} style="width:26px;height:26px"> Переход в подземный кабель — знак: отрезок 3 мм со штрихом в сторону кабеля</label>
       <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="poleCon"${st.con ? ' checked' : ''} style="width:26px;height:26px"> Консоль от 2 м — «усики» по обе стороны знака</label>
@@ -4714,17 +4719,19 @@ function editPole(p) {
       if (legN > 1 && st.tr) { toast('Трансформатор и несколько стоек вместе не рисуем — уберите одно из двух'); return; }
       if (legN > 1 && !(legW > 0 && legW <= POLE_LEG_MAX_M)) { toast('Между стойками — число в метрах, например 4.5'); return; }
       if (legN > 2 && st.legD !== '' && !(legD > 0 && legD <= POLE_LEG_MAX_M)) { toast('Вдоль линии — число в метрах или пусто'); return; }
+      const legAz = legN > 1 && st.legAz ? parseNum(st.legAz) : NaN;
+      if (legN > 1 && st.legAz && !(legAz >= 0 && legAz <= 360)) { toast('Азимут линии — градусы от 0 до 360 или пусто'); return; }
       p.attr = { ...a, kind: st.kind, mat: st.mat, tr: st.tr, wires: poleWires({ wires: st.wires }), stays: poleStays({ stays: st.stays }), volt: st.volt, cab: st.cab, bld: st.bld, con: st.con };
       if (st.con && st.cons.length) p.attr.conAz = st.cons[0]; else delete p.attr.conAz; if (!p.attr.con) delete p.attr.con;
       if (st.cab && st.cabs.length) p.attr.cabAz = st.cabs[0]; else delete p.attr.cabAz;
       if (!p.attr.cab) delete p.attr.cab; if (!p.attr.bld) delete p.attr.bld;
-      delete p.attr.legs; delete p.attr.legW; delete p.attr.legD;
-      if (legN > 1) { p.attr.legs = legN; p.attr.legW = legW; if (legN > 2 && legD > 0) p.attr.legD = legD; }
+      delete p.attr.legs; delete p.attr.legW; delete p.attr.legD; delete p.attr.legAz;
+      if (legN > 1) { p.attr.legs = legN; p.attr.legW = legW; if (legN > 2 && legD > 0) p.attr.legD = legD; if (legAz >= 0 && legAz <= 360) p.attr.legAz = legAz % 360; }
       if (!p.attr.tr) delete p.attr.tr; if (!p.attr.volt) delete p.attr.volt; if (!p.attr.stays.length) delete p.attr.stays;
       closeSheet(); save(); drawPoints(); frame(); showCard('point', p);
     };
   };
-  const keep = () => { const v = $('poleVolt'); if (v) { st.volt = v.value.trim().slice(0, 40); } const lw = $('poleLegW'), ld = $('poleLegD'); if (lw) st.legW = lw.value.trim().slice(0, 12); if (ld) st.legD = ld.value.trim().slice(0, 12); };
+  const keep = () => { const v = $('poleVolt'); if (v) { st.volt = v.value.trim().slice(0, 40); } const lw = $('poleLegW'), ld = $('poleLegD'); if (lw) st.legW = lw.value.trim().slice(0, 12); if (ld) st.legD = ld.value.trim().slice(0, 12); const lz = $('poleLegAz'); if (lz) st.legAz = lz.value.trim().slice(0, 12); };
   render();
 }
 function editStreetMark(p, s) {
