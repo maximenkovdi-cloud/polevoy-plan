@@ -2093,7 +2093,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 207;
+const APP_BUILD = 208;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -5658,7 +5658,9 @@ function vertexPts() {
 /* ───────────── Файл тахеометра Leica GSI (GSI-8 и GSI-16; строка GSI-16 начинается со «*»).
    Строка — слова через пробел: 2 цифры номера слова, 4 знака сведений (последний — единицы), знак, данные.
    11 — номер точки; 81, 82, 83 — восток, север, отметка точки; 84, 85, 86 — то же для станции; 41 и 71 — код.
-   Единицы: 0 — метры до мм, 6 — до 0,1 мм, 8 — до 0,01 мм; 1 и 7 — футы. Берём только записанные координаты: углы и расстояния (21, 22, 31) не пересчитываем. ───────────── */
+   Единицы: 0 — метры до мм, 6 — до 0,1 мм, 8 — до 0,01 мм; 1 и 7 — футы. Записанные прибором координаты — главнее.
+   Сборка 208: строки без координат, но с углами и расстоянием (21 — Hz, 22 — V зенитное, 31 — наклонное, 32 — горизонтальное, 33 — превышение (для отметки не берётся);
+   87 — высота отражателя, 88 — высота прибора) считаются от станции (84, 85, 86). Hz — как ориентирован прибор; кривизна Земли и рефракция не учитываются. ───────────── */
 const GSI_DIV = { '0': 1000, '1': 1000, '6': 10000, '7': 10000, '8': 100000, '.': 1000 }, GSI_FT_M = 0.3048, GSI_MAX_LINES = 200000;
 function gsiLooks(txt) {
   const L0 = String(txt || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 20);
@@ -5688,23 +5690,58 @@ function gsiNum(w) {                                                    // ко�
   return isFinite(v) ? (w.neg ? -v : v) : null;
 }
 const gsiText = w => w.data.replace(/^0+(?=.)/, '').trim();              // номер точки и код — без ведущих нулей
+// угол слова в градусах по единицам (последний знак сведений): 2 — гоны, 3 — градусы десятичные, 4 — ДДДММССс; прочие — null
+const GSI_ANG = { '2': v => v / 1e5 * 0.9, '3': v => v / 1e5, '4': v => { const m = Math.floor(v / 1e3) % 100, sec = (v % 1e3) / 10; return m < 60 && sec < 60 ? Math.floor(v / 1e5) + m / 60 + sec / 3600 : NaN; } };
+function gsiAng(w) {
+  const f = w && GSI_ANG[w.unit]; if (!f || !/^\d+$/.test(w.data)) return null;
+  const v = f(Number(w.data)); return isFinite(v) ? (w.neg ? -v : v) : null;
+}
+// сырое измерение → { e, n, h } от станции { e, n, h, hi }; ht — высота отражателя. Нечего считать — null
+const GSI_MIN_HD = 0.001;                                               // проложение меньше 1 мм — точка на самой станции, не съёмка
+function gsiReduce(stn, W, ht) {
+  if (!stn || stn.e == null || stn.n == null || !W['21']) return null;
+  let hz = gsiAng(W['21']), v = W['22'] ? gsiAng(W['22']) : null; if (hz == null) return null;
+  if (v != null && v > 180 && v < 360) { v = 360 - v; hz += 180; }        // второй круг
+  const sd = W['31'] ? gsiNum(W['31']) : null, hd0 = W['32'] ? gsiNum(W['32']) : null;
+  let hd, dh;
+  if (sd != null && v != null) { const z = v * Math.PI / 180; hd = sd * Math.sin(z); dh = sd * Math.cos(z); }
+  else if (hd0 != null) { hd = hd0; dh = v != null && v > 0 && v < 180 ? hd0 / Math.tan(v * Math.PI / 180) : null; }   // превышение 33 не берём: в описаниях формата не сказано, с высотами прибора и отражателя оно или без
+  else return null;
+  if (!(hd > GSI_MIN_HD) || !isFinite(hd)) return null;                 // отвесный луч (V = 0 или 180) — не точка
+  const a = hz * Math.PI / 180;
+  return { e: stn.e + hd * Math.sin(a), n: stn.n + hd * Math.cos(a), h: stn.h != null && dh != null ? stn.h + (stn.hi || 0) + dh - (ht || 0) : null };
+}
 function gsiParse(txt) {
-  const rows = [], st = new Map(), stName = new Map(), stKey = (n0, e0) => 'X ' + n0.toFixed(2) + ' Y ' + e0.toFixed(2); let skipped = 0, noXY = 0, cur = '', nextCode = '';
+  const rows = [], st = new Map(), stName = new Map(), stKey = (n0, e0) => 'X ' + n0.toFixed(2) + ' Y ' + e0.toFixed(2); let skipped = 0, noXY = 0, reduced = 0, cur = '', nextCode = '', stn = null, ht = 0, hiNext = null;
   for (const raw of String(txt || '').split(/\r?\n/).slice(0, GSI_MAX_LINES)) {
     const star = /^\s*\*/.test(raw), line = raw.trim().replace(/^\*/, ''); if (!line) continue;
     const W = {}; let bad = false;
     const T = gsiWords(line, star ? 16 : 8); bad = T.bad; for (const w of T.words) if (!(w.wi in W)) W[w.wi] = w;
     if (!Object.keys(W).length) { skipped++; continue; }
+    if (W['87']) { const v = gsiNum(W['87']); if (v != null) ht = v; }   // высота отражателя — до следующей смены
+    const e8 = W['84'] ? gsiNum(W['84']) : null, n8 = W['85'] ? gsiNum(W['85']) : null, i8 = W['88'] ? gsiNum(W['88']) : null;
+    const onlyHi = i8 != null && !W['11'] && !W['21'] && !W['31'] && !W['32'] && e8 == null;   // высота прибора отдельной строкой — может стоять и перед станцией
+    if (e8 != null && n8 != null) { stn = { e: e8, n: n8, h: W['86'] ? gsiNum(W['86']) : null, hi: i8 != null ? i8 : hiNext != null ? hiNext : 0 }; hiNext = null; }   // станция для пересчёта углов и расстояний
+    else if (stn && i8 != null) stn = { ...stn, hi: i8 };
+    hiNext = onlyHi ? i8 : e8 != null && n8 != null ? null : W['11'] || W['21'] ? null : hiNext;
     if (!W['11']) {                                                      // строка без номера точки: код — к следующей точке; станция — координатами
-      const e0 = W['84'] ? gsiNum(W['84']) : null, n0 = W['85'] ? gsiNum(W['85']) : null;
-      if (W['41']) nextCode = gsiText(W['41']); else if (e0 != null && n0 != null) { cur = stName.get(stKey(n0, e0)) || stKey(n0, e0); nextCode = ''; } else skipped++;
+      const e0 = e8, n0 = n8;
+      if (W['41']) nextCode = gsiText(W['41']); else if (e0 != null && n0 != null) { cur = stName.get(stKey(n0, e0)) || stKey(n0, e0); nextCode = ''; } else if (!W['87'] && !W['88']) skipped++;
       continue;
     }
     const no = gsiText(W['11']), e = W['81'] ? gsiNum(W['81']) : null, n = W['82'] ? gsiNum(W['82']) : null;
     const se = W['84'] ? gsiNum(W['84']) : null, sn = W['85'] ? gsiNum(W['85']) : null;
+    const R = (e == null || n == null) && typeof gsiReduce === 'function' ? gsiReduce(stn, W, ht) : null;   // координат нет — посчитать по углам и расстоянию от станции
+    if (R && !W['81'] && !W['82']) {
+      if (se != null && sn != null) cur = stName.get(stKey(sn, se)) || stKey(sn, se);
+      const code = W['41'] ? gsiText(W['41']) : W['71'] ? gsiText(W['71']) : nextCode; nextCode = '';
+      st.set(cur, (st.get(cur) || 0) + 1); reduced++;
+      rows.push({ no: no || String(rows.length + 1), x: R.n, y: R.e, h: R.h, code: code === '0' ? '' : code, st: cur, red: true });
+      continue;
+    }
     if (e == null || n == null) {
       if (se != null && sn != null) { cur = no; nextCode = ''; stName.set(stKey(sn, se), no); if (!st.has(cur)) st.set(cur, 0); }   // строка станции: её номер — имя станции для точек ниже
-      else if (W['81'] || W['82'] || bad) skipped++; else noXY++;        // только углы и расстояния — координат нет
+      else if (W['81'] || W['82'] || bad) skipped++; else noXY++;        // только углы и расстояния, а станции с координатами нет
       continue;
     }
     if (se != null && sn != null) cur = stName.get(stKey(sn, se)) || stKey(sn, se);   // станция записана прямо в строке точки
@@ -5713,13 +5750,19 @@ function gsiParse(txt) {
     st.set(cur, (st.get(cur) || 0) + 1);
     rows.push({ no: no || String(rows.length + 1), x: n, y: e, h, code: code === '0' ? '' : code, st: cur });
   }
-  return { rows, skipped, noXY, stations: [...st.entries()].filter(([, k]) => k > 0).map(([name, k]) => ({ st: name, n: k })) };
+  // посчитанная точка, которая в файле есть и с координатами прибора (или посчитана второй раз — второй круг), — лишняя
+  for (const r of rows) r.st = stName.get(r.st) || r.st;                // станция названа ниже своих замеров — те же имена у всех её точек
+  const key = r => r.st + '\u0000' + r.no, exact = new Set(rows.filter(r => !r.red).map(key)), seen = new Set();
+  const out = rows.filter(r => { if (!r.red) return true; const k = key(r); if (exact.has(k) || seen.has(k)) return false; seen.add(k); return true; });
+  const redDup = rows.length - out.length; reduced -= redDup;
+  for (const k of st.keys()) st.set(k, 0); for (const r of out) st.set(r.st, (st.get(r.st) || 0) + 1);
+  return { rows: out, skipped, noXY, reduced, redDup, stations: [...st.entries()].filter(([, k]) => k > 0).map(([name, k]) => ({ st: name, n: k })) };
 }
 // файл GSI → строки для загрузки съёмки; станций несколько — спросить, с каких брать. Возвращает { rows, skipped, note } или null (отказ, пусто)
 function gsiRows(txt) {
   const P = gsiParse(txt);
-  if (!P.rows.length) { toast(P.noXY ? `В файле GSI только углы и расстояния (строк: ${P.noXY}) — координат точек нет. Выгрузите из прибора файл с координатами (слова 81, 82, 83)` : 'Файл похож на GSI, но точек с координатами в нём не нашёл'); return Promise.resolve(null); }
-  const note = picked => `<br>Файл тахеометра GSI: ${picked.length > 1 || picked[0].st ? 'станций — ' + picked.length + ' (' + picked.map(q => esc(q.st || 'без станции')).slice(0, 8).join(', ') + (picked.length > 8 ? '…' : '') + ')' : 'станции в файле не записаны'}${P.noXY ? '; строк без координат (только углы и расстояния): ' + P.noXY + ' — не загружены' : ''}.`;
+  if (!P.rows.length) { toast(P.noXY ? `В файле GSI только углы и расстояния (строк: ${P.noXY}), а посчитать их не получилось: нет координат станции (слова 84, 85) или расстояния. Выгрузите из прибора файл с координатами (слова 81, 82, 83) или с записью станции` : 'Файл похож на GSI, но точек с координатами в нём не нашёл'); return Promise.resolve(null); }
+  const note = picked => `<br>Файл тахеометра GSI: ${picked.length > 1 || picked[0].st ? 'станций — ' + picked.length + ' (' + picked.map(q => esc(q.st || 'без станции')).slice(0, 8).join(', ') + (picked.length > 8 ? '…' : '') + ')' : 'станции в файле не записаны'}${P.reduced ? '; посчитано по углам и расстояниям от станции: ' + P.reduced + (P.redDup ? ' (повторов убрано: ' + P.redDup + ')' : '') + '. <b>Проверьте ориентирование:</b> горизонтальный круг взят как ориентирован прибор — сверьте с известной точкой' : ''}${P.noXY ? '; строк без координат (только углы и расстояния): ' + P.noXY + ' — не загружены' : ''}.`;
   if (P.stations.length < 2) return Promise.resolve({ rows: P.rows, skipped: P.skipped, note: note(P.stations) });
   return new Promise(resolve => {
     showSheet(`<div class="sh-head"><b>Файл тахеометра: с каких станций брать точки</b><button class="x" data-close>×</button></div><div class="form">
