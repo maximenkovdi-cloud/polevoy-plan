@@ -2093,7 +2093,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 210;
+const APP_BUILD = 211;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -3802,7 +3802,9 @@ function drawLines() {
     if (NO_STATE.has(spec.kind)) { curOwner = null; if (spec.kind === 'fence' && spec.tag) { curOwner = line.id; captionAlong(g, path, pts, spec.tag); curOwner = null; } continue; }
     const tag = { build: 'стр.', approx: 'ориент.' }[line.state];
     const cap = [tag, spec.tag, netCaption(line)].filter(Boolean).join(' ');
-    if (cap) captionAlong(g, path, pts, cap, Math.max(spec.sleeve || (line.attr || {}).sleeve ? 1.6 : 0, spec.double || 0, spec.double2 || 0) * MM);   // футляр на двойной — по большему
+    const fr = spec.kind === 'power' && typeof lepFrac === 'function' ? lepFrac(netCaption(line)) : null, ext = Math.max(spec.sleeve || (line.attr || {}).sleeve ? 1.6 : 0, spec.double || 0, spec.double2 || 0) * MM;
+    if (fr && captionFrac(g, path, pts, { top: [tag, spec.tag, fr.top].filter(Boolean).join(' '), bot: fr.bot }, ext)) { /* подписана дробью в пролётах */ }
+    else if (cap) captionAlong(g, path, pts, cap, Math.max(spec.sleeve || (line.attr || {}).sleeve ? 1.6 : 0, spec.double || 0, spec.double2 || 0) * MM);   // футляр на двойной — по большему
     curOwner = null;
     }
   }
@@ -3830,6 +3832,20 @@ function captionAlong(g, path, pts, str, extra) {          // extra — на с�
     for (const dy of [-(3.2 * MM + (extra || 0)), 3.2 * MM + (extra || 0)])
       for (const shift of [0, -0.25, 0.25]) if (placeText(g, path, sg.mid + shift * (sg.d - need), str, { dy, size })) return;
   }
+}
+// Сборка 211: дробь ЛЭП в серединах пролётов — числитель над линией, знаменатель под ней; ставится, только если свободно место для обеих частей
+function captionFrac(g, path, pts, fr, extra) {
+  const size = 2.9 * MM; if (size * TEXT_K < LBL_HIDE_PX) return false;
+  const need = Math.max(tw(fr.top, size, true), fr.bot ? tw(fr.bot, size, true) : 0) + 2 * MM, lens = [];
+  for (let i = 1; i < pts.length; i++) lens.push(pts[i - 1].distanceTo(pts[i]));
+  return lepSpots(lens, LEP_FRAC_STEP_MM * MM, need, (i, sm) => {
+    const p = at(path, sm), dy = 2.2 * MM + (extra || 0), h = size * TEXT_K + 5;
+    const bT = textBox(p, upright(p.a), -dy, tw(fr.top, size, true) + 6, h), bB = fr.bot ? textBox(p, upright(p.a), dy, tw(fr.bot, size, true) + 6, h) : null;
+    if (!labelsAll && (hits(bT, curOwner) || (bB && hits(bB, curOwner)))) return false;   // занято — следующий пролёт
+    text(g, path, sm, fr.top, { dy: -dy, size }); reserve(bT, 'txt');
+    if (bB) { text(g, path, sm, fr.bot, { dy, size }); reserve(bB, 'txt'); }
+    return true;
+  }).length > 0;
 }
 /* ── Строения: надпись «5КЖ», номер дома, отметки пола и отмостки (ГКИНП, зн. 13–25, п. 52–57, 63–65) ── */
 function buildingLabel(spec, line) {
@@ -4987,6 +5003,22 @@ function netCaption(line) {
   return [main, a.sleeve ? 'футл.' + (a.sleeveD ? ' ' + a.sleeveD : '') : ''].filter(Boolean).join(', ');
 }
 const NET_LINE_KINDS = new Set(['indexed', 'cable', 'power', 'air']);
+// Сборка 211: подпись ЛЭП дробью посередине пролёта — напряжение над линией, остальное (провода) под ней; повтор не чаще чем через 15 см плана
+const LEP_FRAC_STEP_MM = 150;
+function lepFrac(str) {                                                  // «10 кВ 3 пр.» → { top: '10 кВ', bot: '3 пр.' }; напряжения нет — null
+  const t = String(str || '').trim(); if (!t) return null;
+  const m = t.match(/\d+(?:[.,]\d+)?(?:\s*[(/]\s*\d+(?:[.,]\d+)?\s*\)?)*\s*(?:кв|kv|в|v)(?![A-Za-zА-Яа-яЁё0-9-])/i);
+  if (!m) return null;
+  let pre = t.slice(0, m.index), top = m[0].replace(/\s+/g, ' ').trim(); const glued = pre.match(/\S*-\s*$/);   // «ВЛ-10 кВ» — приставка через дефис остаётся с напряжением
+  if (glued) { top = glued[0].replace(/\s+$/, '') + top; pre = pre.slice(0, glued.index); }
+  const bot = (pre + ' ' + t.slice(m.index + m[0].length)).replace(/^[\s,;/]+|[\s,;/]+$/g, '').replace(/\s+/g, ' ');
+  return { top, bot };
+}
+function lepSpots(lens, step, need, put) {                               // номера пролётов с подписью: пролёт вмещает её, середина — не ближе step от прошлой; put(i, mid) === false — место занято, шаг считается от прошлой поставленной
+  const out = []; let run = 0, last = -Infinity;
+  for (let i = 0; i < lens.length; i++) { const d = +lens[i] || 0, mid = run + d / 2; if (d >= need && mid - last >= step && (!put || put(i, mid) !== false)) { out.push(i); last = mid; } run += d; }
+  return out;
+}
 // способ поиска трассы трассоискателем — как пишут в протоколах обследования
 const T_METHODS = [['', '— не применялся'], ['гальв.', 'активный, гальванический (прямое подключение)'], ['инд.', 'активный, индукционный (генератор над трассой)'],
   ['клещи', 'активный, индукционные клещи'], ['50 Гц', 'пассивный, сеть 50 Гц'], ['радио', 'пассивный, радиочастоты'], ['зонд', 'зонд в неметаллической трубе']];
@@ -12632,10 +12664,13 @@ function toDxf() {
     if (cadIn && cadSpot) { const c = cadSpot; ent(0, 'TEXT', 8, useLayer('ТОПО_ПОДПИСИ'), 10, f3(c.x), 20, f3(c.y), 30, 0, 40, DXF_TEXT_M, 1, label, 50, 0, 7, DXF_STYLE, 72, 1, 11, f3(c.x), 21, f3(c.y), 31, 0, 73, 2); }
     else if (label) {                                                    // подпись — у середины самого длинного участка, вдоль него и чуть в стороне: не в точке колодца
       const lay2 = useLayer('ТОПО_ПОДПИСИ'), P2 = l.latlngs.map(a => xyz(a, null).map(Number));
+      const fr = sp.kind === 'power' && typeof lepFrac === 'function' ? lepFrac(label) : null, nFr = fr ? lepFracDxf(ent, lay2, P2, fr, Math.max(sp.double || 0, sp.double2 || 0) * DXF_M_PER_MM) : 0;   // ЛЭП — дробью в пролётах
+      if (!nFr) {
       let k = 1, best = -1; for (let i = 1; i < P2.length; i++) { const d = Math.hypot(P2[i][0] - P2[i - 1][0], P2[i][1] - P2[i - 1][1]); if (d > best) { best = d; k = i; } }
       const a = P2[k - 1], b = P2[k]; let deg = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI; if (deg > 90.001) deg -= 180; else if (deg <= -90) deg += 180;   // читается снизу или справа
       const r = deg * Math.PI / 180, off = DXF_TEXT_M * 0.5 + 0.8 * DXF_M_PER_MM, mx = f3((a[0] + b[0]) / 2 - Math.sin(r) * off), my = f3((a[1] + b[1]) / 2 + Math.cos(r) * off);
       ent(0, 'TEXT', 8, lay2, 10, mx, 20, my, 30, 0, 40, DXF_TEXT_M, 1, label, 50, deg.toFixed(2), 7, DXF_STYLE, 72, 1, 11, mx, 21, my, 31, 0);
+      }
     }
   }
   try { ctDxf(ent, useLayer, xyz); } catch (e) { console.warn('горизонтали в DXF', e); }
@@ -14466,6 +14501,19 @@ function checkPlan() {
   if (typeof ctOn !== 'undefined' && ctOn && typeof ctNoLabel === 'function') { let R = null, nl = []; try { R = ctResult(); nl = ctNoLabel(R); } catch (e) { console.warn('подписи горизонталей', e); }
     if (nl.length) { const hs = [...new Set(nl.map(L => ctText(L.h, R.step)))]; add('info', `Горизонтали без подписи${nl.some(L => L.thick) ? ' (утолщённые)' : ''} — ${nl.length}: ${hs.slice(0, 8).join(', ')}${hs.length > 8 ? '…' : ''}`, true, 'Подпись ставится только на свободное место — у этих рядом знаки или крутые изгибы, или место заняли другие подписи. В DXF подпишите вручную или раздвиньте знаки'); } }
   return out;
+}
+// Сборка 211: дробь ЛЭП в DXF — в серединах пролётов (P2 — вершины в метрах листа), числитель над линией, знаменатель под ней; сколько поставлено
+function lepFracDxf(ent, lay, P2, fr, extra) {
+  const km = DXF_M_PER_MM, h = DXF_TEXT_M, need = Math.max(fr.top.length, fr.bot.length) * h * DXF_CHAR_W + 8 * km, lens = [];   // по 4 мм с каждой стороны — мимо знаков опор и их подписей (в DXF столкновения не проверяются)
+  for (let i = 1; i < P2.length; i++) lens.push(Math.hypot(P2[i][0] - P2[i - 1][0], P2[i][1] - P2[i - 1][1]));
+  const idx = lepSpots(lens, LEP_FRAC_STEP_MM * km, need), off = h * 0.5 + 0.8 * km + (extra || 0);
+  for (const i of idx) {
+    const a = P2[i], b = P2[i + 1]; let deg = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI; if (deg > 90.001) deg -= 180; else if (deg <= -90) deg += 180;   // читается снизу или справа
+    const r = deg * Math.PI / 180, cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2, ux = -Math.sin(r), uy = Math.cos(r);
+    for (const [str, sg] of [[fr.top, 1], [fr.bot, -1]]) { if (!str) continue; const x = f3(cx + ux * off * sg), y = f3(cy + uy * off * sg);
+      ent(0, 'TEXT', 8, lay, 10, x, 20, y, 30, 0, 40, h, 1, str, 50, deg.toFixed(2), 7, DXF_STYLE, 72, 1, 11, x, 21, y, 31, 0, 73, 2); }
+  }
+  return idx.length;
 }
 // пары точек ближе d (м, на плане): сетка с шагом d — сравниваются только соседние клетки
 const CLOSE_PT_M = 0.05;
