@@ -2103,7 +2103,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 215;
+const APP_BUILD = 216;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -6736,10 +6736,20 @@ function ctSparse(a, b, c, gap) {   // сборка 215: у треугольни
   return e[1] > gap + 1e-6;
 }
 // соседние треугольники-пятна (общая сторона) — одно место: «мест — 3», а не «37 треугольников»
-function ctSpots(holes) {
+function ctSpotGroups(holes) {   // сборка 216: номера треугольников по местам
   const key = q => q.x + ',' + q.y, par = holes.map((_, i) => i), up = i => { while (par[i] !== i) i = par[i] = par[par[i]]; return i; }, edge = new Map();
   holes.forEach((h, i) => { for (let k = 0; k < h.length; k++) { const a = key(h[k]), b = key(h[(k + 1) % h.length]), e = a < b ? a + '|' + b : b + '|' + a; if (edge.has(e)) par[up(i)] = up(edge.get(e)); else edge.set(e, i); } });
-  return new Set(holes.map((_, i) => up(i))).size;
+  const g = new Map(); holes.forEach((_, i) => { const r = up(i); if (!g.has(r)) g.set(r, []); g.get(r).push(i); });
+  return [...g.values()];
+}
+function ctSpots(holes) { return ctSpotGroups(holes).length; }
+// места для «Проверки перед сдачей»: рамка каждого в местной системе горизонталей → WGS-84 (R.o — местное начало, R.zone — зона)
+function ctSpotObjs(R) {
+  if (!R || !R.holes || !R.holes.length || !R.o) return [];
+  return ctSpotGroups(R.holes).map((g, k) => { const q = g.flatMap(i => R.holes[i]), x0 = Math.min(...q.map(v => v.x)), x1 = Math.max(...q.map(v => v.x)), y0 = Math.min(...q.map(v => v.y)), y1 = Math.max(...q.map(v => v.y));
+    const sw = fromSk42(x0 + R.o.x, y0 + R.o.y, R.zone), ne = fromSk42(x1 + R.o.x, y1 + R.o.y, R.zone);
+    return { kind: 'spot', obj: { i: k + 1, lat: (sw.lat + ne.lat) / 2, lng: (sw.lng + ne.lng) / 2, sw: [sw.lat, sw.lng], ne: [ne.lat, ne.lng], w: Math.round(y1 - y0), h: Math.round(x1 - x0) } }; })
+    .sort((a, b) => b.obj.w * b.obj.h - a.obj.w * a.obj.h).map((o, k) => ({ ...o, obj: { ...o.obj, i: k + 1 } }));   // крупные — первыми
 }
 // исходные данные: точки и структурные отрезки в местной системе (одна зона — по первой точке), отчёт «вошло / выпало»
 function ctInputs() {
@@ -12762,12 +12772,13 @@ function toDxf() {
     if (cadIn && cadSpot) { const c = cadSpot; ent(0, 'TEXT', 8, useLayer('ТОПО_ПОДПИСИ'), 10, f3(c.x), 20, f3(c.y), 30, 0, 40, DXF_TEXT_M, 1, label, 50, 0, 7, DXF_STYLE, 72, 1, 11, f3(c.x), 21, f3(c.y), 31, 0, 73, 2); }
     else if (label) {                                                    // подпись — у середины самого длинного участка, вдоль него и чуть в стороне: не в точке колодца
       const lay2 = useLayer('ТОПО_ПОДПИСИ'), P2 = l.latlngs.map(a => xyz(a, null).map(Number));
-      const fr = sp.kind === 'power' && typeof lepFrac === 'function' ? lepFrac(label) : null, nFr = fr ? lepFracDxf(ent, lay2, P2, fr, Math.max(sp.double || 0, sp.double2 || 0) * DXF_M_PER_MM) : 0;   // ЛЭП — дробью в пролётах
+      const pre = sp.kind === 'power' ? [{ build: 'стр.', approx: 'ориент.' }[l.state], sp.tag].filter(Boolean).join(' ') : '';   // сборка 216: как на экране (drawLines: tag, spec.tag)
+      const fr0 = sp.kind === 'power' && typeof lepFrac === 'function' ? lepFrac(label) : null, fr = fr0 && pre ? { ...fr0, top: pre + ' ' + fr0.top } : fr0, nFr = fr ? lepFracDxf(ent, lay2, P2, fr, Math.max(sp.double || 0, sp.double2 || 0) * DXF_M_PER_MM) : 0;   // ЛЭП — дробью в пролётах
       if (!nFr) {
       let k = 1, best = -1; for (let i = 1; i < P2.length; i++) { const d = Math.hypot(P2[i][0] - P2[i - 1][0], P2[i][1] - P2[i - 1][1]); if (d > best) { best = d; k = i; } }
       const a = P2[k - 1], b = P2[k]; let deg = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI; if (deg > 90.001) deg -= 180; else if (deg <= -90) deg += 180;   // читается снизу или справа
       const r = deg * Math.PI / 180, off = DXF_TEXT_M * 0.5 + 0.8 * DXF_M_PER_MM, mx = f3((a[0] + b[0]) / 2 - Math.sin(r) * off), my = f3((a[1] + b[1]) / 2 + Math.cos(r) * off);
-      ent(0, 'TEXT', 8, lay2, 10, mx, 20, my, 30, 0, 40, DXF_TEXT_M, 1, label, 50, deg.toFixed(2), 7, DXF_STYLE, 72, 1, 11, mx, 21, my, 31, 0);
+      ent(0, 'TEXT', 8, lay2, 10, mx, 20, my, 30, 0, 40, DXF_TEXT_M, 1, pre ? pre + ' ' + label : label, 50, deg.toFixed(2), 7, DXF_STYLE, 72, 1, 11, mx, 21, my, 31, 0);
       }
     }
   }
@@ -14598,22 +14609,26 @@ function checkPlan() {
   { const cl = closePairs(P, CLOSE_PT_M); add('warn', `Точки ближе ${cmText(CLOSE_PT_M)} друг к другу — сняты дважды?`, [...new Set(cl.flat())].map(pt), 'Одну из пары удалите или объедините; если это разные предметы — всё верно'); }
   add('info', `Подписи точек не помещаются на листе 1:${planScale} — лягут друг на друга`, lblClashes(P).map(pt), 'В DXF раздвиньте подписи вручную или уберите лишние; на экране — «Подписи: все»');
   if (typeof ctOn !== 'undefined' && typeof ctResult === 'function' && (ctOn || data.points.some(inRelief))) { let R = null; try { R = ctResult(); } catch (e) { console.warn('редко снятые места', e); }   // сборка 215: и при выключенных горизонталях — в поле их обычно не включают
-    if (R && R.holes && R.holes.length) add('info', `Рельеф: редко снятых мест — ${R.spots || R.holes.length}${R.gapNorm ? ' (шире нормы ГКИНП, табл. 24: для 1:' + planScale + ' между пикетами не больше ' + R.gapNorm + ' м)' : ''}`, true, ctOn ? 'На карте — красным пунктиром. Доснимите пикеты, пока на объекте' : 'Включите горизонтали (Меню → «Горизонтали по точкам рельефа») — места покажутся красным пунктиром. Доснимите пикеты, пока на объекте'); }
+    if (R && R.holes && R.holes.length) { const so = typeof ctSpotObjs === 'function' ? ctSpotObjs(R) : []; add('info', `Рельеф: редко снятые места${so.length ? '' : ' — ' + (R.spots || R.holes.length)}${R.gapNorm ? ' (шире нормы ГКИНП, табл. 24: для 1:' + planScale + ' между пикетами не больше ' + R.gapNorm + ' м)' : ''}`, so.length ? so : true, ctOn ? 'На карте — красным пунктиром. Доснимите пикеты, пока на объекте' : 'Включите горизонтали (Меню → «Горизонтали по точкам рельефа») — места покажутся красным пунктиром. Доснимите пикеты, пока на объекте'); } }
   if (typeof ctOn !== 'undefined' && ctOn && typeof ctNoLabel === 'function') { let R = null, nl = []; try { R = ctResult(); nl = ctNoLabel(R); } catch (e) { console.warn('подписи горизонталей', e); }
     if (nl.length) { const hs = [...new Set(nl.map(L => ctText(L.h, R.step)))]; add('info', `Горизонтали без подписи${nl.some(L => L.thick) ? ' (утолщённые)' : ''} — ${nl.length}: ${hs.slice(0, 8).join(', ')}${hs.length > 8 ? '…' : ''}`, true, 'Подпись ставится только на свободное место — у этих рядом знаки или крутые изгибы, или место заняли другие подписи. В DXF подпишите вручную или раздвиньте знаки'); } }
   return out;
 }
 // Сборка 211: дробь ЛЭП в DXF — в серединах пролётов (P2 — вершины в метрах листа), числитель над линией, знаменатель под ней; сколько поставлено
 function lepFracDxf(ent, lay, P2, fr, extra) {
-  const km = DXF_M_PER_MM, h = DXF_TEXT_M, need = Math.max(fr.top.length, fr.bot.length) * h * DXF_CHAR_W + 8 * km, lens = [];   // по 4 мм с каждой стороны — мимо знаков опор и их подписей (в DXF столкновения не проверяются)
+  const km = DXF_M_PER_MM, h = DXF_TEXT_M, need = Math.max(fr.top.length, fr.bot.length) * h * DXF_CHAR_W + 8 * km, lens = [];   // по 4 мм с каждой стороны — мимо знаков опор и их подписей; с 216 занятые места пропускаются
   for (let i = 1; i < P2.length; i++) lens.push(Math.hypot(P2[i][0] - P2[i - 1][0], P2[i][1] - P2[i - 1][1]));
-  const idx = lepSpots(lens, LEP_FRAC_STEP_MM * km, need), off = h * 0.5 + 0.8 * km + (extra || 0);
-  for (const i of idx) {
-    const a = P2[i], b = P2[i + 1]; let deg = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI; if (deg > 90.001) deg -= 180; else if (deg <= -90) deg += 180;   // читается снизу или справа
-    const r = deg * Math.PI / 180, cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2, ux = -Math.sin(r), uy = Math.cos(r);
-    for (const [str, sg] of [[fr.top, 1], [fr.bot, -1]]) { if (!str) continue; const x = f3(cx + ux * off * sg), y = f3(cy + uy * off * sg);
-      ent(0, 'TEXT', 8, lay, 10, x, 20, y, 30, 0, 40, h, 1, str, 50, deg.toFixed(2), 7, DXF_STYLE, 72, 1, 11, x, 21, y, 31, 0, 73, 2); }
-  }
+  const off = h * 0.5 + 0.8 * km + (extra || 0), lbl = typeof dxfLbl !== 'undefined' ? dxfLbl : [], boxes = typeof dxfBoxes !== 'undefined' ? dxfBoxes : [];
+  const spot = i => { const a = P2[i], b = P2[i + 1]; let deg = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI; if (deg > 90.001) deg -= 180; else if (deg <= -90) deg += 180;   // читается снизу или справа
+    const r = deg * Math.PI / 180, cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2, ux = -Math.sin(r), uy = Math.cos(r), c = Math.abs(Math.cos(r)), sn = Math.abs(Math.sin(r));
+    const parts = [[fr.top, 1], [fr.bot, -1]].filter(([str]) => str).map(([str, sg]) => { const x = cx + ux * off * sg, y = cy + uy * off * sg, w = str.length * h * DXF_CHAR_W, hx = c * w / 2 + sn * h / 2, hy = sn * w / 2 + c * h / 2;
+      return { str, x, y, rect: { x0: x - hx, y0: y - hy, x1: x + hx, y1: y + hy } }; });
+    return { deg, parts }; };
+  const busy = q => lbl.some(t => t.x0 < q.x1 && t.x1 > q.x0 && t.y0 < q.y1 && t.y1 > q.y0) || boxes.some(t => !t.sheet && t.x0 < q.x1 && t.x1 > q.x0 && t.y0 < q.y1 && t.y1 > q.y0);
+  const idx = lepSpots(lens, LEP_FRAC_STEP_MM * km, need, i => {          // сборка 216: в DXF тоже обходим занятое — подписи точек (dxfLbl) и знаки (dxfBoxes)
+    const S = spot(i); if (S.parts.some(p => busy(p.rect))) return false;
+    for (const p of S.parts) { const x = f3(p.x), y = f3(p.y); ent(0, 'TEXT', 8, lay, 10, x, 20, y, 30, 0, 40, h, 1, p.str, 50, S.deg.toFixed(2), 7, DXF_STYLE, 72, 1, 11, x, 21, y, 31, 0, 73, 2); lbl.push(p.rect); }
+    return true; });
   return idx.length;
 }
 // пары точек ближе d (м, на плане): сетка с шагом d — сравниваются только соседние клетки
@@ -14641,7 +14656,7 @@ function lblClashes(P) {
   return bad;
 }
 const LEVEL = { bad: ['✗', 'var(--red)'], warn: ['!', '#c77700'], info: ['i', 'var(--muted)'] };
-const objTitle = ({ kind, obj }) => kind === 'point' ? `№ ${obj.no || '—'} ${(POINTS[obj.type] || POINTS.mark).name}${obj.name ? ' ' + obj.name : ''}` : `L${obj.no || ''} ${(LINES[obj.type] || LINES.plain).name}`;
+const objTitle = ({ kind, obj }) => kind === 'spot' ? `Место ${obj.i}: около ${obj.w} × ${obj.h} м` : kind === 'point' ? `№ ${obj.no || '—'} ${(POINTS[obj.type] || POINTS.mark).name}${obj.name ? ' ' + obj.name : ''}` : `L${obj.no || ''} ${(LINES[obj.type] || LINES.plain).name}`;
 // onGo — выгрузка, которую проверка предваряет; без него — просто отчёт
 let checkedPlan = null;
 function checkSheet(onGo) {
@@ -14662,10 +14677,19 @@ function checkSheet(onGo) {
     box.querySelectorAll('[data-o]').forEach(b => b.onclick = () => {
       const { kind, obj } = shown[b.dataset.o];
       closeSheet();
+      if (kind === 'spot') { spotFlash(obj); return; }   // сборка 216: место без объекта — показать рамкой
       map.setView(kind === 'point' ? [obj.lat, obj.lng] : obj.latlngs[0], Math.max(map.getZoom(), 19));
       showCard(kind, obj);
     });
   });
+}
+// редко снятое место из «Проверки»: карта к нему, рамка красным пунктиром на 8 с (горизонтали могут быть выключены)
+const SPOT_FLASH_MS = 8000;
+function spotFlash(o) {
+  try { map.fitBounds([o.sw, o.ne], { maxZoom: 19, padding: [40, 40], animate: false }); } catch (e) { map.setView([o.lat, o.lng], 19); }
+  const r = L.rectangle([o.sw, o.ne], { color: '#d32f2f', weight: 3, dashArray: '8 5', fill: false, interactive: false }).addTo(map);
+  setTimeout(() => { try { map.removeLayer(r); } catch (e) { /* уже убрана */ } }, SPOT_FLASH_MS);
+  toast(`Редко снятое место ${o.i}: около ${o.w} × ${o.h} м — доснимите пикеты`);
 }
 // перед сдаточной выгрузкой: есть замечания — показать; после «Выгрузить всё равно» не спрашивать, пока план не изменится
 function guardExport(go) {
