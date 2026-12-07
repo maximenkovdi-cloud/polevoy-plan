@@ -2123,7 +2123,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 218;
+const APP_BUILD = 219;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -3248,7 +3248,7 @@ function sagSpan(line, k0) {
     else if (k < 0) return V.some(p => sagSame(p, d.a) || sagSame(p, d.b)) ? { k: k0, err: 'опоры пролёта сдвинуты или удалены — посчитайте провис заново' } : null;   // ни одной опоры нет — пролёт ушёл в другую часть разрезанной линии
   }
   if (!V[k] || !V[k + 1]) return null;
-  const R = sagSurface(), near = i => { const ll = L.latLng(V[i][0], V[i][1]), p = data.points.find(q => isFinite(+q.lat) && isFinite(+q.lng) && pointH(q) != null && L.latLng(q.lat, q.lng).distanceTo(ll) < 0.3); return p ? pointH(p) : null; };
+  const R = sagSurface(), near = i => { const ll = L.latLng(V[i][0], V[i][1]), p = data.points.find(q => isFinite(parseFloat(q.lat)) && isFinite(parseFloat(q.lng)) && isFinite(+q.lat) && isFinite(+q.lng) && pointH(q) != null && L.latLng(q.lat, q.lng).distanceTo(ll) < 0.3); return p ? pointH(p) : null; };
   const pg = [near(k), near(k + 1)], key = JSON.stringify([V[k], V[k + 1], line.hs && line.hs[k], line.hs && line.hs[k + 1], d, pg]), hit = (sagCache.get(line) || {})[k];   // отметка точки у опоры — тоже в ключе
   if (hit && hit.key === key && hit.R === R) return hit.res;
   const res = sagSpan0(line, k, d, V, R, pg); sagCache.set(line, { ...(sagCache.get(line) || {}), [k]: { key, R, res } }); return res;
@@ -5992,7 +5992,7 @@ function transformSheet() {
     if (!(await ask(`Пересчитать все точки и линии плана: сдвиг ${mText(fit.shift, 3)} м${fit.n >= 2 ? `, поворот ${dmsText(Math.abs(fit.rot))}` : ''}? Отменить — кнопкой «Вернуть».`, 'Пересчитать'))) return;
     const mv = (lat, lng) => { const c = xy(lat, lng), t = fit.T(c.x, c.y), ll = fromSk42(t.X, t.Y, zone0); return [ll.lat, ll.lng]; };
     let n = 0;
-    for (const p of data.points) if (isFinite(+p.lat) && isFinite(+p.lng)) { const [la, ln] = mv(p.lat, p.lng); p.lat = la; p.lng = ln; n++; }
+    for (const p of data.points) if (isFinite(parseFloat(p.lat)) && isFinite(parseFloat(p.lng)) && isFinite(+p.lat) && isFinite(+p.lng)) { const [la, ln] = mv(p.lat, p.lng); p.lat = la; p.lng = ln; n++; }
     for (const l of data.lines) if (Array.isArray(l.latlngs)) { l.latlngs = l.latlngs.map(a => isFinite(+a[0]) && isFinite(+a[1]) ? mv(a[0], a[1]) : a); if (slopeToe(l.attr)) l.attr = { ...l.attr, toe: slopeToe(l.attr).map(a => mv(a[0], a[1])) }; }   // подошва откоса — тоже
     const dr = fit.n >= 2 ? fit.rot : 0;                                  // направления знаков (поворот, провода и оттяжки опор) — вместе с планом (по часовой — плюс)
     if (Math.abs(dr) > 1e-9) for (const p of data.points) {
@@ -6784,7 +6784,7 @@ function ctSpotObjs(R) {
 }
 // исходные данные: точки и структурные отрезки в местной системе (одна зона — по первой точке), отчёт «вошло / выпало»
 function ctInputs() {
-  const okP = p => isFinite(+p.lat) && isFinite(+p.lng), all = data.points.filter(okP), rel = all.filter(inRelief);   // битая точка не роняет ни горизонтали, ни DXF
+  const okP = p => isFinite(parseFloat(p.lat)) && isFinite(parseFloat(p.lng)) && isFinite(+p.lat) && isFinite(+p.lng), all = data.points.filter(okP), rel = all.filter(inRelief);   // битая точка не роняет ни горизонтали, ни DXF
   const rep = { points: rel.length, noH: all.filter(p => reliefOf(p) && pointH(p) == null).length, off: all.filter(p => pointH(p) != null && !reliefOf(p)).length, lines: 0, dups: reliefDups(rel).length };
   const first = rel[0] || data.lines.find(l => CT_STRUCT.has(l.type) && lineZs(l));
   if (!first) return { pts: [], segs: [], rep, zone: null };
@@ -6895,7 +6895,7 @@ function ctHeightAt(c, R) {
 // места подписей и бергштрихов (в метрах местной системы): подписи — на утолщённых, через ~15 см плана, на прямых участках; не ближе 2 мм плана к знакам и линиям плана
 function ctMarks(R) {
   const km = DXF_M_PER_MM, every = CT_LBL_EVERY_MM * km, lh = CT_LBL_MM * km, lbl = [], ticks = [];
-  const obst = data.points.filter(p => isFinite(+p.lat) && isFinite(+p.lng)).map(p => R.xy ? R.xy(p.lat, p.lng) : null).filter(Boolean), anyThick = R.lines.some(l => l.thick);
+  const obst = data.points.filter(p => isFinite(parseFloat(p.lat)) && isFinite(parseFloat(p.lng)) && isFinite(+p.lat) && isFinite(+p.lng)).map(p => R.xy ? R.xy(p.lat, p.lng) : null).filter(Boolean), anyThick = R.lines.some(l => l.thick);
   for (const L of R.lines) {
     const pts = L.pts, d = [0]; for (let i = 1; i < pts.length; i++) d.push(d[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
     const len = d[d.length - 1], txt = ctText(L.h, R.step), tw = txt.length * lh * DXF_CHAR_W + lh * 0.6;
@@ -8612,7 +8612,7 @@ function pointPkSet(p) {
 function bandRows(line, W) {
   const C = chainLine(line), out = [];
   for (const p of data.points.concat(vertexPts())) {
-    if (p.vertexOf === line || !(isFinite(+p.lat) && isFinite(+p.lng))) continue;   // свои вершины — сама линия, а не точки возле неё
+    if (p.vertexOf === line || !(isFinite(parseFloat(p.lat)) && isFinite(parseFloat(p.lng)) && isFinite(+p.lat) && isFinite(+p.lng))) continue;   // свои вершины — сама линия, а не точки возле неё
     const r = chainProject(C.P, planeXY(L.latLng(p.lat, p.lng), C.zone), C.G, C.closed);
     if (!r || r.out || r.d > W * gkScale(L.latLng(p.lat, p.lng))) continue;
     out.push({ p, s: r.s, off: C.dir * r.off, pk: pkLabel(r.s, C.pk0, C.dir, C.fmt), h: p.vertexOf ? (hasH(p.h) ? Number(p.h) : null) : pointH(p) });
@@ -8658,12 +8658,13 @@ function pkPointForm(line) {
 const ARC3_SAG_M = 0.01, ARC3_FLAT_M = 0.01, ARC3_MAX_R = 5000, ARC3_MAX_PTS = 80;   // стрелка между вершинами дуги — не больше 1 см; три точки на прямой (отход меньше 1 см) — не дуга
 function arc3(a, b, c, sag) {
   if (![a, b, c].every(p => p && isFinite(p.x) && isFinite(p.y))) return null;
-  const d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y)), ac = Math.hypot(c.x - a.x, c.y - a.y);
+  const bx = b.x - a.x, by = b.y - a.y, kx = c.x - a.x, ky = c.y - a.y;   // сборка 219: счёт от первой точки — в полных координатах плоскости квадраты съедали точность (радиус пологой дуги уходил на дециметры)
+  const d = 2 * (bx * ky - kx * by), ac = Math.hypot(kx, ky);
   if (!(ac > 0) || !(Math.hypot(b.x - a.x, b.y - a.y) > 0) || !(Math.hypot(c.x - b.x, c.y - b.y) > 0)) return null;
   const off = Math.abs((c.x - a.x) * (b.y - a.y) - (c.y - a.y) * (b.x - a.x)) / ac;   // отход средней точки от хорды
   if (!(Math.abs(d) > 0) || off < ARC3_FLAT_M) return null;
-  const qa = a.x * a.x + a.y * a.y, qb = b.x * b.x + b.y * b.y, qc = c.x * c.x + c.y * c.y;
-  const cx = (qa * (b.y - c.y) + qb * (c.y - a.y) + qc * (a.y - b.y)) / d, cy = (qa * (c.x - b.x) + qb * (a.x - c.x) + qc * (b.x - a.x)) / d, r = Math.hypot(a.x - cx, a.y - cy);
+  const qb = bx * bx + by * by, qc = kx * kx + ky * ky, ux = (qb * ky - qc * by) / d, uy = (qc * bx - qb * kx) / d;
+  const cx = a.x + ux, cy = a.y + uy, r = Math.hypot(ux, uy);
   if (!isFinite(r) || r > ARC3_MAX_R) return null;
   const dir = Math.sign((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)) || 1, ang = p => Math.atan2(p.y - cy, p.x - cx);
   const sweep = (t0, t1) => { let w = (t1 - t0) * dir; while (w <= 0) w += 2 * Math.PI; while (w > 2 * Math.PI) w -= 2 * Math.PI; return w; };
@@ -11317,7 +11318,7 @@ async function offlineInfo() {
 // координаты крестика в системе id — чтобы при выборе сразу было видно, какие цифры получатся (как в «Тактической карте»)
 function crsPreview(id) {
   try {
-    const c = crsById(id), ll = map.getCenter(), zone = c.zoned ? Math.floor(ll.lng / 6) + 1 : 0, [y, x] = (typeof projFwd === 'function' ? projFwd : (d, c) => proj4('WGS84', d, c))(c.def(zone), [ll.lng, ll.lat]);
+    const c = crsById(id), ll = map.getCenter(), zone = c.zoned ? Math.floor((((ll.lng % 360) + 360) % 360) / 6) + 1 : 0, [y, x] = (typeof projFwd === 'function' ? projFwd : (d, c) => proj4('WGS84', d, c))(c.def(zone), [ll.lng, ll.lat]);
     return isFinite(x) && isFinite(y) ? `X ${f2(x)} Y ${f2(y)}` : '—';
   } catch (e) { return '—'; }
 }
@@ -13973,7 +13974,7 @@ function profDesignSheet(line, draft) {                                 // пр�
     const m = new Map(keepRows.map(q => [q.s.toFixed(3), { ...q }]));
     for (const q of add) { const k = (+q.s).toFixed(3), o = m.get(k) || { s: +k, h: null, g: null }; if (q.h != null) o.h = q.h; if (q.g != null) o.g = q.g; m.set(k, o); }
     setTimeout(() => profDesignSheet(line, [...m.values()].sort((a, b) => a.s - b.s)), 0); toast(`${what}: отметок у вершин — ${add.length}. Проверьте и нажмите «Сохранить»`); };
-  $('pdSo').onclick = () => { const C = chainLine(line), so = soList().filter(p => isFinite(+p.lat) && isFinite(+p.lng)).map(p => { const q = planeXY(L.latLng(p.lat, p.lng), C.zone); return { x: q.x, y: q.y, h: p.h }; });
+  $('pdSo').onclick = () => { const C = chainLine(line), so = soList().filter(p => isFinite(parseFloat(p.lat)) && isFinite(parseFloat(p.lng)) && isFinite(+p.lat) && isFinite(+p.lng)).map(p => { const q = planeXY(L.latLng(p.lat, p.lng), C.zone); return { x: q.x, y: q.y, h: p.h }; });
     const add = pdFromSo(I.verts.map((v, i) => ({ s: v.s, x: C.P[i].x, y: C.P[i].y })), so);
     if (!add.length) { toast(so.length ? `У вершин линии (ближе ${PD_SO_SNAP_M} м) нет проектных точек «Разбивки» с отметкой` : 'В «Разбивке» нет проектных точек'); return; }
     merge(add, 'Из «Разбивки»', read()); };
@@ -14130,7 +14131,7 @@ function actParties() {                                                 // сп�
     repExec: or('repExec', [m.performer, m.contractor, m.sro].map(short).filter(Boolean).join(', ')) };
 }
 function actGroRows() {                                                 // знаки ГРО: точки группы «Геодезия» с координатами
-  return data.points.filter(p => GROUP_OF[p.type] === 'geo' && isFinite(+p.lat) && isFinite(+p.lng)).map(p => { const c = sk42(p.lat, p.lng), H = pointH(p);
+  return data.points.filter(p => GROUP_OF[p.type] === 'geo' && isFinite(parseFloat(p.lat)) && isFinite(parseFloat(p.lng)) && isFinite(+p.lat) && isFinite(+p.lng)).map(p => { const c = sk42(p.lat, p.lng), H = pointH(p);
     return [String(p.no || ''), (POINTS[p.type] || {}).name || '', planNum(c.x, 3), planNum(c.y, 3), H == null ? '—' : planNum(H, 3), String((p.attr || {}).fix || p.note || '')]; });
 }
 function actSoRows() {                                                  // вынесенные точки «Разбивки»: проект, факт, отклонения в мм; итог — по допуску, записанному при выносе
@@ -14424,7 +14425,7 @@ function landXml(d) {                                                   // d: {p
   return { xml: out.join('\n') + '\n', n: { points: P.length, lines: Ls.length, tris: nTris } };
 }
 function landXmlData() {                                                // план → данные LandXML в системе координат плана (как DXF: X — север, Y — восток)
-  const okLL = a => a && isFinite(+a[0]) && isFinite(+a[1]), now = new Date(), p2 = v => String(v).padStart(2, '0');
+  const okLL = a => a && isFinite(parseFloat(a[0])) && isFinite(parseFloat(a[1])) && isFinite(+a[0]) && isFinite(+a[1]), now = new Date(), p2 = v => String(v).padStart(2, '0');
   const points = data.points.filter(p => okLL([p.lat, p.lng])).map(p => { const q = sk42(p.lat, p.lng), sp = POINTS[p.type] || {}; return { name: p.no, code: codeOf(p.type), desc: [sp.name, p.note].filter(Boolean).join('; ').slice(0, 200), x: q.x, y: q.y, h: pointH(p) }; });
   const lines = data.lines.filter(l => Array.isArray(l.latlngs) && l.latlngs.length >= 2 && l.latlngs.every(okLL) && !isNote(l)).map(l => { const sp = LINES[l.type] || {}, zs = lineZs(l);
     return { name: l.no ? 'L' + l.no : '', desc: [sp.name, typeof netCaption === 'function' && NET_LINE_KINDS.has(sp.kind) ? netCaption(l) : l.caption].filter(Boolean).join(', ').slice(0, 200), closed: !!sp.closed, v: l.latlngs.map((ll, i) => { const q = sk42(ll[0], ll[1]); return { x: q.x, y: q.y, h: zs ? zs[i] : null }; }) }; });
@@ -14678,7 +14679,7 @@ function lepFracDxf(ent, lay, P2, fr, extra) {
 const CLOSE_PT_M = 0.05;
 function closePairs(P, d) {
   const g = new Map(), out = [], key = (i, j) => i + ',' + j;
-  for (const p of P) { if (!(isFinite(+p.lat) && isFinite(+p.lng))) continue; const c = sk42(p.lat, p.lng), i = Math.floor(c.x / d), j = Math.floor(c.y / d);
+  for (const p of P) { if (!(isFinite(parseFloat(p.lat)) && isFinite(parseFloat(p.lng)) && isFinite(+p.lat) && isFinite(+p.lng))) continue; const c = sk42(p.lat, p.lng), i = Math.floor(c.x / d), j = Math.floor(c.y / d);
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const q of g.get(key(i + a, j + b)) || []) if (Math.hypot(q.c.x - c.x, q.c.y - c.y) < d) out.push([q.p, p]);
     const k = key(i, j); if (!g.has(k)) g.set(k, []); g.get(k).push({ p, c }); }
   return out;
@@ -14686,7 +14687,7 @@ function closePairs(P, d) {
 // подписи точек на листе: номер, отметка, пикет — по четвертям вокруг знака, как в DXF; где все четыре заняты — подпись ляжет на соседнюю
 function lblClashes(P) {
   const d0 = DXF_TEXT_M, placed = [], bad = [], cell = 40 * d0, g = new Map(), key = (i, j) => i + ',' + j;
-  const pts = P.filter(p => isFinite(+p.lat) && isFinite(+p.lng)).slice().sort((a, b) => labelRank(a) - labelRank(b));
+  const pts = P.filter(p => isFinite(parseFloat(p.lat)) && isFinite(parseFloat(p.lng)) && isFinite(+p.lat) && isFinite(+p.lng)).slice().sort((a, b) => labelRank(a) - labelRank(b));
   for (const p of pts) {
     const H = pointH(p), vis = [p.no || '', H == null ? '' : planNum(H, 2), (p.attr || {}).pk ? ((pointPk(p) || {}).text || '') : ''].map(String).filter(Boolean); if (!vis.length) continue;
     const c = sk42(p.lat, p.lng), lw = Math.max(...vis.map(t => t.length)) * d0 * DXF_CHAR_W + 0.6 * d0, lh = vis.length * 1.2 * d0 + 0.4 * d0;
