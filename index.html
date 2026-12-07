@@ -2123,7 +2123,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 221;
+const APP_BUILD = 222;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -13093,6 +13093,10 @@ function sleeveAxisParse(txt) {                                        // «X Y 
     const n = w.map(t => Number(String(t).replace(',', '.'))); if (!n.every(isFinite)) return null; out.push({ x: n[0], y: n[1], h: n.length > 2 ? n[2] : null }); }
   return Math.hypot(out[1].x - out[0].x, out[1].y - out[0].y) >= 0.5 ? out : null;   // короче полуметра — не ось
 }
+function sleeveZone(axis, zoneFirst, zoned) {                             // сборка 222: в какой зоне считать вершины — в зоне проектной оси (номер зоны в её Y), иначе в зоне первой вершины
+  const z = zoned && axis && axis[0] && isFinite(axis[0].y) ? Math.floor(axis[0].y / 1e6) : 0;
+  return z >= 1 && z <= 60 ? z : zoneFirst;
+}
 function sleeveKind(line) {                                             // по какой строке нормы судить: самотёк, напорные, теплосеть; для прочих сетей нормы нет
   if (!line) return null; if (TOL_GRAV_LINES.has(line.type) || line.type === 'sleeve') return 'grav';   // знак «трубопровод в футляре» без вида сети — по более строгой строке
   const k = NET_KIND[line.type]; return k === 'heat' ? 'heat' : k === 'water' ? 'press' : null;
@@ -14707,7 +14711,8 @@ function checkPlan() {
         if (TOL_GRAV_LINES.has(l.type) && !(l.attr || {}).hdd && l.latlngs.length > 2 && l.state !== 'project' && tolStraightLine(l, wl).length) bent.push(l); } catch (e) { console.warn('допуски сети', e); } }
     { const sl = [];                                                    // сборка 221: ось футляра против проектной (поле необязательное — у кого его нет, строки нет)
       for (const l of typeof sleeveAxisOut === 'function' ? nets : []) { const ax = (l.attr || {}).slAxis ? sleeveAxisParse(l.attr.slAxis) : null, kind = ax ? sleeveKind(l) : null; if (!kind || !Array.isArray(l.latlngs)) continue;
-        try { const o = sleeveAxisOut(l.latlngs.map((v, i) => { const c = sk42(v[0], v[1]), z = (l.hs || [])[i]; return { x: c.x, y: c.y, h: z && hasH(z.h) ? +z.h : null }; }), ax, kind); if (o && (o.plan || o.h)) sl.push(l); } catch (e) { console.warn('ось футляра', e); } }
+        try { const z0 = typeof sleeveZone === 'function' && typeof planeXY === 'function' && l.latlngs.length ? sleeveZone(ax, sk42(l.latlngs[0][0], l.latlngs[0][1]).zone, crs().zoned) : null;   // сборка 222: все вершины — в одной зоне, футляр на границе зон не даёт скачка
+          const o = sleeveAxisOut(l.latlngs.map((v, i) => { const c = z0 != null ? planeXY({ lat: v[0], lng: v[1] }, z0) : sk42(v[0], v[1]), z = (l.hs || [])[i]; return { x: c.x, y: c.y, h: z && hasH(z.h) ? +z.h : null }; }), ax, kind); if (o && (o.plan || o.h)) sl.push(l); } catch (e) { console.warn('ось футляра', e); } }
       add('warn', 'Футляр: ось отклонена от проектной больше допуска', sl.map(ln), 'СП 129.13330.2019, п. 7.4: самотёчные — 0,6 % длины футляра по вертикали и 1 % по горизонтали, напорные — 1 % и 1,5 %; теплосеть — 1 % (СП 74.13330.2023, п. 5.3.16). Проектная ось — карточка линии → «Изменить» → «Проектная ось футляра»'); }
     add('warn', `Теплосеть: уклон отличается от проектного больше ±${String(TOL_SLOPE_PM).replace('.', ',')} ‰`, heat.map(ln), 'СП 74.13330.2023, п. 5.4.15. Сравниваются участки не короче 10 м между точками, где есть и факт, и проект; уклоны — в продольном профиле: карточка линии → «Построения» → «Продольный профиль». Отметки для уклона снимают нивелиром: на 10 м это 5 мм');
     add('info', 'Канализация, дренаж: вершина в стороне от прямой между колодцами', bent.map(ln), 'Самотёчные трубы между колодцами прямые. Порог — 1/4 диаметра, но не больше 50 мм: так для оси дренажа в СП 74.13330.2023, п. 5.3.11; в СП 129.13330.2019, п. 6.1.5 то же число — для просмотра «на свет», съёмка его не заменяет. Если на повороте стоит колодец — добавьте его на план; если сеть напорная — всё верно'); }
@@ -14765,7 +14770,7 @@ function checkPlan() {
     add('info', 'Исполнительная схема: участники не вписаны — на листе пустые строки подписей', !IS_SIGNERS.some(([k]) => String(meta()[k] || '').trim()), 'Меню → «Исполнительная схема»');
   }
   if (typeof tolCtrlOut === 'function') { const cb = P.filter(p => NET_KIND[p.type] && tolCtrlOut(p)), cw = P.filter(p => !cb.includes(p) && Array.isArray(p.ctrl) && p.ctrl.length && p.ctrl[p.ctrl.length - 1].ok === 'bad');   // сборка 220
-    add('bad', `Контроль сетей не сошёлся со съёмкой: больше ${String(TOL_CTRL_PLAN_M).replace('.', ',')} м в плане или ${String(TOL_CTRL_H_M).replace('.', ',')} м по высоте (самотёк — ${String(TOL_CTRL_HGRAV_M).replace('.', ',')} м)`, cb.map(pt), 'СП 126.13330.2017, п. 10.9: при таком расхождении с контрольной съёмкой исполнительный чертёж возвращают. Переснимите точку и повторите «✓ Контроль»');
+    add('bad', `Контроль сетей не сошёлся со съёмкой: больше ${String(TOL_CTRL_PLAN_M).replace('.', ',')} м в плане или ${String(TOL_CTRL_H_M).replace('.', ',')} м по высоте (самотёк — ${String(TOL_CTRL_HGRAV_M).replace('.', ',')} м)`, cb.map(pt), 'СП 126.13330.2017, п. 10.9: при таком расхождении с контрольной съёмкой исполнительный чертёж возвращают. Переснимите точку и повторите «✓ Контроль». Для канализации взят допуск самотёчной — 0,03 м; если коллектор напорный, по высоте считайте по 0,1 м');
     add('warn', 'Контрольное измерение не сошлось со съёмкой (больше предельной погрешности масштаба)', cw.map(pt), 'Карточка точки: посмотрите расхождение, переснимите точку и повторите «✓ Контроль»'); }
   add('info', 'Нет ни одного контрольного измерения', P.length >= 20 && !P.some(p => p.ctrl && p.ctrl.length), 'Карточка точки → «✓ Контроль» на 5–10 % точек');
   { const cl = closePairs(P, CLOSE_PT_M); add('warn', `Точки ближе ${cmText(CLOSE_PT_M)} друг к другу — сняты дважды?`, [...new Set(cl.flat())].map(pt), 'Одну из пары удалите или объедините; если это разные предметы — всё верно'); }
