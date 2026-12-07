@@ -2123,7 +2123,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 219;
+const APP_BUILD = 220;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -13019,11 +13019,82 @@ const IS_PF_TOLS = [   // [ключ, название, допуск в план�
   ['rostp', 'сборные ростверки промышленных зданий: оси ±20, отметки ±10', 20, 10, 'СП 45.13330.2017, табл. 12.1, п. 18б'],
   ['steel', 'стальные колонны: оси ±5, опорные поверхности ±5', 5, 5, 'СП 70.13330.2012, табл. 4.9, пп. 1, 3'],
   ['fblock', 'фундаментные блоки: совмещение с осями 12', 12, null, 'СП 70.13330.2012, табл. 6.1, п. 1'],
-  ['bolts', 'анкерные болты в плане (внутри контура) 5', 5, null, 'СП 70.13330.2012, табл. 5.12, п. 10']
+  ['bolts', 'анкерные болты в плане (внутри контура) 5', 5, null, 'СП 70.13330.2012, табл. 5.12, п. 10'],
+  // сборка 220: сваи размером до 0,5 м — допуск в долях d (шестое число; d — «Диаметр или сторона сваи» в той же форме); больше 0,5 м — в сантиметрах
+  ['pd2', 'сваи до 0,5 м: поперёк оси ряда, крайние в свайном поле ±0,2d', null, null, 'СП 45.13330.2017, табл. 12.1, п. 4', 0.2],
+  ['pd3', 'сваи до 0,5 м: вдоль оси ряда, средние в кустах и лентах ±0,3d', null, null, 'СП 45.13330.2017, табл. 12.1, п. 4', 0.3],
+  ['pd4', 'сваи до 0,5 м: средние в сплошном свайном поле ±0,4d', null, null, 'СП 45.13330.2017, табл. 12.1, п. 4', 0.4],
+  ['pb10', 'сваи больше 0,5 м: поперёк ряда ±100', 100, null, 'СП 45.13330.2017, табл. 12.1, п. 5'],
+  ['pb15', 'сваи больше 0,5 м: вдоль ряда при кустовом расположении ±150', 150, null, 'СП 45.13330.2017, табл. 12.1, п. 5'],
+  ['pb8', 'одиночные полые круглые сваи под колонны ±80', 80, null, 'СП 45.13330.2017, табл. 12.1, п. 5'],
+  ['ph1', 'головы свай: сборный ростверк ±10', null, 10, 'СП 45.13330.2017, табл. 12.1, п. 7']
 ];
 const isDigits = m => m && String(m.isDig) === '3' ? 3 : 2;           // ГОСТ Р 51872, 5.10 — 2 знака, 3 — если требует проект
+// ───── Сборка 220: проверки допусков из сводного справочника (База знаний, разд. 43) ─────
+const TOL_CTRL_PLAN_M = 0.5;                                            // СП 126.13330.2017, п. 10.9: расхождение исполнительной съёмки с контрольной в плане
+const TOL_CTRL_H_M = 0.1;                                               // там же: по высоте — напорные и остальные сети
+const TOL_CTRL_HGRAV_M = 0.03;                                          // там же: по высоте — самотёчные сети
+const TOL_MEAS_K = 0.2;                                                 // СП 126.13330.2017, п. 8.6: погрешность измерений при контроле — «не более 0,2 величины отклонений, допускаемых» нормой или проектом (для ±5 мм — 1 мм)
+const TOL_STAKE_K = 0.4;                                                // ГОСТ Р 58941, п. 5.3: при разбивке — не более 0,4
+const TOL_GNSS_H_MM = 10;                                               // СП 126, п. 10.7: СКП высот по ГНСС — от 10 мм; точнее спутниковый приёмник отметку не даёт
+const TOL_SLOPE_PM = 0.5;                                               // СП 74.13330.2023, п. 5.4.15; СП 45.13330.2017, табл. 6.3, п. 7: уклон от проектного, промилле
+const TOL_SLOPE_MIN_M = 10;                                             // короче — уклон тонет в погрешности отметок
+const TOL_STRAIGHT_PART = 0.25;                                         // СП 74.13330.2023, п. 5.3.11 (ось дренажа от оси участка между колодцами); СП 129.13330.2019, п. 6.1.5 (просмотр «на свет»): не более 1/4 диаметра…
+const TOL_STRAIGHT_MAX_M = 0.05;                                        // …но не более 50 мм
+const TOL_GRAV_LINES = new Set(['p_k', 'k_b', 'k_pr', 'k_prl', 'p_kl', 'k_uch', 'k_him', 'k_flow', 'p_d']);   // канализация и дренаж: как правило, самотёк
+function tolMeasNeedMm(tolMm, k) { return tolMm == null || !(+tolMm > 0) ? null : +((k || TOL_MEAS_K) * +tolMm).toFixed(3); }   // допускаемое отклонение «±», мм → допустимая погрешность измерения, мм
+function tolCtrlOut(p) {                                                // последний контроль точки сети против п. 10.9: что вышло за допуск
+  const c = p && Array.isArray(p.ctrl) && p.ctrl.length ? p.ctrl[p.ctrl.length - 1] : null, num = v => v != null && v !== '' && isFinite(+v);
+  if (!c) return null;
+  const limH = NET_KIND[p.type] === 'sewer' ? TOL_CTRL_HGRAV_M : TOL_CTRL_H_M;
+  const plan = num(c.dS) && +c.dS > TOL_CTRL_PLAN_M + 1e-9, h = num(c.dH) && Math.abs(+c.dH) > limH + 1e-9;
+  return plan || h ? { plan, h, limH } : null;
+}
+function tolWeakFacts(so, points, tol) {                                // правило 0,2: сколько фактов «проект ↔ факт» измерено грубее, чем нужно для выбранного допуска
+  const num = v => v != null && v !== '' && isFinite(+v), key = v => (typeof v === 'string' || typeof v === 'number') ? String(v).trim() : '';
+  const byNo = new Map(); for (const q of points || []) { const k = q && key(q.no); if (k && !byNo.has(k)) byNo.set(k, q); }
+  const needP = tolMeasNeedMm(tol && tol.plan), needH = tolMeasNeedMm(tol && tol.h); let n = 0, plan = 0, gnssH = 0;
+  for (const p of so || []) { if (!p) continue;
+    const done = p.done && num(p.done.x) && num(p.done.y) ? p.done : null, q = done ? null : byNo.get(key(p.no)); if (!done && !q) continue;
+    const acc = done ? done.acc : q.q && q.q.acc, hGnss = done ? num(done.h) : q.hSrc === 'gnss'; n++;
+    if (needP != null && num(acc) && +acc * 1000 > needP + 1e-6) plan++;
+    if (needH != null && needH < TOL_GNSS_H_MM && hGnss && num(p.h)) gnssH++; }
+  return { n, plan, gnssH, needP, needH };
+}
+function tolStakeWeak(so) {                                             // разбивка: вынос измерен грубее 0,4 своего допуска
+  const num = v => v != null && v !== '' && isFinite(+v);
+  return (so || []).filter(p => p && p.done && num(p.done.acc) && p.done.tol && num(p.done.tol.plan) && +p.done.tol.plan > 0 && +p.done.acc > TOL_STAKE_K * +p.done.tol.plan + 1e-9);
+}
+function tolSlopeOut(M) {                                               // участки профиля, где фактический уклон разошёлся с проектным больше допуска (промилле)
+  const P = ((M && M.pts) || []).filter(p => p.hF != null && p.hP != null), out = [];
+  for (let i = 0, j = 1; j < P.length; j++) { const a = P[i], b = P[j], L0 = b.s - a.s; if (!(L0 >= TOL_SLOPE_MIN_M)) continue;   // частые точки набираются в участок не короче 10 м
+    const iF = (b.hF - a.hF) / L0 * 1000, iP = (b.hP - a.hP) / L0 * 1000, d = iF - iP; if (Math.abs(d) > TOL_SLOPE_PM + 1e-9) out.push({ s0: a.s, s1: b.s, iF, iP, d }); i = j; }
+  return out;
+}
+function tolStraightOut(P, cum, nodes, dM) {                            // P — вершины в метрах плана, cum — расстояние от начала, nodes — где на линии колодцы (м от начала), dM — диаметр, м
+  const n = P.length, out = []; if (n < 3) return out;
+  const lim = dM > 0 ? Math.min(TOL_STRAIGHT_PART * dM, TOL_STRAIGHT_MAX_M) : TOL_STRAIGHT_MAX_M;
+  const at = s0 => { for (let i = 1; i < n; i++) if (s0 <= cum[i] + 1e-9) { const L0 = cum[i] - cum[i - 1], t = L0 > 0 ? Math.max(0, (s0 - cum[i - 1]) / L0) : 0; return { x: P[i - 1].x + (P[i].x - P[i - 1].x) * t, y: P[i - 1].y + (P[i].y - P[i - 1].y) * t }; } return P[n - 1]; };
+  const N = [...new Set([0, cum[n - 1], ...(nodes || []).filter(v => isFinite(v) && v > 0 && v < cum[n - 1])])].sort((a, b) => a - b);
+  for (let i = 1; i < n - 1; i++) { if (N.some(v => Math.abs(v - cum[i]) <= 0.5)) continue;   // вершина у колодца — узел, там поворот законен
+    let k = 1; while (k < N.length - 1 && N[k] < cum[i]) k++;
+    const A = at(N[k - 1]), B = at(N[k]), L0 = Math.hypot(B.x - A.x, B.y - A.y); if (!(L0 > 0)) continue;
+    const off = Math.abs((B.x - A.x) * (P[i].y - A.y) - (B.y - A.y) * (P[i].x - A.x)) / L0; if (off > lim + 1e-9) out.push({ i, off, lim }); }
+  return out;
+}
+function tolStraightLine(line, wells) {                                 // самотёчная линия плана: колодцы на ней — как в профиле (не дальше 0,5 м от оси); wells — колодцы плана, чтобы не перебирать все точки на каждой линии
+  const C = chainLine(line), n = line.latlngs.length, cum = [0]; for (let i = 1; i < n; i++) cum.push(cum[i - 1] + (C.G[i - 1] || 0));
+  let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity; for (const v of line.latlngs) { a0 = Math.min(a0, v[0]); a1 = Math.max(a1, v[0]); b0 = Math.min(b0, v[1]); b1 = Math.max(b1, v[1]); }
+  const pad = 2e-5, nodes = [];                                        // около 2 м по широте: колодец дальше от рамки линии на её ось не попадёт
+  for (const p of wells || data.points) { if (GROUP_OF[p.type] !== 'wells' || !isFinite(parseFloat(p.lat)) || !isFinite(parseFloat(p.lng))) continue;
+    if (+p.lat < a0 - pad || +p.lat > a1 + pad || +p.lng < b0 - 2 * pad || +p.lng > b1 + 2 * pad) continue;
+    const r = chainProject(C.P, planeXY(L.latLng(p.lat, p.lng), C.zone), C.G, C.closed); if (r && !r.out && r.d <= 0.5) nodes.push(r.s); }
+  return tolStraightOut(C.P.slice(0, n), cum, nodes, profDiam(line.attr || {}) / 1000);
+}
 function isPfTol(m) {
   const row = IS_PF_TOLS.find(r => r[0] === (m && m.isPfTol)) || IS_PF_TOLS[0];
+  if (row[5]) { const d = m && m.isPileD != null && m.isPileD !== '' ? +m.isPileD : NaN, ok = isFinite(d) && d > 0;   // допуск в долях размера сваи: нет размера — в плане не проверяется, «Проверка» попросит вписать
+    return { plan: ok ? Math.round(row[5] * d) : null, h: row[3], ref: row[4], k: row[5], needD: !ok }; }
   if (row[0] !== 'so') return { plan: row[2], h: row[3], ref: row[4] };
   const t = typeof soTol === 'function' ? soTol() : { plan: 0.05, h: 0.03 };
   return { plan: isFinite(+t.plan) ? Math.round(t.plan * 1000) : null, h: isFinite(+t.h) ? Math.round(t.h * 1000) : null, ref: '' };
@@ -14455,6 +14526,7 @@ function isForm() {
     { key: 'isTol', label: 'Допуски в примечании', type: 'select', value: val('isTol'), options: IS_TOL_OPTS, hint: 'Выписка из норм. Сверьте с проектом: в рабочей документации допуски бывают жёстче.' },
     { key: 'isTolX', label: 'Своё к примечанию (допуск из проекта и т. п.)', value: val('isTolX'), placeholder: 'необязательно' },
     { key: 'isPfTol', label: 'Допуск «проект ↔ факт» (точки «Разбивки» на листе)', type: 'select', value: val('isPfTol') || 'so', options: IS_PF_TOLS.map(r => [r[0], r[1]]), hint: 'Факт — результат выноса или снятая точка с тем же номером, что у проектной. Вне допуска — красным.' },
+    { key: 'isPileD', label: 'Диаметр или меньшая сторона сваи d, мм', type: 'number', value: val('isPileD'), placeholder: '300', half: true, hint: 'Нужен только для допусков свай в долях d (±0,2d, ±0,3d, ±0,4d)' },
     { key: 'isDig', label: 'Знаков в отметках', type: 'select', value: val('isDig') || '2', options: [['2', '2 (ГОСТ Р 51872, 5.10)'], ['3', '3 — если требует проект']], half: true },
     { key: 'isDev', label: 'Надпись об отклонениях', type: 'select', value: val('isDev'), options: IS_DEV_OPTS },
     { key: 'isDevWho', label: 'Согласовано с: проектировщик, письмо № и дата', value: val('isDevWho'), placeholder: 'ООО «Проект», письмо № 12 от 01.12.2026' },
@@ -14603,6 +14675,14 @@ function checkPlan() {
     if (n) out.push({ level: 'warn', text: `Разбивка: вынесено вскоре после подмены GPS — ${n}`, objs: [], hint: 'Меню → раздел «Разбивка» → «Проектные точки»: вынести заново' }); }
   add('warn', 'Точки по GPS не в FIX', P.filter(p => p.q && p.q.fix && p.q.fix !== 'FIX').map(pt), 'Для 1:500 нужен FIX (до 5 см). FLOAT и автономные — переснять');
   const nets = data.lines.filter(isNetLine);
+  if (typeof tolSlopeOut === 'function' && typeof tolStraightLine === 'function') { const heat = [], bent = [], wl = P.filter(p => GROUP_OF[p.type] === 'wells');                                         // сборка 220: уклон теплосети против проектного; прямолинейность самотёка между колодцами
+    for (const l of nets) { if (!Array.isArray(l.latlngs) || l.latlngs.length < 2) continue;
+      try { if (NET_KIND[l.type] === 'heat' && (l.attr || {}).hKind !== 'земля' && Array.isArray(l.pd) && l.pd.length > 1 && typeof profModel === 'function' && tolSlopeOut(profModel(profInputs(l, true))).length) heat.push(l);
+        if (TOL_GRAV_LINES.has(l.type) && !(l.attr || {}).hdd && l.latlngs.length > 2 && l.state !== 'project' && tolStraightLine(l, wl).length) bent.push(l); } catch (e) { console.warn('допуски сети', e); } }
+    add('warn', `Теплосеть: уклон отличается от проектного больше ±${String(TOL_SLOPE_PM).replace('.', ',')} ‰`, heat.map(ln), 'СП 74.13330.2023, п. 5.4.15. Сравниваются участки не короче 10 м между точками, где есть и факт, и проект; уклоны — в продольном профиле: карточка линии → «Построения» → «Продольный профиль». Отметки для уклона снимают нивелиром: на 10 м это 5 мм');
+    add('info', 'Канализация, дренаж: вершина в стороне от прямой между колодцами', bent.map(ln), 'Самотёчные трубы между колодцами прямые. Порог — 1/4 диаметра, но не больше 50 мм: так для оси дренажа в СП 74.13330.2023, п. 5.3.11; в СП 129.13330.2019, п. 6.1.5 то же число — для просмотра «на свет», съёмка его не заменяет. Если на повороте стоит колодец — добавьте его на план; если сеть напорная — всё верно'); }
+  { const so0 = typeof soList === 'function' && typeof tolStakeWeak === 'function' ? tolStakeWeak(soList()) : [];
+    if (so0.length) add('info', `Разбивка: вынос измерен грубее 0,4 допуска — ${so0.length}`, true, 'ГОСТ Р 58941-2020, п. 5.3: для измерений при разбивочных работах коэффициент точности 0,4 (для допуска 50 мм — не грубее 20 мм). Вынесите эти точки заново с FIX и усреднением — иначе акт разбивки не подтверждён точностью'); }
   add('warn', 'Сети с отметками: не указано, что это (земля, верх трубы, лоток)', nets.filter(l => (l.hs || []).some(z => z && hasH(z.h)) && !(l.attr || {}).hKind).map(ln), 'Карточка сети → «Изменить» → «Отметки вершин — это»');
   add('warn', 'Трассоискатель указан, а глубин по прибору нет', nets.filter(l => (l.attr || {}).tMethod && !(l.tdep || []).some(hasH)).map(ln), 'Карточка сети → «Вершины» — глубина у вершин');
   add('warn', 'Сети без материала / марки', nets.filter(l => !((l.attr || {}).mat || (l.attr || {}).mark)).map(ln));
@@ -14643,12 +14723,20 @@ function checkPlan() {
       { const lost = pf.pairs.filter(r => !pfOnSheet(r)).length; if (lost) add('warn', `Проект ↔ факт: проектные точки в другой зоне координат не пересчитались на лист — ${lost}`, true, 'Отклонения посчитаны, но крестов и рамок этих точек на листе нет. Проверьте зону в координатах «Разбивки»'); }
       if (pf.out) add(meta().isDev === 'agreed' ? 'info' : 'bad', `Проект ↔ факт: вне допуска — ${pf.out} из ${pf.n}`, true, meta().isDev === 'agreed' ? 'Надпись о согласовании есть — проверьте, что она про эти точки' : 'Нужна надпись о согласовании с проектировщиком (ГОСТ Р 51872-2024, 5.5): Меню → «Исполнительная схема» → «Надпись об отклонениях»');
       if (!pf.out && pf.n && meta().isDev === 'agreed') add('info', 'Проект ↔ факт: всё в допуске, а выбрана надпись «согласовано»', true, 'Можно выбрать «отклонений нет» или «в допуске»');
+      if (pf.tol.needD) add('warn', 'Проект ↔ факт: допуск свай задан в долях d, а размер сваи не вписан — в плане не проверяется', true, 'Меню → «Исполнительная схема» → «Диаметр или меньшая сторона сваи d, мм»');
+      if (pf.tol.k && +meta().isPileD > 500) add('warn', 'Проект ↔ факт: допуск в долях d — только для свай до 0,5 м, а вписано больше', true, 'СП 45.13330.2017, табл. 12.1: для свай больше 0,5 м — п. 5 (±10, ±15, ±8 см). Выберите такой вариант в «Исполнительной схеме»');
+      if (pf.n && pf.tol.ref && typeof tolWeakFacts === 'function') { const wk = tolWeakFacts(soList(), P, pf.tol), mmT = v => String(+v.toFixed(1)).replace('.', ',');   // сборка 220: правило 0,2 поля допуска
+        if (wk.plan) add('warn', `Проект ↔ факт: измерено грубее, чем нужно для допуска ±${pf.tol.plan} мм, — точек: ${wk.plan}`, true, `Погрешность измерений при контроле — не более 0,2 допускаемого отклонения (СП 126.13330.2017, п. 8.6): для ±${pf.tol.plan} мм это ${mmT(wk.needP)} мм. Переснимите с FIX и усреднением или тахеометром — иначе вывод «в допуске» не доказан`);
+        if (wk.gnssH) add('warn', `Проект ↔ факт: отметки с допуском ±${pf.tol.h} мм сняты по ГНСС — точек: ${wk.gnssH}`, true, `Для допуска ±${pf.tol.h} мм измерять надо не грубее ${mmT(wk.needH)} мм (0,2 допускаемого отклонения, СП 126.13330.2017, п. 8.6), а спутниковый приёмник даёт отметку не точнее ${TOL_GNSS_H_MM} мм (п. 10.7). Нужен нивелир; отметки впишите в карточки вручную`); }
       if (soList().length && !pf.n) add('info', 'Проект ↔ факт: у проектных точек нет факта', true, 'Вынесите точки в «Разбивке» или снимите их с теми же номерами — тогда отклонения встанут на лист'); }
     if (typeof ozWidth === 'function' && pref('dxfOz', true)) add('info', 'Теплосеть в канале: охранная зона считается от края канала', nets.filter(l => (LINES[l.type] || {}).double && NET_KIND[l.type] === 'heat' && !((l.attr || {}).ozBase > 0) && (l.attr || {}).oz == null && ozWidth(l)).map(ln), 'Карточка линии → «Построения» → «Охранная зона»: впишите расстояние от линии до края канала (половину ширины), иначе зона уже нормы');
     if (typeof ozWidth === 'function' && pref('dxfOz', true)) add('info', 'Охранная зона не нарисуется: ширина не задана', nets.filter(l => !(LINES[l.type] || {}).closed && !['off', 'project'].includes(l.state) && (l.attr || {}).oz !== 0 && !ozWidth(l)).map(ln), 'Водопровод, канализация, ЛЭП без напряжения в подписи: карточка линии → «Построения» → «Охранная зона» — ширина по проекту (0 — не рисовать)');
     add('warn', 'Исполнительная схема: не выбрана надпись об отклонениях', !meta().isDev, 'Меню → «Исполнительная схема» → «Надпись об отклонениях»');
     add('info', 'Исполнительная схема: участники не вписаны — на листе пустые строки подписей', !IS_SIGNERS.some(([k]) => String(meta()[k] || '').trim()), 'Меню → «Исполнительная схема»');
   }
+  if (typeof tolCtrlOut === 'function') { const cb = P.filter(p => NET_KIND[p.type] && tolCtrlOut(p)), cw = P.filter(p => !cb.includes(p) && Array.isArray(p.ctrl) && p.ctrl.length && p.ctrl[p.ctrl.length - 1].ok === 'bad');   // сборка 220
+    add('bad', `Контроль сетей не сошёлся со съёмкой: больше ${String(TOL_CTRL_PLAN_M).replace('.', ',')} м в плане или ${String(TOL_CTRL_H_M).replace('.', ',')} м по высоте (самотёк — ${String(TOL_CTRL_HGRAV_M).replace('.', ',')} м)`, cb.map(pt), 'СП 126.13330.2017, п. 10.9: при таком расхождении с контрольной съёмкой исполнительный чертёж возвращают. Переснимите точку и повторите «✓ Контроль»');
+    add('warn', 'Контрольное измерение не сошлось со съёмкой (больше предельной погрешности масштаба)', cw.map(pt), 'Карточка точки: посмотрите расхождение, переснимите точку и повторите «✓ Контроль»'); }
   add('info', 'Нет ни одного контрольного измерения', P.length >= 20 && !P.some(p => p.ctrl && p.ctrl.length), 'Карточка точки → «✓ Контроль» на 5–10 % точек');
   { const cl = closePairs(P, CLOSE_PT_M); add('warn', `Точки ближе ${cmText(CLOSE_PT_M)} друг к другу — сняты дважды?`, [...new Set(cl.flat())].map(pt), 'Одну из пары удалите или объедините; если это разные предметы — всё верно'); }
   add('info', `Подписи точек не помещаются на листе 1:${planScale} — лягут друг на друга`, lblClashes(P).map(pt), 'В DXF раздвиньте подписи вручную или уберите лишние; на экране — «Подписи: все»');
