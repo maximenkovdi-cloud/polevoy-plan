@@ -982,9 +982,15 @@ function pushUndo(json) {
   while (undoStack.length > UNDO_MAX || (undoChars > UNDO_CHARS && undoStack.length > 1)) undoChars -= undoStack.shift().length;
 }
 // записать план: сначала в базу (главное), затем в localStorage, если влезает
+// сборка 218: правка в первые мгновения после запуска, пока большой план ещё читается из базы, не затирает его — добавленное дописывается к плану из базы
+function planMergeLate(base, late) {
+  const ids = a => new Set((a || []).map(o => o && o.id)), pi = ids(base.points), li = ids(base.lines);
+  return { ...base, points: base.points.concat(((late && late.points) || []).filter(p => p && !pi.has(p.id))), lines: base.lines.concat(((late && late.lines) || []).filter(l => l && !li.has(l.id))) };
+}
+let planLoading = false, planReady = Promise.resolve();                 // чтение плана из базы при запуске; пока оно идёт, запись в базу ждёт и пишет уже итог
 function persist(json) {
   const at = Date.now(); touched = true;
-  planTx('readwrite', st => st.put({ id: 'current', at, json }))
+  (typeof planLoading !== 'undefined' && planLoading ? planReady.then(() => planTx('readwrite', st => st.put({ id: 'current', at: Date.now(), json: lastSaved }))) : planTx('readwrite', st => st.put({ id: 'current', at, json })))
     .catch(e => { toast('Не удалось сохранить план в телефоне — делаю копию в «Загрузки». Освободите память'); if (lsFull) autoCopy(false); });
   try { localStorage.setItem(STORE_KEY, json); localStorage.setItem(STORE_AT, String(at)); lsFull = false; }
   catch (e) {
@@ -1033,14 +1039,23 @@ function redo() {
   toast(redoStack.length ? `Повторено. Можно повторить ещё ${redoStack.length}` : 'Повторено');
 }
 // при запуске: если в базе план свежее (localStorage переполнился или очищен) — берём его; старый план переносим в базу
-planTx('readonly', st => st.get('current')).then(rec => {
-  if (touched) return;                                               // план уже меняли — не затираем свежие правки старой записью
+const startEmpty = !data.points.length && !data.lines.length; planLoading = true;
+planReady = planTx('readonly', st => st.get('current')).then(rec => {
+  planLoading = false;
   const d = rec && rec.json ? JSON.parse(rec.json) : null;
+  if (touched) {                                                       // план уже меняли — не затираем свежие правки старой записью
+    if (startEmpty && d && Array.isArray(d.points) && Array.isArray(d.lines) && (d.points.length || d.lines.length)) {   // сборка 218: начали с пустого, а в базе — настоящий план: берём его и дописываем добавленное
+      data = planMergeLate(d, data); lastSaved = rec.json; undoStack.length = 0; undoChars = 0; redoStack.length = 0; save();
+      if (typeof redrawAll === 'function') redrawAll();
+      toast('План загружен из базы телефона. То, что вы успели добавить, сохранено');
+    }
+    return;
+  }
   if (d && Array.isArray(d.points) && Array.isArray(d.lines) && rec.at > dataAt) {
     data = d; lastSaved = rec.json;
     if (typeof redrawAll === 'function') redrawAll();
   } else if (data.points.length || data.lines.length) planTx('readwrite', st => st.put({ id: 'current', at: dataAt || Date.now(), json: lastSaved })).catch(() => {});
-}).catch(() => { /* базы нет — работаем на localStorage */ });
+}).catch(() => { planLoading = false; /* базы нет — работаем на localStorage */ });
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 // мелкие настройки (тема, вид координат, «последние») — только для удобства, без них всё работает
 function pref(key, def) { try { const v = localStorage.getItem('tk.' + key); return v == null ? def : JSON.parse(v); } catch (e) { return def; } }
@@ -2108,7 +2123,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 217;
+const APP_BUILD = 218;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -3643,8 +3658,8 @@ const DRAW = {
       return placeFree(g, poly, c.x, c.y, 0, cap, 2.6 * MM, { inside: true, italic: true }) ? { x: c.x, y: c.y, w: tw(cap, 2.6 * MM, true) / 2 + 2 * MM, h: 2.5 * MM } : null; })() : null;
     let n = 0;
     const sx = vg ? vg.dx * MM : step, sy = vg ? vg.dy * MM : step * 0.866, sh = vg ? vg.shift * MM : step / 2, s0 = vg ? vg.dy * MM / 2 : step / 2;   // угодья — шаг и шахматный сдвиг по таблице знака
-    for (let y = Math.min(...ys) + s0, r = 0; y < Math.max(...ys); y += sy, r++)
-      for (let x0 = Math.min(...xs) + s0 + (r % 2) * sh, k = 0; x0 < Math.max(...xs); x0 += sx, k++) {
+    for (let y = Math.min(...ys) + s0, r = 0; y < Math.max(...ys) && n < (dxfCap ? 6000 : 400); y += sy, r++)
+      for (let x0 = Math.min(...xs) + s0 + (r % 2) * sh, k = 0; x0 < Math.max(...xs) && n < (dxfCap ? 6000 : 400); x0 += sx, k++) {
         const x = spec.style === 'forest' ? x0 + jit(r, k) * 1.5 * MM : x0, y1 = y; { const y = spec.style === 'forest' ? y1 + jit(k + 7, r + 3) * 1.5 * MM : y1;
         if (!inPoly(x, y, poly) || n >= (dxfCap ? 6000 : 400)) continue;   // на экране — не больше 400, в DXF — весь контур                    // значки — только внутри контура, не больше 400 на экран
         if (labelBox && Math.abs(x - labelBox.x) < labelBox.w && Math.abs(y - labelBox.y) < labelBox.h) continue;   // не под надписью
@@ -5560,7 +5575,7 @@ async function trackStopInner() {
   saveTracks(); screenOn(pref('keepScreen', true)); setTrackBtn(); drawTracks();
 }
 function tracksGpx(list) {
-  const trk = t => `<trk><name>${esc(t.name)}</name><trkseg>${t.pts.map(p => `<trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(p[2] * 1000).toISOString()}</time></trkpt>`).join('')}</trkseg></trk>`;
+  const trk = t => `<trk><name>${esc(t.name)}</name><trkseg>${t.pts.filter(p => Array.isArray(p) && p[0] != null && p[1] != null && p[0] !== '' && p[1] !== '' && isFinite(p[0]) && isFinite(p[1])).map(p => `<trkpt lat="${p[0]}" lon="${p[1]}">${p[2] != null && isFinite(p[2]) && Math.abs(p[2]) < 8.64e12 ? `<time>${new Date(p[2] * 1000).toISOString()}</time>` : ''}</trkpt>`).join('')}</trkseg></trk>`;
   return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Полевой план" xmlns="http://www.topografix.com/GPX/1/1">\n${list.map(trk).join('\n')}\n</gpx>\n`;
 }
 function openTracks() {
@@ -5873,16 +5888,24 @@ function gsiRows(txt) {
     };
   }).then(ori);
 }
+// сборка 218: слишком большой файл — понятный отказ вместо зависания или молчаливого сбоя
+const IMPORT_TEXT_MB = 50, IMPORT_ZIP_MB = 300, IMPORT_SMALL_MB = 5, SURVEY_MAX_ROWS = 50000;
+function fileTooBig(file, mb, hint) {
+  if (!file || !(file.size > mb * (1 << 20))) return false;
+  toast(`Файл больше ${mb} МБ — телефону не хватит памяти${hint ? '. ' + hint : ''}`); return true;
+}
 function surveyImport() {
   const inp = document.createElement('input');
   inp.type = 'file'; inp.accept = '.txt,.csv,.xyz,.prn,.gsi,.top,text/plain,text/csv,application/octet-stream';
   inp.onchange = async () => {
     const file = inp.files && inp.files[0]; if (!file) return;
-    let txt; const buf = await file.arrayBuffer();
+    if (fileTooBig(file, IMPORT_TEXT_MB, 'Разбейте файл съёмки на части')) return;
+    let txt, buf; try { buf = await file.arrayBuffer(); } catch (e) { toast('Файл не прочитан — попробуйте ещё раз или скопируйте его в память телефона'); return; }
     try { txt = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { txt = new TextDecoder('windows-1251').decode(buf); }
     const gsi = typeof gsiLooks === 'function' && gsiLooks(txt) ? await gsiRows(txt) : undefined;   // файл тахеометра Leica GSI — те же точки, только в своей записи
     if (gsi === null) return;
     const { rows, skipped } = gsi || parseSoText(txt), placed = rows.map(r => { try { return soPlace(r); } catch (e) { return null; } }).filter(Boolean);
+    if (placed.length > SURVEY_MAX_ROWS) { toast(`В файле ${placed.length} точек — больше ${SURVEY_MAX_ROWS}. Разбейте файл на части`); return; }
     if (!placed.length) { toast(gsi ? `Точки из файла GSI не легли в систему координат «${planeName()}» — проверьте систему в настройках` : `В файле не нашёл точек «№ X Y H код» (${planeName()})`); return; }
     const c = map.getCenter(), far = placed.filter(p => L.latLng(p.lat, p.lng).distanceTo(c) > SO_FAR_KM * 1000).length;
     if (far && !(await ask(`${far} из ${placed.length} точек дальше ${SO_FAR_KM} км отсюда. Похоже, файл в другой системе координат (сейчас ${esc(planeName())}). Загрузить всё равно?`, 'Загрузить'))) return;
@@ -5986,7 +6009,8 @@ function soImport() {
   inp.type = 'file'; inp.accept = '.txt,.csv,.xyz,.prn,text/plain,text/csv';
   inp.onchange = async () => {
     const file = inp.files && inp.files[0]; if (!file) return;
-    let txt; const buf = await file.arrayBuffer();
+    if (fileTooBig(file, IMPORT_TEXT_MB, 'Разбейте файл на части')) return;
+    let txt, buf; try { buf = await file.arrayBuffer(); } catch (e) { toast('Файл не прочитан — попробуйте ещё раз или скопируйте его в память телефона'); return; }
     try { txt = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { txt = new TextDecoder('windows-1251').decode(buf); }   // КРЕДО и Excel пишут в 1251
     const { rows, skipped } = parseSoText(txt), placed = rows.map(r => { try { return soPlace(r); } catch (e) { return null; } }), ok = placed.filter(Boolean);
     if (!ok.length) { toast(`В файле не нашёл точек «№ X Y H» (${planeName()})`); return; }
@@ -6728,6 +6752,7 @@ const ctThickN = () => { const v = Number(pref('ctThick', 0)); return Number.isI
 const ctMaxEdge = () => { const v = Number(pref('ctMaxEdge', 25)); return v >= 5 && v <= 500 ? v : 25; };   // пикеты на 1:500 — через 15–20 м; длиннее — «белое пятно»
 // Сборка 213: наибольшее расстояние между пикетами (ГКИНП-02-033-82, п. 15.4, табл. 24 — тахеометрическая съёмка): масштаб → сечение → м.
 // Сечения 0,25 в таблице нет — берётся как для 0,5 (строже нормы не придумываем); масштаба нет в таблице — null, остаётся «не соединять дальше».
+const CT_SEG_MAX_M = 2000, CT_TRI_LEVELS_MAX = 400;   // сборка 218: отрезок структурной линии длиннее 2 км и больше 400 горизонталей в одном треугольнике — это описка, а не рельеф
 const CT_SPARSE_THIN = 10;   // сборка 215: пятно по норме — только если в треугольник помещается круг больше 1/10 нормы (у края сетки бывают клинья 6 + 18 = 24 м)
 const PK_GAP_NORM = { 500: { 0.5: 15, 1: 15 }, 1000: { 0.5: 20, 1: 30 }, 2000: { 0.5: 40, 1: 40, 2: 50 } };
 function pkGapNorm(scale, step) {
@@ -6777,6 +6802,7 @@ function ctInputs() {
     for (let i = 1; i < q.length; i++) {                                 // отрезок длиннее половины «не соединять» — промежуточные точки по прямой (бордюр, снятый по концам)
       if (zs[i - 1] == null || zs[i] == null) continue;
       const d = Math.hypot(q[i].x - q[i - 1].x, q[i].y - q[i - 1].y), n = Math.max(1, Math.ceil(d / step));
+      if (d > CT_SEG_MAX_M) { rep.far = (rep.far || 0) + 1; continue; }   // вершина улетела — отрезок в рельеф не идёт
       let prev = idx(q[i - 1], zs[i - 1]);
       for (let k = 1; k <= n; k++) { const u = k / n, cur = idx({ x: q[i - 1].x + (q[i].x - q[i - 1].x) * u, y: q[i - 1].y + (q[i].y - q[i - 1].y) * u }, zs[i - 1] + (zs[i] - zs[i - 1]) * u); if (cur !== prev) segs.push([prev, cur]); prev = cur; }
     }
@@ -6806,6 +6832,7 @@ function ctBuild() {
   const ek = (a, b) => a < b ? a + '_' + b : b + '_' + a;
   for (const t of T) {
     const hs = t.map(i => P[i].h), lo = Math.min(...hs), hi = Math.max(...hs);
+    if ((hi - lo) / step > CT_TRI_LEVELS_MAX) { out.wild = (out.wild || 0) + 1; continue; }   // перепад в сотни сечений на одном треугольнике — описка в отметке
     for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi + 1e-9; k++) {
       const z = +(k * step).toFixed(3), cut = [];
       for (let e = 0; e < 3; e++) { const a = t[e], b = t[(e + 1) % 3], ha = P[a].h, hb = P[b].h;
@@ -6974,7 +7001,7 @@ function contourSheet() {
   showSheet(`<div class="sh-head"><b>Горизонтали</b><button class="x" data-close>×</button></div><div class="form">
     <div class="hint" style="margin:2px 0 8px">Строятся по точкам «в рельеф» (Меню → «Точки рельефа») и по отметкам бровок, подошв, обрывов, подпорных стенок — через эти линии горизонталь не перескакивает. В план не записываются: пересчитываются сами, в DXF уходят слоем «ГОРИЗОНТАЛИ».</div>
     <div class="meas-verdict ${rep.dups ? 'bad' : R.holes.length || !R.lines.length ? 'mid' : 'ok'}" style="margin-bottom:8px"><div>Вошло точек: <b>${rep.points}</b>, линий с отметками: <b>${rep.lines}</b>${R.tris ? `, треугольников ${R.tris}` : ''}.<br>
-      Выпало: не в рельефе — ${rep.off}, в рельефе без отметки — ${rep.noH}${R.holes.length ? `, <b>редко снятых мест — ${R.spots || R.holes.length}</b>${R.gapNorm ? ' (пустое место шире нормы ГКИНП, табл. 24: для 1:' + planScale + ' между пикетами не больше ' + R.gapNorm + ' м)' : ''} (на карте — красным пунктиром, доснимите пикеты)` : ''}.${R.cutBrk ? `<br>Оборваны у обрывов и стенок: ${R.cutBrk}.` : ''}${rep.dups ? `<br><b>Совпадающих точек с разными отметками: ${rep.dups}</b> — исправьте в «Точках рельефа», иначе горизонтали «завьются».` : ''}</div></div>
+      Выпало: не в рельефе — ${rep.off}, в рельефе без отметки — ${rep.noH}${R.holes.length ? `, <b>редко снятых мест — ${R.spots || R.holes.length}</b>${R.gapNorm ? ' (пустое место шире нормы ГКИНП, табл. 24: для 1:' + planScale + ' между пикетами не больше ' + R.gapNorm + ' м)' : ''} (на карте — красным пунктиром, доснимите пикеты)` : ''}.${R.cutBrk ? `<br>Оборваны у обрывов и стенок: ${R.cutBrk}.` : ''}${R.wild ? `<br><b>Пропущено треугольников с перепадом больше ${mText(CT_TRI_LEVELS_MAX * R.step, 0)} м: ${R.wild}</b> — похоже на описку в отметке, проверьте в «Точках рельефа».` : ''}${rep.far ? `<br><b>Отрезков структурных линий длиннее ${CT_SEG_MAX_M / 1000} км: ${rep.far}</b> — в рельеф не вошли, проверьте вершины этих линий.` : ''}${rep.dups ? `<br><b>Совпадающих точек с разными отметками: ${rep.dups}</b> — исправьте в «Точках рельефа», иначе горизонтали «завьются».` : ''}</div></div>
     <div class="row2"><div><label for="ctStep">Сечение, м</label><select id="ctStep">${CT_STEPS.map(v => `<option value="${v}"${v === R.step ? ' selected' : ''}>${mText(v, v < 1 ? 2 : 1)}</option>`).join('')}</select></div>
       <div><label for="ctThick">Утолщать каждую</label><select id="ctThick">${[2, 3, 4, 5, 10].map(v => `<option value="${v}"${v === R.N ? ' selected' : ''}>${v}-ю</option>`).join('')}</select></div></div>
     <div class="row2"><div><label for="ctMax">Не соединять дальше, м</label><input id="ctMax" inputmode="decimal" value="${ctMaxEdge()}" autocomplete="off"></div>
@@ -9982,7 +10009,8 @@ function openMyMaps() {
 // при запуске: включить карты, которые были включены; сверить список с телефоном (карту удалили вместе с данными приложения — убрать)
 // в обе стороны: карты из телефона, которых нет в списке (список стёрся), — добавить выключенными
 if (MAPS) MAPS.list().then(r => {
-  const phone = (r && r.maps) || [], have = new Set(phone.map(m => m.id)), known = new Set(myMaps.map(m => m.id));
+  if (!r || !Array.isArray(r.maps)) return;                              // сборка 218: ответа со списком нет — настройки карт не трогаем
+  const phone = r.maps, have = new Set(phone.map(m => m.id)), known = new Set(myMaps.map(m => m.id));
   myMaps = [...myMaps.filter(m => have.has(m.id)), ...phone.filter(m => !known.has(m.id)).map(m => ({ ...m, on: false, op: 1 }))]; saveMyMaps();
   for (const m of myMaps) if (m.on) toggleMyMap(m.id, true);
 }).catch(() => { mapsOk = false; });                                    // старое приложение без MapsPlugin
@@ -11979,17 +12007,18 @@ async function runAiQueue() {
   const q = pref('aiQueue', []);
   if (aiBusy || !q.length || !aiReady() || !navigator.onLine) return;
   aiBusy = true;
-  let done = 0; const left = [];
+  let done = 0, failed = 0; const left = [];
   for (const it of q) {
     const obj = (it.kind === 'point' ? data.points : data.lines).find(o => o.id === it.id);
     if (!obj) continue;                                               // объект удалили — из очереди убираем
     try { obj.ai = await aiRequest(it.kind, obj); done++; }
-    catch (e) { if (e.offline) { left.push(it); break; } }            // связь снова пропала — остальное потом
+    catch (e) { if (e.offline) { left.push(it); break; } failed++; }  // связь снова пропала — остальное потом; иной отказ — скажем
   }
   const rest = q.slice(q.findIndex(x => left[0] && x.id === left[0].id));
   setPref('aiQueue', left.length ? rest : []);
   aiBusy = false;
   if (done) { save(); if (selected) showCard(selected.kind, selected.obj); toast(`Готовы подсказки знаков: ${done} — откройте объект, кнопка «✨ Подсказка готова»`); }
+  else if (failed) toast(`Подсказку знака получить не удалось (${failed}) — проверьте ключ ИИ в настройках и попросите подсказку ещё раз`);
 }
 addEventListener('online', runAiQueue);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) runAiQueue(); });
@@ -14823,7 +14852,7 @@ async function restoreBackup(b, photos) {
   if (!plan || !Array.isArray(plan.points) || !Array.isArray(plan.lines)) throw new Error('это не копия «Полевого плана»');
   const when = b.at ? new Date(b.at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : '?';
   const nPhotos = photos ? Object.keys(photos.files).length : 0;
-  const add = { points: plan.points.filter(p => p && p.id && isFinite(p.lat) && isFinite(p.lng)), lines: plan.lines.filter(l => l && l.id && Array.isArray(l.latlngs) && l.latlngs.length > 1).map(l => typeof lineClean === 'function' ? lineClean(l) : l).filter(Boolean), bad: 0 };   // вершины без координат отбрасываются на входе
+  const add = { points: plan.points.filter(p => p && p.id && llOk([p.lat, p.lng])), lines: plan.lines.filter(l => l && l.id && Array.isArray(l.latlngs) && l.latlngs.length > 1).map(l => typeof lineClean === 'function' ? lineClean(l) : l).filter(Boolean), bad: 0 };   // вершины без координат отбрасываются на входе
   add.bad = plan.points.length + plan.lines.length - add.points.length - add.lines.length;
   const nClean = typeof lineClean === 'function' ? plan.lines.filter(l => l && l.id && Array.isArray(l.latlngs) && l.latlngs.length > 1 && lineClean(l) && lineClean(l) !== l).length : 0;   // линии копии, у которых были вершины без координат
   showSheet(`<div class="sh-head"><b>Копия плана от ${esc(when)}</b><button class="x" data-close>×</button></div>
@@ -15595,7 +15624,8 @@ function codesMenu() {
     .map(s => { const p = dxfProf[s.id] || {}; return [s.id, codeMap[s.id] || '', field(s.name), p.blk || '', p.layer || '', p.color || ''].join(';'); })].join('\r\n') + '\r\n')], { type: 'text/csv' }), 'text/csv');
   $('codesIn').onclick = () => { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.csv,.txt,text/csv,text/plain';
     inp.onchange = async () => { const f = inp.files[0]; if (!f) return;
-      const buf = new Uint8Array(await f.arrayBuffer());
+      if (fileTooBig(f, IMPORT_SMALL_MB, 'Это не похоже на таблицу кодов')) return;
+      let buf; try { buf = new Uint8Array(await f.arrayBuffer()); } catch (e) { toast('Файл не прочитан — попробуйте ещё раз'); return; }
       let text = new TextDecoder('utf-8').decode(buf); if (text.includes('�')) text = new TextDecoder('windows-1251').decode(buf);   // Excel сохраняет в 1251
       const T = parseCodeTable(text, t => !!(POINTS[t] || LINES[t])), next = { ...codeMap }, np = { ...dxfProf };
       if (!T.n) { toast('В файле не нашлось знаков приложения — нужен столбец «тип» первым'); return; }
@@ -15850,6 +15880,7 @@ function zipPhotos(files) {
 $('fileIn').onchange = async e => {
   const f = e.target.files[0]; e.target.value = '';
   if (!f) return;
+  if (fileTooBig(f, IMPORT_ZIP_MB, 'Перенесите копию без фотографий или по частям')) return;
   try {
     const u8 = new Uint8Array(await f.arrayBuffer());
     if (u8[0] === 0x50 && u8[1] === 0x4b) {                           // ZIP: KMZ или полная копия плана
