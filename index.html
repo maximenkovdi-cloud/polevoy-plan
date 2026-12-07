@@ -1916,9 +1916,14 @@ function ctrlText(p) {
     `<br><span style="color:var(--muted)">${new Date(c.at).toLocaleString('ru-RU')}${p.ctrl.length > 1 ? ` · всего контролей ${p.ctrl.length}` : ''}</span>`;
 }
 
+// сборка 217: настройки измерения — только из списков; чужое (из копии с другого телефона) заменяется обычным
+function measClean(p) {
+  const o = { auto: 1, ...(p && typeof p === 'object' && !Array.isArray(p) ? p : {}) };
+  return { ...o, sec: MEAS_SECONDS.includes(+o.sec) ? +o.sec : 30, kind: MEAS_KINDS.some(k => k.id === o.kind) ? o.kind : 'clear', scale: MEAS_SCALES.includes(+o.scale) ? +o.scale : 500, auto: o.auto ? 1 : 0 };
+}
 function openMeasure(onAccept) {
   if (spoofBlocks()) return;
-  const o = { auto: 1, ...pref('meas', { sec: 30, kind: 'clear', scale: 500 }) };
+  const o = measClean(pref('meas', { sec: 30, kind: 'clear', scale: 500 }));
   const seg = (key, items, label) => `<div class="seg" data-key="${key}">${items.map(([v, t]) =>
     `<button data-v="${v}" class="${String(o[key]) === String(v) ? 'on' : ''}">${t}</button>`).join('')}</div>`;
   // результат — первым и крупно; настройки (меняются редко) — одной строкой «30 с · Чёткий контур · 1:500 ✎», по нажатию раскрываются
@@ -1935,7 +1940,7 @@ function openMeasure(onAccept) {
       <button class="btn" data-close>Отмена</button><button class="btn primary" id="measGo">Начать</button></div></div>`);
   const tolNote = () => {
     const k = MEAS_KINDS.find(x => x.id === o.kind) || MEAS_KINDS[0];
-    $('measSum').innerHTML = `${o.sec < 60 ? o.sec + ' с' : o.sec / 60 + ' мин'} · ${esc(k.name)} · 1:${o.scale}${o.auto ? ' · автоприём' : ''} <span class="pen">✎ изменить</span>`;
+    $('measSum').innerHTML = `${o.sec < 60 ? o.sec + ' с' : o.sec / 60 + ' мин'} · ${esc(k.name)} · 1:${esc(o.scale)}${o.auto ? ' · автоприём' : ''} <span class="pen">✎ изменить</span>`;
     if (!measuring) $('measLive').innerHTML = `<div class="meas-big">допуск ${cmText(measTol(o))}</div>
       <div class="meas-sub">${String(k.mm).replace('.', ',')} мм на плане, ${k.hint} СП 47.13330. Стойте неподвижно, веха — по уровню, затем «Начать».</div>`;
   };
@@ -2103,7 +2108,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 216;
+const APP_BUILD = 217;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -5618,7 +5623,8 @@ if (TRACK_N) TRACK_N.points({ from: 0 }).then(r => {
 function codeToType(code) {
   const CODE_ALIAS = { 'пк': 'spot', 'пикет': 'spot', 'отм': 'spot', 'рел': 'spot' };   // общепринятые коды, если у бригады свой не задан
   const c = String(code || '').trim().toLowerCase(); if (!c) return null;
-  for (const [t, v] of Object.entries(codeMap)) if (String(v).toLowerCase() === c && (POINTS[t] || LINES[t])) return t;
+  const cc = typeof cleanCode === 'function' ? cleanCode(code).toLowerCase() : c;   // сборка 217: таблица кодов хранится без знаков разметки — код из файла «ОК&1» находит свой «ОК1»
+  for (const [t, v] of Object.entries(codeMap)) { const lv = String(v).toLowerCase(); if ((lv === c || lv === cc) && (POINTS[t] || LINES[t])) return t; }
   for (const sp of Object.values(POINTS)) if (sp.user && sp.ucode && String(sp.ucode).toLowerCase() === c) return sp.id;   // свой знак — по его коду
   if (POINTS[c] || LINES[c]) return c;
   if (CODE_ALIAS[c] && (POINTS[CODE_ALIAS[c]] || LINES[CODE_ALIAS[c]])) return CODE_ALIAS[c];   // «пк» в файле — пикет-отметка рельефа
@@ -7402,7 +7408,7 @@ function codeDraw() {
   if (codeLayer) { codeLayer.remove(); codeLayer = null; }
   if (!mode || !mode.code) return;
   codeLayer = L.layerGroup().addTo(map);
-  for (const [t, p] of Object.entries(mode.code.pend)) L.circleMarker(p.ll, { radius: 6, color: netColor(t, (LINES[t] || {}).color), weight: 2, fillOpacity: 0.3, interactive: false }).bindTooltip(codeLabel(t), { permanent: true, direction: 'right', className: 'codetip' }).addTo(codeLayer);
+  for (const [t, p] of Object.entries(mode.code.pend)) L.circleMarker(p.ll, { radius: 6, color: netColor(t, (LINES[t] || {}).color), weight: 2, fillOpacity: 0.3, interactive: false }).bindTooltip(esc(codeLabel(t)), { permanent: true, direction: 'right', className: 'codetip' }).addTo(codeLayer);
 }
 function codeNew() { const t = mode.code.type; codeTidy(t); delete mode.code.open[t]; delete mode.code.pend[t]; codeDraw(); toast(`${codeLabel(t)}: следующая точка начнёт новую линию`); }
 function codeClose() {
@@ -12711,7 +12717,7 @@ function toDxf() {
       if (w && !w.site && typeof ozRouteV === 'function') try { const rz = ozRouteV(l, w, data.lines); if (rz === false) skipZ = true; else if (rz) Vz = rz.map(ll => { const c = sk42(ll[0], ll[1]); return { x: +f3(c.y), y: +f3(c.x), z: 0 }; }); } catch (e) { console.warn('зона трассы', e); }   // трасса из участков — зона одной линией, без разрывов на стыках
       if (w && !skipZ) ozItems.push({ V: Vz, w }); }   // рисуются после всех подписей — обходят их
     if (pref('dxfSyms', true) && DXF_SYM_KINDS.has(sp.kind) && !(sp.style === 'slope' && slopeToe(l.attr)) && !['project', 'staked', 'build', 'approx'].includes(l.state)) try {   // знаки «как пером» — на своём слое: для КРЕДО его можно отключить
-      const km = DXF_M_PER_MM; if (!symO) { symO = { x: V3[0].x, y: V3[0].y }; for (const p of data.points) if ((POINTS[p.type] || {}).pole || /^pole_/.test(p.type)) { const [x, y] = xyz([p.lat, p.lng]); symPoles.push(window.L.point((+x - symO.x) / km * DXF_CAP_K, -(+y - symO.y) / km * DXF_CAP_K)); } }   // опоры-знаки уже стоят блоками — второй кружок не рисуем
+      const km = DXF_M_PER_MM; if (!symO) { symO = { x: V3[0].x, y: V3[0].y }; for (const p of data.points) if (((POINTS[p.type] || {}).pole || /^pole_/.test(p.type)) && isFinite(p.lat) && isFinite(p.lng) && p.lat != null && p.lng != null) { const [x, y] = xyz([p.lat, p.lng]); symPoles.push(window.L.point((+x - symO.x) / km * DXF_CAP_K, -(+y - symO.y) / km * DXF_CAP_K)); } }   // опоры-знаки уже стоят блоками — второй кружок не рисуем
       const P = (sp.closed && V3.length > 2 ? V3.concat([V3[0]]) : V3).map(q => window.L.point((q.x - symO.x) / km * DXF_CAP_K, -(q.y - symO.y) / km * DXF_CAP_K));   // window.L: в toDxf своё «L» — массив строк
       dxfFromSvg(dxfSymShapes(sp, l, P, symPoles), ent, useLayer(laySfx(lay, ['dec']), NET_KIND[l.type] || (sp.color === REL ? 'relief' : sp.color === VEG ? 'veg' : null)), (x, y) => [symO.x + x * km / DXF_CAP_K, symO.y - y * km / DXF_CAP_K]);
     } catch (e) { console.warn('знаки линии в DXF', l.type, e); }
@@ -13472,6 +13478,14 @@ function profSheetSize(wNeed, hNeed) {                                  // на�
   return null;
 }
 // листы и примитивы в мм листа: {k:'l', a, b, w, dash, lay} отрезок; {k:'t', x, y, h, s, rot, al, lay} текст (al: 0 слева, 1 середина, 2 справа; по высоте — середина)
+// сборка 217: часть отрезка профиля a→b ({s, v}) внутри листа s0…s1: [[s, v], [s, v]] или null. Отметка на границе листа — по прямой
+function profClipSeg(a, b, s0, s1) {
+  const d = b.s - a.s, lo = Math.max(a.s, s0), hi = Math.min(b.s, s1);
+  if (!(d > 1e-9)) return a.s >= s0 - 1e-6 && a.s <= s1 + 1e-6 ? [[a.s, a.v], [b.s, b.v]] : null;   // ступенька в одной точке
+  if (hi - lo < 1e-6) return null;
+  const at = q => q === a.s ? a.v : q === b.s ? b.v : a.v + (b.v - a.v) * (q - a.s) / d;
+  return [[lo, at(lo)], [hi, at(hi)]];
+}
 function profLayout(M, o) {                                             // o: {hs — масштаб по горизонтали (1:hs), vs — по вертикали, title, hKind, d — диаметр мм, pk(s) — подпись пикета, pk0s — метры пикетажа в начале, dir}
   const kh = 1000 / o.hs, kv = 1000 / o.vs, rows = M.hdd ? PROF_ROWS_HDD : PROF_ROWS, gridH = rows.reduce((a, r) => a + r[2], 0);
   const tieH = M.hdd && M.plan && M.plan.ties && M.plan.ties.length ? (M.plan.ties.length + 1) * HDD_TIE_ROW + 10 : 0;   // таблица привязок — над сечениями
@@ -13559,7 +13573,7 @@ function profLayout(M, o) {                                             // o: {h
         const fitU = tw + 1 <= w0 && [cU - tw / 2, cU + tw / 2].every(x => yAt(x) < yt - 3.4), fitL = tw + 1 <= w0 && [cL - tw / 2, cL + tw / 2].every(x => yAt(x) > yb + 3.4);
         if (fitU && fitL) { T(cU, yt - 2, ti, 'ПРОФИЛЬ_ТЕКСТ', 2, 0, 1); T(cL, yb + 2, tl, 'ПРОФИЛЬ_ТЕКСТ', 2, 0, 1); } } }
     // профиль: земля (факт — штрих, проект — сплошная тонкая), сеть (факт — основная, проект — штриховая), труба двумя линиями при Ø ≥ 2 мм в масштабе
-    const poly = (key, lay, w, dash, dh) => { let prev = null; for (const p of pts) { const v = p[key]; if (v == null) { prev = null; continue; } const q = [X(p.s), Y(v + (dh || 0))]; if (prev) L(prev[0], prev[1], q[0], q[1], lay, w, dash); prev = q; } };
+    const poly = (key, lay, w, dash, dh) => { let prev = null; for (const p of M.pts) { const v = p[key]; if (v == null) { prev = null; continue; } const q = { s: p.s, v: v + (dh || 0) }, c = prev && profClipSeg(prev, q, sh.s0, sh.s1); if (c) L(X(c[0][0]), Y(c[0][1]), X(c[1][0]), Y(c[1][1]), lay, w, dash); prev = q; } };   // сборка 217: по всем точкам трассы, с обрезкой по листу — на стыке листов линия не рвётся
     poly('gF', 'ПРОФИЛЬ_ЗЕМЛЯ', 0.18, [3, 1.5]); poly('gP', 'ПРОФИЛЬ_ЗЕМЛЯ', 0.18, null);
     poly('hP', 'ПРОФИЛЬ_ПРОЕКТ', 0.18, [6, 2]);
     if (M.hdd) { poly('hT', 'ПРОФИЛЬ_СЕТЬ', 0.5, null); poly('hB', 'ПРОФИЛЬ_СЕТЬ', 0.5, null); poly('hA', 'ПРОФИЛЬ_СЕТЬ', 0.18, [8, 2]); }
@@ -14703,7 +14717,7 @@ function guardExport(go) {
 /* ───────────── Копии плана: автокопия в «Загрузки», полная копия с фото, восстановление ───────────── */
 
 // настройки в копию (кроме ключа Яндекса и самого плана) — чтобы на новом телефоне вернулись коды, МСК, допуски
-const PREF_SKIP = /^tk\.(plan\.|ai$|yandexKey$|yandexJsKey$|projects?$|tracks$|trackLive$)/;   // треки — не в копии плана: они большие и к объекту не относятся
+const PREF_SKIP = /^tk\.(plan\.|satUrl\.|ai$|yandexKey$|yandexJsKey$|projects?$|tracks$|trackLive$)/;   // треки — не в копии плана: они большие и к объекту не относятся
 // приёмник и сервер поправок переезжают с копией, а логин и пароль NTRIP — нет: копию пересылают, пароль не должен уйти с ней
 function rxPrefNoLogin(raw) {
   try { return JSON.stringify({ ...(JSON.parse(raw) || {}), user: '', pass: '' }); } catch (e) { return JSON.stringify({}); }
@@ -15374,6 +15388,7 @@ function toMifMid() {
 const field = (s, sep) => String(s == null ? '' : s).replace(sep === ',' ? /(\d),(\d)/g : /(?!)/g, '$1.$2').replace(sep === ',' ? /[,;]/g : /;/g, sep === ',' ? ' ' : ',').replace(/\s+/g, ' ').trim();   // в файле через запятую десятичная запятая подписей («глуб. 1,25») — снова точка, а не пробел
 // Коды знаков под классификатор пользователя (КРЕДО, Civil 3D): pref 'codes' { тип: код }; не задан — код приложения
 let codeMap = pref('codes', {}) || {};
+try { codeMap = codesClean(codeMap); } catch (e) { codeMap = {}; }   // сборка 217
 // Профиль заказчика для DXF (как классификатор GeoniCS / «Меню ГЕО»): знак → имя блока, слой, цвет слоя (ACI 1–255). Пусто — как у приложения
 let dxfProf = {};
 const profName = s => String(s == null ? '' : s).trim().toUpperCase().replace(/[^A-ZА-ЯЁ0-9_$-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 31);
@@ -15419,7 +15434,12 @@ function profEdit(t) {
   });
 }
 const codeOf = type => codeMap[type] || (POINTS[type] && POINTS[type].ucode) || type;   // свой знак — свой код
-const cleanCode = s => String(s || '').trim().replace(/[\s;,]+/g, '_').slice(0, 40);
+const cleanCode = s => String(s || '').trim().replace(/[<>&"'`]/g, '').replace(/[\s;,]+/g, '_').slice(0, 40);   // сборка 217: знаки разметки в код не попадают
+function codesClean(m) {                                                // таблица «тип → код» из памяти или копии: только строки, вычищенные cleanCode
+  const out = {}; if (!m || typeof m !== 'object' || Array.isArray(m)) return out;
+  for (const [t, c] of Object.entries(m)) { if (typeof c !== 'string' && typeof c !== 'number') continue; const v = cleanCode(c); if (v) out[t] = v; }
+  return out;
+}
 // Каталог для КРЕДО, GeoniCS, Панорамы: «№;X;Y;H;код;описание» — точки и все вершины линий (номер линии.номер вершины).
 // coded — полевое кодирование КРЕДО: у вершин линии «код-номер» и команда p (начать), e (закончить), o (замкнуть) —
 // КРЕДО сам соберёт линии. Кодировка Windows-1251, шапка — строкой комментария «//» (в шаблоне КРЕДО — «Символы комментария: //»)
