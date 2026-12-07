@@ -2123,7 +2123,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 220;
+const APP_BUILD = 221;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -5007,7 +5007,7 @@ function editLine(line, isNew) {
     if (!kmV && pk0 != null && !Number.isInteger(pk0) && pk0 !== Number(line.pk0) && !(line.pkFmt === 'km' && String(v.pk0).replace(',', '.') === String(+(Number(line.pk0) / 10).toFixed(4)))) { toast('Начальный ПК — целый номер пикета, например 39'); return false; }
     if (kmV && pk0 != null && !(pk0 >= 0 && pk0 < 100000)) { toast('Начало трассы — километры, например 1038,345'); return false; }
     const nx = NET_LINE_KINDS.has(spec.kind) ? readNetFields(v, line.attr || {}) : null;
-    if (NET_LINE_KINDS.has(spec.kind) && !nx) { toast('Диаметр, глубина, год и частота — числа'); return false; }   // при ошибке линия не меняется
+    if (NET_LINE_KINDS.has(spec.kind) && !nx) { toast('Диаметр, глубина, год и частота — числа; проектная ось футляра — «X Y H; X Y H», не короче 0,5 м'); return false; }   // при ошибке линия не меняется
     const pk0Shown = line.pk0 == null || line.pk0 === '' ? '' : String(line.pkFmt === 'km' ? +(Number(line.pk0) / 10).toFixed(4) : line.pk0), fmtChanged = (line.pkFmt === 'km') !== kmV;
     if ('pk0' in v && fmtChanged && String(v.pk0).replace(',', '.') === pk0Shown) { line.pkFmt = kmV ? 'km' : 'pk'; line.pkDir = Number(v.pkDir) || 1; }   // число не трогали — меняется только запись пикетажа
     else if ('pk0' in v) { line.pkFmt = kmV ? 'km' : 'pk'; line.pk0 = kmV ? (pk0 == null ? (spec.kind === 'route' ? 0 : null) : Math.round(pk0 * 1e4) / 1e3) : pk0; line.pkDir = Number(v.pkDir) || 1; }   // км хранится в пикетах (×10)
@@ -5073,12 +5073,15 @@ function netFields(line, spec) {
   if (pipe) f.push({ key: 'sleeve', label: 'В футляре', type: 'select', value: a.sleeve ? 1 : 0, options: [[0, 'нет'], [1, 'да — штриховые линии по бокам']], half: true },
     { key: 'sleeveD', label: 'Футляр (материал, Ø)', value: a.sleeveD, placeholder: 'ст. 325', half: true },
     { key: 'insul', label: 'Тип изоляции', value: a.insul || '', placeholder: 'усиленная, ВУС', half: true, hint: 'Попадает в строку профиля «Обозначение трубы и тип изоляции».' },
-    { key: 'bed', label: 'Основание', value: a.bed || '', placeholder: 'песчаное 10 см', half: true, hint: 'Строка профиля «Основание».' });
+    { key: 'bed', label: 'Основание', value: a.bed || '', placeholder: 'песчаное 10 см', half: true, hint: 'Строка профиля «Основание».' },
+    { key: 'slAxis', label: 'Проектная ось футляра: X Y H начала; X Y H конца', value: a.slAxis || '', placeholder: 'необязательно: 5875359.58 7303040.25 180.20; 5875371.10 7303052.40 180.14',
+      hint: 'Только для линии, снятой по длине футляра; проверяются водопровод, канализация, дренаж и теплосеть. По ней «Проверка перед сдачей» сравнит ось с проектом (СП 129.13330.2019, п. 7.4; СП 74.13330.2023, п. 5.3.16). Координаты — в системе плана; отметки — того же вида, что у вершин, можно без них.' });
   return f;
 }
 function readNetFields(v, a) {
   const next = { ...a };
   for (const k of ['mat', 'mark', 'volt', 'owner', 'sleeveD', 'hKind', 'tMethod', 'tDev', 'insul', 'bed']) if (k in v) next[k] = v[k];
+  if ('slAxis' in v) { const t = String(v.slAxis || '').trim(); if (t && typeof sleeveAxisParse === 'function' && !sleeveAxisParse(t)) return null; if (t) next.slAxis = t; else delete next.slAxis; }   // сборка 221: пусто — поля в данных нет
   if ('trench' in v) { next.trench = v.trench === '1'; next.trenchAt = next.trench ? a.trenchAt || today() : ''; }
   for (const k of ['d', 'depth', 'year', 'tFreq']) if (k in v) { const n = v[k] === '' ? '' : parseNum(v[k]); if (n !== '' && !isFinite(n)) return null; next[k] = n; }
   if ('sleeve' in v) next.sleeve = v.sleeve === '1';
@@ -8208,7 +8211,7 @@ const BUILT_TXT = { div: 'разрез при делении участка на
 function lineLike(src, latlngs, sameType) {
   const out = { id: uid(), no: nextNo(data.lines), type: sameType ? src.type : GENERIC.line, latlngs, caption: sameType ? src.caption || '' : '', count: src.count || 1, state: sameType ? src.state || '' : '' };
   if (sameType && src.attr) out.attr = JSON.parse(JSON.stringify(src.attr));
-  if (out.attr) { delete out.attr.circle; delete out.attr.route; }      // копия и параллельная линия в трассу оригинала не входят
+  if (out.attr) { delete out.attr.circle; delete out.attr.route; delete out.attr.slAxis; }      // копия и параллельная линия в трассу оригинала не входят
   if (src.color && sameType) out.color = src.color;
   if (out.type === GENERIC.line && !out.color) out.color = pref('color', VIS_COLOR);
   return out;
@@ -13082,6 +13085,29 @@ function tolStraightOut(P, cum, nodes, dM) {                            // P —
     const off = Math.abs((B.x - A.x) * (P[i].y - A.y) - (B.y - A.y) * (P[i].x - A.x)) / L0; if (off > lim + 1e-9) out.push({ i, off, lim }); }
   return out;
 }
+// Сборка 221: ось футляра против проектной. Доли длины футляра [по вертикали, по горизонтали]: СП 129.13330.2019, п. 7.4 — самотёк 0,6 % и 1 %, напорные 1 % и 1,5 %; СП 74.13330.2023, п. 5.3.16 — теплосеть 1 %
+const TOL_SLEEVE = { grav: [0.006, 0.01], press: [0.01, 0.015], heat: [0.01, 0.01] };
+function sleeveAxisParse(txt) {                                        // «X Y H; X Y H» (H можно не писать) → две точки проектной оси или null
+  const parts = String(txt == null ? '' : txt).split(';').map(t => t.trim()).filter(Boolean); if (parts.length !== 2) return null;
+  const out = []; for (const p of parts) { const w = p.split(' ').join('\t').split('\t').filter(Boolean); if (w.length < 2 || w.length > 3) return null;
+    const n = w.map(t => Number(String(t).replace(',', '.'))); if (!n.every(isFinite)) return null; out.push({ x: n[0], y: n[1], h: n.length > 2 ? n[2] : null }); }
+  return Math.hypot(out[1].x - out[0].x, out[1].y - out[0].y) >= 0.5 ? out : null;   // короче полуметра — не ось
+}
+function sleeveKind(line) {                                             // по какой строке нормы судить: самотёк, напорные, теплосеть; для прочих сетей нормы нет
+  if (!line) return null; if (TOL_GRAV_LINES.has(line.type) || line.type === 'sleeve') return 'grav';   // знак «трубопровод в футляре» без вида сети — по более строгой строке
+  const k = NET_KIND[line.type]; return k === 'heat' ? 'heat' : k === 'water' ? 'press' : null;
+}
+function sleeveAxisOut(P, axis, kind) {                                 // P — снятые вершины футляра {x, y, h}; наибольшие отклонения от проектной оси и что вышло за допуск
+  const T = TOL_SLEEVE[kind]; if (!T || !Array.isArray(axis) || axis.length !== 2 || !Array.isArray(P)) return null;
+  const A = axis[0], B = axis[1], dx = B.x - A.x, dy = B.y - A.y, L0 = Math.hypot(dx, dy); if (!(L0 > 0)) return null;
+  const hasPH = A.h != null && B.h != null && isFinite(+A.h) && isFinite(+B.h); let dPlan = 0, dH = null, n = 0;
+  for (const q of P) { if (!q || !isFinite(q.x) || !isFinite(q.y)) continue; n++;
+    dPlan = Math.max(dPlan, Math.abs(dx * (q.y - A.y) - dy * (q.x - A.x)) / L0);
+    if (hasPH && q.h != null && q.h !== '' && isFinite(+q.h)) { const t = ((q.x - A.x) * dx + (q.y - A.y) * dy) / (L0 * L0), d = Math.abs(+q.h - (+A.h + (+B.h - +A.h) * t)); dH = dH == null ? d : Math.max(dH, d); } }
+  if (!n) return null;
+  const limH = T[0] * L0, limPlan = T[1] * L0, mm = v => Math.round(v * 1000);
+  return { len: L0, dPlan, dH, limPlan, limH, plan: mm(dPlan) > mm(limPlan), h: dH != null && mm(dH) > mm(limH), kind };
+}
 function tolStraightLine(line, wells) {                                 // самотёчная линия плана: колодцы на ней — как в профиле (не дальше 0,5 м от оси); wells — колодцы плана, чтобы не перебирать все точки на каждой линии
   const C = chainLine(line), n = line.latlngs.length, cum = [0]; for (let i = 1; i < n; i++) cum.push(cum[i - 1] + (C.G[i - 1] || 0));
   let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity; for (const v of line.latlngs) { a0 = Math.min(a0, v[0]); a1 = Math.max(a1, v[0]); b0 = Math.min(b0, v[1]); b1 = Math.max(b1, v[1]); }
@@ -14679,6 +14705,10 @@ function checkPlan() {
     for (const l of nets) { if (!Array.isArray(l.latlngs) || l.latlngs.length < 2) continue;
       try { if (NET_KIND[l.type] === 'heat' && (l.attr || {}).hKind !== 'земля' && Array.isArray(l.pd) && l.pd.length > 1 && typeof profModel === 'function' && tolSlopeOut(profModel(profInputs(l, true))).length) heat.push(l);
         if (TOL_GRAV_LINES.has(l.type) && !(l.attr || {}).hdd && l.latlngs.length > 2 && l.state !== 'project' && tolStraightLine(l, wl).length) bent.push(l); } catch (e) { console.warn('допуски сети', e); } }
+    { const sl = [];                                                    // сборка 221: ось футляра против проектной (поле необязательное — у кого его нет, строки нет)
+      for (const l of typeof sleeveAxisOut === 'function' ? nets : []) { const ax = (l.attr || {}).slAxis ? sleeveAxisParse(l.attr.slAxis) : null, kind = ax ? sleeveKind(l) : null; if (!kind || !Array.isArray(l.latlngs)) continue;
+        try { const o = sleeveAxisOut(l.latlngs.map((v, i) => { const c = sk42(v[0], v[1]), z = (l.hs || [])[i]; return { x: c.x, y: c.y, h: z && hasH(z.h) ? +z.h : null }; }), ax, kind); if (o && (o.plan || o.h)) sl.push(l); } catch (e) { console.warn('ось футляра', e); } }
+      add('warn', 'Футляр: ось отклонена от проектной больше допуска', sl.map(ln), 'СП 129.13330.2019, п. 7.4: самотёчные — 0,6 % длины футляра по вертикали и 1 % по горизонтали, напорные — 1 % и 1,5 %; теплосеть — 1 % (СП 74.13330.2023, п. 5.3.16). Проектная ось — карточка линии → «Изменить» → «Проектная ось футляра»'); }
     add('warn', `Теплосеть: уклон отличается от проектного больше ±${String(TOL_SLOPE_PM).replace('.', ',')} ‰`, heat.map(ln), 'СП 74.13330.2023, п. 5.4.15. Сравниваются участки не короче 10 м между точками, где есть и факт, и проект; уклоны — в продольном профиле: карточка линии → «Построения» → «Продольный профиль». Отметки для уклона снимают нивелиром: на 10 м это 5 мм');
     add('info', 'Канализация, дренаж: вершина в стороне от прямой между колодцами', bent.map(ln), 'Самотёчные трубы между колодцами прямые. Порог — 1/4 диаметра, но не больше 50 мм: так для оси дренажа в СП 74.13330.2023, п. 5.3.11; в СП 129.13330.2019, п. 6.1.5 то же число — для просмотра «на свет», съёмка его не заменяет. Если на повороте стоит колодец — добавьте его на план; если сеть напорная — всё верно'); }
   { const so0 = typeof soList === 'function' && typeof tolStakeWeak === 'function' ? tolStakeWeak(soList()) : [];
