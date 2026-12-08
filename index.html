@@ -849,6 +849,7 @@ const LINE_GROUPS = [
 
 const POINTS = Object.fromEntries(POINT_GROUPS.flatMap(g => g.items).map(s => [s.id, s]));
 const LINES = Object.fromEntries(LINE_GROUPS.flatMap(g => g.items).map(s => [s.id, s]));
+Object.setPrototypeOf(POINTS, null); Object.setPrototypeOf(LINES, null);   // сборка 223: код «constructor» из чужого файла — не знак
 // Цвет сети по назначению — включается переключателем «Цвета сетей»; по умолчанию всё чёрное, как в «Правилах»
 const NET_KIND = {
   p_v: 'water', v_p: 'water', v_pzh: 'water', v_pr: 'water', w_v: 'water', hydrant: 'water', col_hyd: 'water', col_water: 'water', col_drink: 'water',
@@ -860,6 +861,7 @@ const NET_KIND = {
   c_s: 'comm', s_br: 'comm', s_tel: 'comm', s_radio: 'comm', s_sig: 'comm', s_tlg: 'comm', air_comm: 'comm', w_s: 'comm', tel_booth: 'comm', tel_cab: 'comm',
   route: 'own'
 };
+Object.setPrototypeOf(NET_KIND, null);   // сборка 223: «constructor» из чужого файла — не сеть
 // Состояние линии («Правила», табл. 5–6) — настройка в карточке любой линии
 const STATES = [['', 'действующая'], ['off', 'недействующая'], ['reserve', 'в резерве'], ['project', 'проектируемая'], ['build', 'строящаяся'], ['staked', 'вынесенная в натуру'], ['approx', 'по неуточнённым данным']];
 const STATE_NAME = Object.fromEntries(STATES);
@@ -2123,7 +2125,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 222;
+const APP_BUILD = 223;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -6017,6 +6019,7 @@ function soImport() {
     try { txt = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { txt = new TextDecoder('windows-1251').decode(buf); }   // КРЕДО и Excel пишут в 1251
     const { rows, skipped } = parseSoText(txt), placed = rows.map(r => { try { return soPlace(r); } catch (e) { return null; } }), ok = placed.filter(Boolean);
     if (!ok.length) { toast(`В файле не нашёл точек «№ X Y H» (${planeName()})`); return; }
+    if (ok.length > SURVEY_MAX_ROWS) { toast(`В файле ${ok.length} точек — больше ${SURVEY_MAX_ROWS}. Разбейте файл на части`); return; }   // сборка 223: миллион точек разбивки вешал карту при каждом запуске
     const c = map.getCenter(), far = ok.filter(p => L.latLng(p.lat, p.lng).distanceTo(c) > SO_FAR_KM * 1000).length;
     if (far && !(await ask(`${far} из ${ok.length} точек дальше ${SO_FAR_KM} км отсюда. Похоже, файл в другой системе координат (сейчас ${esc(planeName())}) или X и Y перепутаны. Всё равно загрузить?`, 'Загрузить'))) return;
     let replace = true;
@@ -6554,8 +6557,8 @@ function cadDrawing(r, xy) {
   // обозначение участка и площадь — в центре
   out.push(`<text x="${f(C[0])}" y="${f(C[1])}" font-size="3.5" text-anchor="middle" font-weight="bold">${esc(r.name || ':ЗУ')}</text>`);
   // условные знаки — те, что есть на чертеже
-  const leg = [...[...used].map(t => { const sp = LINES[t]; return [`<line x1="0" y1="0" x2="12" y2="0" stroke="${sp.color || '#000'}" stroke-width="0.2"${sp.dash ? ` stroke-dasharray="${sp.dash.join(' ')}"` : ''}/>`, sp.name]; }),
-    ...[...usedPt].map(t => { const s = POINTS[t], col = s.cadNew ? CAD_RED : '#000'; return [`<circle cx="6" cy="0" r="0.75" fill="${t === 'c_pt_q' ? '#fff' : col}" stroke="${col}" stroke-width="0.2"/>`, s.name]; })];
+  const leg = [...[...used].filter(t => LINES[t]).map(t => { const sp = LINES[t]; return [`<line x1="0" y1="0" x2="12" y2="0" stroke="${sp.color || '#000'}" stroke-width="0.2"${sp.dash ? ` stroke-dasharray="${sp.dash.join(' ')}"` : ''}/>`, sp.name]; }),
+    ...[...usedPt].filter(t => POINTS[t]).map(t => { const s = POINTS[t], col = s.cadNew ? CAD_RED : '#000'; return [`<circle cx="6" cy="0" r="0.75" fill="${t === 'c_pt_q' ? '#fff' : col}" stroke="${col}" stroke-width="0.2"/>`, s.name]; })];
   const cat = landCat(), m = meta(), day = new Date().toLocaleDateString('ru-RU');
   const legY = CAD_BOX.y + CAD_BOX.h + 6;
   const legend = leg.map(([g, t], i) => `<g transform="translate(${22 + (i % 2) * 92} ${legY + 6 + Math.floor(i / 2) * 5})">${g}<text x="15" y="0.8" font-size="2.3">${esc(t)}</text></g>`).join('');
@@ -10227,8 +10230,8 @@ function dxfText(s) {
 }
 // MTEXT: убрать коды оформления (\fArial|b0; \H2.5x; \C1; {…}), \P — новая строка, дроби \S1^2; — «1/2»
 function dxfMtext(s) {
-  return dxfText(s).replace(/\\\\/g, '\u0001').replace(/\\P/g, '\n').replace(/\\~/g, ' ').replace(/\\S([^;^#/]*)[\^#/]([^;]*);/g, '$1/$2')
-    .replace(/\\[ACcFfHQTWp][^;]*;/g, '').replace(/\\[LlOoKkNX]/g, '').replace(/[{}]/g, '').replace(/\u0001/g, '\\').trim();
+  return dxfText(s).replace(/\\\\/g, '\u0001').replace(/\\P/g, '\n').replace(/\\~/g, ' ').replace(/\\S([^;^#/]{0,200})[\^#/]([^;]{0,200});/g, '$1/$2')
+    .replace(/\\[ACcFfHQTWp][^;]{0,200};/g, '').replace(/\\[LlOoKkNX]/g, '').replace(/[{}]/g, '').replace(/\u0001/g, '\\').trim();
 }
 // аффинное преобразование [a, b, c, d, e, f]: X = a·x + c·y + e, Y = b·x + d·y + f; mul(A, B) — сначала B, потом A
 const DXF_ID = [1, 0, 0, 1, 0, 0];
@@ -10238,6 +10241,8 @@ function dxfMul(A, B) {
 }
 // дуга от угла a0 на угол sweep (градусы, против часовой) — точками
 function dxfArc(cx, cy, r, a0, sweep) {
+  if (Math.abs(sweep) > 360) sweep = sweep > 0 ? 360 : -360;                // сборка 223: испорченный файл (углы 1e12) — не больше полного круга, иначе миллиарды точек
+  if (!(Math.abs(a0) <= 3600)) a0 = isFinite(a0) ? a0 % 360 : 0;
   const n = Math.max(2, Math.ceil(Math.abs(sweep) / DXF_ARC_STEP)), out = [];
   for (let k = 0; k <= n; k++) { const a = (a0 + sweep * k / n) * Math.PI / 180; out.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); }
   return out;
@@ -10379,6 +10384,7 @@ function dxfExt(out, X, Y) { const b = out.ext; if (X < b[0]) b[0] = X; if (Y < 
 function dxfEllipse(g) {
   const cx = gn(g, 10, 0), cy = gn(g, 20, 0), mx = gn(g, 11, 0), my = gn(g, 21, 0), k = gn(g, 40, 1) * (gn(g, 230, 1) < 0 ? -1 : 1);   // выдавлен вниз — обход в другую сторону
   let t0 = gn(g, 41, 0), t1 = gn(g, 42, 2 * Math.PI); if (t1 <= t0) t1 += 2 * Math.PI;
+  if (!(t1 - t0 <= 2 * Math.PI)) { t0 = isFinite(t0) ? t0 % (2 * Math.PI) : 0; t1 = t0 + 2 * Math.PI; }   // сборка 223: испорченные параметры — полный эллипс, а не миллиарды точек
   const n = Math.max(8, Math.ceil((t1 - t0) * 180 / Math.PI / DXF_ARC_STEP)), out = [];
   for (let i = 0; i <= n; i++) { const a = t0 + (t1 - t0) * i / n, c = Math.cos(a), s = Math.sin(a); out.push([cx + mx * c - k * my * s, cy + my * c + k * mx * s]); }
   return out;
@@ -12557,6 +12563,23 @@ function dxfStr(v) {
 }
 // рамка видимого текста (TEXT или видимый ATTRIB) в метрах чертежа — с запасом на поворот: круг вокруг середины
 let dxfOzUsed = new Map();                                              // охранные зоны, нарисованные в последней выгрузке DXF
+const BOX_GRID_M = 8, BOX_GRID_CELLS = 4096;                             // сборка 223: сетка 8 м для поиска занятых мест рядом — вместо перебора всех подписей
+function boxGridCells(x0, y0, x1, y1, fn) {                             // клетки под прямоугольником; слишком большой или не число — false (тогда перебор)
+  const s = BOX_GRID_M, i0 = Math.floor(x0 / s), i1 = Math.floor(x1 / s), j0 = Math.floor(y0 / s), j1 = Math.floor(y1 / s);
+  if (!((i1 - i0 + 1) * (j1 - j0 + 1) <= BOX_GRID_CELLS) || i1 < i0 || j1 < j0) return false;
+  for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) fn(i * 1000003 + j);
+  return true;
+}
+let dxfLblIdx = { src: null, n: 0, m: new Map(), big: [] };
+function dxfLblFree(r) {                                                // свободно ли место r среди уже поставленных подписей точек — тот же ответ, что перебором
+  let G = dxfLblIdx; if (G.src !== dxfLbl || G.n > dxfLbl.length) G = dxfLblIdx = { src: dxfLbl, n: 0, m: new Map(), big: [] };
+  while (G.n < dxfLbl.length) { const t = dxfLbl[G.n++]; if (!boxGridCells(t.x0, t.y0, t.x1, t.y1, k => { let a = G.m.get(k); if (!a) G.m.set(k, a = []); a.push(t); })) G.big.push(t); }
+  const hit = t => t.x0 < r.x1 && t.x1 > r.x0 && t.y0 < r.y1 && t.y1 > r.y0;
+  if (G.big.some(hit)) return false;
+  let found = false;
+  if (!boxGridCells(r.x0, r.y0, r.x1, r.y1, k => { if (!found) { const a = G.m.get(k); if (a && a.some(hit)) found = true; } })) return !dxfLbl.some(hit);
+  return !found;
+}
 let dxfBoxes = [], dxfLbl = [];                                         // dxfLbl — места подписей уже поставленных точек
 function dxfTxtBox(kv) {
   if (kv[1] !== 'TEXT' && kv[1] !== 'ATTRIB') return;
@@ -12710,7 +12733,7 @@ function toDxf() {
       return pw.some((w, i) => { const t = w * Math.PI / 180, R = gap5.reach[i] || 4.5; for (let k = 0; k <= 16; k++) { const d = (0.5 + (R - 0.5) * k / 16) * km5, px = +x + Math.sin(t) * d, py = +y + Math.cos(t) * d; if (inT(px, py, hb)) return true; } return false; }); };
     const po = q => near(q) ? gap5.off * km5 : 0;   // подпись задела бы стрелку провода или стойки — за концы стрелок и край стоек
     const rectOf = q => { const o = po(q), x0 = q.e ? +x + o : +x - lw - o, y0 = q.n ? +y + o : +y - lh - o; return { x0, y0, x1: x0 + lw, y1: y0 + lh }; };
-    const free = o => { const r = rectOf(o); return !dxfLbl.some(t => t.x0 < r.x1 && t.x1 > r.x0 && t.y0 < r.y1 && t.y1 > r.y0); };
+    const free = o => { const r = rectOf(o); return typeof dxfLblFree === 'function' ? dxfLblFree(r) : !dxfLbl.some(t => t.x0 < r.x1 && t.x1 > r.x0 && t.y0 < r.y1 && t.y1 > r.y0); };
     const offSegs = !(ps0 && ps0.sign) ? null : (() => { if (!allSegs) { allSegs = []; for (const q2 of data.lines) if (Array.isArray(q2.latlngs) && q2.latlngs.length >= 2 && q2.latlngs.every(okLL) && !isNote(q2)) { const P = q2.latlngs.map(ll => { const [x2, y2] = xyz(ll); return { x: +x2, y: +y2 }; }); if ((LINES[q2.type] || {}).closed && P.length > 2) P.push(P[0]); for (let i = 1; i < P.length; i++) allSegs.push([P[i - 1], P[i]]); } }
       return o => { const r = rectOf(o); return !allSegs.some(([a, b]) => segHitsBox(a, b, r)); }; })();
     const order0 = dxfFreeSide(p), order = offSegs ? order0.filter(o => free(o) && offSegs(o)).concat(order0) : order0, q = order.find(o => !po(o) && free(o)) || order.find(free) || order[0], sx = q.e ? 1 : -1;   // сначала — рядом со знаком, без стрелок   // и не на подписи соседних точек
@@ -13046,10 +13069,14 @@ const TOL_STRAIGHT_PART = 0.25;                                         // СП 
 const TOL_STRAIGHT_MAX_M = 0.05;                                        // …но не более 50 мм
 const TOL_GRAV_LINES = new Set(['p_k', 'k_b', 'k_pr', 'k_prl', 'p_kl', 'k_uch', 'k_him', 'k_flow', 'p_d']);   // канализация и дренаж: как правило, самотёк
 function tolMeasNeedMm(tolMm, k) { return tolMm == null || !(+tolMm > 0) ? null : +((k || TOL_MEAS_K) * +tolMm).toFixed(3); }   // допускаемое отклонение «±», мм → допустимая погрешность измерения, мм
-function tolCtrlOut(p) {                                                // последний контроль точки сети против п. 10.9: что вышло за допуск
+function sewerPressMark(line) {                                         // сборка 223: напорная канализация — буква «Н» в конце обозначения (К1Н, К4Н; ГОСТ 21.704-2011, п. 3.5), ищем в своей подписи линии
+  const t = line && typeof line.caption === 'string' ? line.caption : ''; if (!t) return false;
+  return /(^|[^0-9A-Za-zА-Яа-яЁё])[КK][0-9]{0,2}[НH](?![0-9A-Za-zА-Яа-яЁё])/.test(t) || /(^|[^0-9A-Za-zА-Яа-яЁё])[КкKk][0-9]{1,2}[НнHh](?![0-9A-Za-zА-Яа-яЁё])/.test(t);   // строчными в поле пишут часто — но только с цифрой («к1н»), чтобы «кн» не стало напорной
+}
+function tolCtrlOut(p, press) {                                                // последний контроль точки сети против п. 10.9: что вышло за допуск
   const c = p && Array.isArray(p.ctrl) && p.ctrl.length ? p.ctrl[p.ctrl.length - 1] : null, num = v => v != null && v !== '' && isFinite(+v);
   if (!c) return null;
-  const limH = NET_KIND[p.type] === 'sewer' ? TOL_CTRL_HGRAV_M : TOL_CTRL_H_M;
+  const limH = NET_KIND[p.type] === 'sewer' && !press ? TOL_CTRL_HGRAV_M : TOL_CTRL_H_M;   // press — колодец на напорной канализации: как остальные прокладки
   const plan = num(c.dS) && +c.dS > TOL_CTRL_PLAN_M + 1e-9, h = num(c.dH) && Math.abs(+c.dH) > limH + 1e-9;
   return plan || h ? { plan, h, limH } : null;
 }
@@ -13431,12 +13458,21 @@ function ozTextRects(E, m) {                                            // по�
   fin();
   return R;
 }
+const OZ_GRID = new WeakMap(), OZ_GRID_MIN = 64;
+function ozRectsNear(R, bx0, by0, bx1, by1) {                           // сборка 223: надписи рядом с отрезком — по сетке; порядок как в R; мало надписей или огромный отрезок — все
+  if (!Array.isArray(R) || R.length < OZ_GRID_MIN || typeof boxGridCells !== 'function') return R;
+  let G = OZ_GRID.get(R);
+  if (!G || G.n !== R.length) { G = { n: R.length, m: new Map(), big: [] }; R.forEach((r, i) => { if (!boxGridCells(r.cx - r.r, r.cy - r.r, r.cx + r.r, r.cy + r.r, k => { let a = G.m.get(k); if (!a) G.m.set(k, a = []); a.push(i); })) G.big.push(i); }); OZ_GRID.set(R, G); }
+  const seen = new Set(G.big);
+  if (!boxGridCells(bx0, by0, bx1, by1, k => { const a = G.m.get(k); if (a) for (const i of a) seen.add(i); })) return R;
+  return [...seen].sort((a, b) => a - b).map(i => R[i]);
+}
 function ozClip(P, R, minLen) {                                         // куски ломаной вне надписей: подпись не перечёркивается пунктиром
   const parts = []; let cur = null;
   for (let i = 1; i < P.length; i++) {
     const a = P[i - 1], b = P[i], dx = b.x - a.x, dy = b.y - a.y, cut = [];
     const bx0 = Math.min(a.x, b.x), bx1 = Math.max(a.x, b.x), by0 = Math.min(a.y, b.y), by1 = Math.max(a.y, b.y);
-    for (const r of R) {
+    for (const r of (typeof ozRectsNear === 'function' ? ozRectsNear(R, bx0, by0, bx1, by1) : R)) {
       if (r.cx + r.r < bx0 || r.cx - r.r > bx1 || r.cy + r.r < by0 || r.cy - r.r > by1) continue;
       const px = (a.x - r.cx) * r.ux + (a.y - r.cy) * r.uy, py = -(a.x - r.cx) * r.uy + (a.y - r.cy) * r.ux, qx = dx * r.ux + dy * r.uy, qy = -dx * r.uy + dy * r.ux;
       let t0 = 0, t1 = 1, ok = true;
@@ -14769,8 +14805,8 @@ function checkPlan() {
     add('warn', 'Исполнительная схема: не выбрана надпись об отклонениях', !meta().isDev, 'Меню → «Исполнительная схема» → «Надпись об отклонениях»');
     add('info', 'Исполнительная схема: участники не вписаны — на листе пустые строки подписей', !IS_SIGNERS.some(([k]) => String(meta()[k] || '').trim()), 'Меню → «Исполнительная схема»');
   }
-  if (typeof tolCtrlOut === 'function') { const cb = P.filter(p => NET_KIND[p.type] && tolCtrlOut(p)), cw = P.filter(p => !cb.includes(p) && Array.isArray(p.ctrl) && p.ctrl.length && p.ctrl[p.ctrl.length - 1].ok === 'bad');   // сборка 220
-    add('bad', `Контроль сетей не сошёлся со съёмкой: больше ${String(TOL_CTRL_PLAN_M).replace('.', ',')} м в плане или ${String(TOL_CTRL_H_M).replace('.', ',')} м по высоте (самотёк — ${String(TOL_CTRL_HGRAV_M).replace('.', ',')} м)`, cb.map(pt), 'СП 126.13330.2017, п. 10.9: при таком расхождении с контрольной съёмкой исполнительный чертёж возвращают. Переснимите точку и повторите «✓ Контроль». Для канализации взят допуск самотёчной — 0,03 м; если коллектор напорный, по высоте считайте по 0,1 м');
+  if (typeof tolCtrlOut === 'function') { const cb = P.filter(p => NET_KIND[p.type] && tolCtrlOut(p, NET_KIND[p.type] === 'sewer' && Array.isArray(p.ctrl) && p.ctrl.length > 0 && typeof sewerPressMark === 'function' && typeof pipeLine === 'function' && sewerPressMark(pipeLine(p, l => NET_KIND[l.type] === 'sewer')))), cw = P.filter(p => !cb.includes(p) && Array.isArray(p.ctrl) && p.ctrl.length && p.ctrl[p.ctrl.length - 1].ok === 'bad');   // сборка 220
+    add('bad', `Контроль сетей не сошёлся со съёмкой: больше ${String(TOL_CTRL_PLAN_M).replace('.', ',')} м в плане или ${String(TOL_CTRL_H_M).replace('.', ',')} м по высоте (самотёк — ${String(TOL_CTRL_HGRAV_M).replace('.', ',')} м)`, cb.map(pt), 'СП 126.13330.2017, п. 10.9: при таком расхождении с контрольной съёмкой исполнительный чертёж возвращают. Переснимите точку и повторите «✓ Контроль». Для канализации допуск по высоте — как у самотёчной, 0,03 м. Напорную программа узнаёт по букве «Н» в своей подписи линии (К1Н, К4Н — ГОСТ 21.704-2011, п. 3.5): для неё 0,1 м');
     add('warn', 'Контрольное измерение не сошлось со съёмкой (больше предельной погрешности масштаба)', cw.map(pt), 'Карточка точки: посмотрите расхождение, переснимите точку и повторите «✓ Контроль»'); }
   add('info', 'Нет ни одного контрольного измерения', P.length >= 20 && !P.some(p => p.ctrl && p.ctrl.length), 'Карточка точки → «✓ Контроль» на 5–10 % точек');
   { const cl = closePairs(P, CLOSE_PT_M); add('warn', `Точки ближе ${cmText(CLOSE_PT_M)} друг к другу — сняты дважды?`, [...new Set(cl.flat())].map(pt), 'Одну из пары удалите или объедините; если это разные предметы — всё верно'); }
@@ -14971,9 +15007,28 @@ async function fullBackup() {
 }
 // восстановление из копии: заменить план (старый можно вернуть кнопкой «Вернуть») или добавить новые объекты
 function planIsEmpty(d) { return !d.points.length && !d.lines.length && !(d.so || []).length && !(d.meta && d.meta.object); }
+function planCopyClean(plan, metaNow) {                                 // сборка 223: копия из файла — координаты числами, чужие типы полей убраны; негодное станет null и отсеется дальше
+  const num = v => (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')) && isFinite(+v), obj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+  const ll = (a, b) => num(a) && num(b) && Math.abs(+a) <= 90 && Math.abs(+b) <= 180;
+  const pt = p => { if (!obj(p) || !p.id || !ll(p.lat, p.lng)) return null; const q = { ...p, lat: +p.lat, lng: +p.lng };
+    if (typeof q.type !== 'string') q.type = GENERIC.point; if (q.h != null && q.h !== '' && !(num(q.h) && Math.abs(+q.h) < PLAN_H_ABS_MAX)) q.h = null;
+    if ('attr' in q && !obj(q.attr)) delete q.attr; return q; };
+  const ln = l => { if (!obj(l) || !l.id || !Array.isArray(l.latlngs)) return null; const q = { ...l, latlngs: l.latlngs.map(a => Array.isArray(a) && ll(a[0], a[1]) ? [+a[0], +a[1]] : null) };
+    if (typeof q.type !== 'string') q.type = GENERIC.line; if ('attr' in q && !obj(q.attr)) delete q.attr;
+    for (const k of ['hs', 'nos', 'tdep', 'pd']) if (k in q && !Array.isArray(q[k])) delete q[k];
+    if ('count' in q && !(typeof q.count === 'number' && isFinite(q.count))) delete q.count;
+    if ('pk0' in q && q.pk0 != null && !(typeof q.pk0 === 'number' && isFinite(q.pk0))) delete q.pk0; return q; };
+  const out = { ...plan, points: plan.points.map(pt), lines: plan.lines.map(ln), meta: obj(plan.meta) ? plan.meta : undefined };
+  if (!out.meta) delete out.meta;                                        // нет сведений об объекте — так и оставить: лист не должен называть объектом копии открытый объект
+  if ('so' in out) { if (Array.isArray(out.so)) out.so = out.so.filter(o => obj(o) && ll(o.lat, o.lng)).map(o => ({ ...o, lat: +o.lat, lng: +o.lng })); else delete out.so; }
+  return out;
+}
+const PLAN_H_ABS_MAX = 1e5;                                              // отметка в копии по модулю больше 100 км — мусор
 async function restoreBackup(b, photos) {
-  const plan = b && b.plan;
-  if (!plan || !Array.isArray(plan.points) || !Array.isArray(plan.lines)) throw new Error('это не копия «Полевого плана»');
+  const plan0 = b && b.plan;
+  if (!plan0 || typeof plan0 !== 'object' || !Array.isArray(plan0.points) || !Array.isArray(plan0.lines)) throw new Error('это не копия «Полевого плана»');
+  try { JSON.stringify(plan0); } catch (e) { throw new Error('копия повреждена (слишком глубокая вложенность) — план не тронут'); }   // сборка 223: иначе план заменялся в памяти, а сохранить его было нельзя
+  const plan = typeof planCopyClean === 'function' ? planCopyClean(plan0, data.meta) : plan0;
   const when = b.at ? new Date(b.at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : '?';
   const nPhotos = photos ? Object.keys(photos.files).length : 0;
   const add = { points: plan.points.filter(p => p && p.id && llOk([p.lat, p.lng])), lines: plan.lines.filter(l => l && l.id && Array.isArray(l.latlngs) && l.latlngs.length > 1).map(l => typeof lineClean === 'function' ? lineClean(l) : l).filter(Boolean), bad: 0 };   // вершины без координат отбрасываются на входе
@@ -15365,10 +15420,11 @@ function toDefectSheet() {
 // сборка 215: вершины линии в плоской системе — один раз на текст вершин и систему (pipeLine звали для каждой точки, и каждый раз все сети пересчитывались заново)
 const NET_LINE_XY = new WeakMap();
 function netLineXY(l) {
-  const k = gkDef(zoneOf(l.latlngs.length ? l.latlngs[0][1] : 0)) + '|' + l.latlngs.join(';'), c = NET_LINE_XY.get(l);
-  if (c && c.k === k) return c;
+  const k = gkDef(zoneOf(l.latlngs.length ? l.latlngs[0][1] : 0)), c = NET_LINE_XY.get(l); let h = l.latlngs.length;   // сборка 223: вместо строки всех вершин — число по ним (строка на каждую точку плана — секунды и мусор в памяти)
+  for (const a of l.latlngs) h = h * 1.0000001 + a[0] * 7 + a[1] * 13;
+  if (c && c.k === k && c.h === h) return c;
   const v = l.latlngs.map(a => sk42(a[0], a[1])), bb = v.reduce((b, q) => [Math.min(b[0], q.x), Math.min(b[1], q.y), Math.max(b[2], q.x), Math.max(b[3], q.y)], [Infinity, Infinity, -Infinity, -Infinity]);
-  const r = { k, v, bb }; NET_LINE_XY.set(l, r); return r;
+  const r = { k, h, v, bb }; NET_LINE_XY.set(l, r); return r;
 }
 function pipeLine(p, only) {                                            // only — какие линии подходят (для отключения — только трубопроводы: кабель рядом не мешает)
   const c = sk42(p.lat, p.lng);
@@ -15834,7 +15890,7 @@ function parseKml(text) {
     for (const d of pm.getElementsByTagName('Data')) ext[d.getAttribute('name')] = (d.getElementsByTagName('value')[0] || {}).textContent;
     const name = (pm.getElementsByTagName('name')[0] || {}).textContent || '';
     const pt = pm.getElementsByTagName('Point')[0], ls = pm.getElementsByTagName('LineString')[0];
-    const coords = el => (el.getElementsByTagName('coordinates')[0] || {}).textContent.trim().split(/\s+/).map(c => c.split(',').map(Number)).filter(c => c.length >= 2 && Math.abs(c[0]) <= 180 && Math.abs(c[1]) <= 90);   // NaN не проходит сравнение
+    const coords = el => (el.getElementsByTagName('coordinates')[0] || {}).textContent.trim().replace(/(?<!\s)\s+,/g, ',').replace(/,\s+/g, ',').split(/\s+/).map(c => c.split(',').map(t => t === '' ? NaN : Number(t))).filter(c => c.length >= 2 && Math.abs(c[0]) <= 180 && Math.abs(c[1]) <= 90);   // NaN не проходит сравнение
     if (pt) {
       const c0 = coords(pt)[0];
       if (!c0) throw new Error('нет координат');
@@ -16001,6 +16057,9 @@ function zipPhotos(files) {
   try { meta = files['photos.json'] ? JSON.parse(new TextDecoder().decode(files['photos.json'])) : null; } catch (e) { /* без подробностей о снимках */ }
   return { files: out, meta };
 }
+function copyJson(text) {                                               // сборка 223: обрезанная или испорченная копия — словами, а не «Unexpected end of JSON input»
+  try { return JSON.parse(text); } catch (e) { throw new Error('копия плана повреждена или обрезана — файл не читается. Возьмите другую копию'); }
+}
 $('fileIn').onchange = async e => {
   const f = e.target.files[0]; e.target.value = '';
   if (!f) return;
@@ -16009,7 +16068,7 @@ $('fileIn').onchange = async e => {
     const u8 = new Uint8Array(await f.arrayBuffer());
     if (u8[0] === 0x50 && u8[1] === 0x4b) {                           // ZIP: KMZ или полная копия плана
       const files = await readZip(u8), dec = new TextDecoder();
-      if (files['plan.json']) { await restoreBackup(JSON.parse(dec.decode(files['plan.json'])), zipPhotos(files)); return; }
+      if (files['plan.json']) { await restoreBackup(copyJson(dec.decode(files['plan.json'])), zipPhotos(files)); return; }
       const kml = Object.keys(files).find(n => /\.kml$/i.test(n));
       if (!kml) { const x = await egrnFromZip(files); if (x) { await egrnImport(x); return; } }
       if (!kml) throw new Error('в архиве нет KML');
@@ -16017,15 +16076,17 @@ $('fileIn').onchange = async e => {
       return;
     }
     if (isEgrnXml(new TextDecoder().decode(u8.subarray(0, 200000)))) { await egrnImport(xmlText(u8)); return; }   // выписка Росреестра (КПТ, ЗУ, ОКС) — по началу файла, весь файл декодируется один раз
-    const text = new TextDecoder().decode(u8).replace(/^﻿/, '');
-    if (text.trimStart().startsWith('{')) { await restoreBackup(JSON.parse(text), null); return; }
+    if (!u8.length) throw new Error('файл пустой');
+    const text = (u8[0] === 0xFF && u8[1] === 0xFE ? new TextDecoder('utf-16le') : u8[0] === 0xFE && u8[1] === 0xFF ? new TextDecoder('utf-16be') : new TextDecoder()).decode(u8).replace(/^﻿/, '');
+    if (!text.trim()) throw new Error('файл пустой');
+    if (text.trimStart().startsWith('{') || text.trimStart().startsWith('[')) { await restoreBackup(copyJson(text), null); return; }
     await importObjects(parseKml(text), null, 'Загружено из KML');
   } catch (err) { alert('Не удалось загрузить файл: ' + err.message); }
 };
 /* ───────────── Выписки Росреестра (ЕГРН): КПТ, выписка о ЗУ, об ОКС — XML или ZIP (как скачали, без распаковки) ─────────────
    Новый формат (с 2021: extract_cadastral_plan_territory, extract_about_property_land/build…) и старый (KPT, KVZU: Parcel, Ordinate X= Y=).
    Координаты — в МСК выписки: план должен быть в той же МСК. */
-const isEgrnXml = t => /^\s*(<\?[^>]*>\s*|<!--[\s\S]*?-->\s*)*<(\w+:)?(extract_|KPT|KVZU|KPZU|KVOKS|KPOKS|Region_Cadastr|CadastralBlocks)/i.test(String(t).slice(0, 3000)) || /<(land_record|build_record|construction_record)\b|<(\w+:)?(Parcel|Building)\b[^>]*\bCadastralNumber=/.test(String(t).slice(0, 200000));   // заголовок и стиль <?xml-stylesheet?> — сколько угодно
+const isEgrnXml = t => /^(?:\s|<\?[^>]*>|<!--(?:(?!-->)[\s\S])*-->)*<(\w+:)?(extract_|KPT|KVZU|KPZU|KVOKS|KPOKS|Region_Cadastr|CadastralBlocks)/i.test(String(t).slice(0, 3000)) || /<(land_record|build_record|construction_record)\b|<(\w+:)?(Parcel|Building)\b[^<>]*\bCadastralNumber=/.test(String(t).slice(0, 200000));   // заголовок и стиль <?xml-stylesheet?> — сколько угодно
 // текст XML: кодировка — из заголовка (старые выписки — windows-1251)
 function xmlText(u8) {
   const head = new TextDecoder('latin1').decode(u8.slice(0, 200)), enc = (/encoding=["']([\w-]+)["']/i.exec(head) || [])[1] || 'utf-8';
@@ -16042,26 +16103,32 @@ async function egrnFromZip(files, depth = 0) {
 }
 const xmlUnesc = s => String(s || '').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#x([0-9a-f]+);/gi, (m, d) => { try { return String.fromCodePoint(parseInt(d, 16)); } catch (e) { return ''; } }).replace(/&#(\d+);/g, (m, d) => { try { return String.fromCodePoint(+d); } catch (e) { return ''; } }).replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 // разбор без DOM (большие КПТ — десятки мегабайт): объекты с номером, видом, площадью, ВРИ, адресом и контурами [[{x, y}]]
+function xmlCutBlocks(body, names) {                                     // сборка 223: вырезать <имя …>…</имя> простым поиском; незакрытый блок остаётся как есть (и больше не ищется)
+  const re = new RegExp('<((?:\\w+:)?(?:' + names + '))\\b', 'g'), dead = new Set(); let out = '', at = 0, m;
+  while ((m = re.exec(body))) { if (dead.has(m[1])) continue; if (dead.size > 20) break; const cl = '</' + m[1] + '>', en = body.indexOf(cl, re.lastIndex); if (en < 0) { dead.add(m[1]); continue; }
+    out += body.slice(at, m.index); at = en + cl.length; re.lastIndex = at; }
+  return out + body.slice(at);
+}
 function parseEgrn(text) {
   const out = [], T = String(text);
-  const openRe = /<((?:\w+:)?(?:land_record|build_record|construction_record|object_under_construction_record|Parcel|Building|Construction|Uncompleted))\b([^>]*?)(?<!\/)>/g;   // самозакрытый тег записи (<Parcel …/>) — не запись: иначе склеит со следующей
+  const openRe = /<((?:\w+:)?(?:land_record|build_record|construction_record|object_under_construction_record|Parcel|Building|Construction|Uncompleted))\b([^<>]*?)(?<!\/)>/g;   // самозакрытый тег записи (<Parcel …/>) — не запись: иначе склеит со следующей
   const KIND = { land_record: 'ЗУ', parcel: 'ЗУ', build_record: 'ОКС', building: 'ОКС', construction_record: 'ОКС', construction: 'ОКС', object_under_construction_record: 'ОНС', uncompleted: 'ОНС' };
   let o;
   while ((o = openRe.exec(T))) {
     const close = '</' + o[1] + '>', end = T.indexOf(close, openRe.lastIndex); if (end < 0) break;   // конец записи — простым поиском: битый файл без закрывающих тегов не зависнет на часы
     const m = [null, o[1], o[2], T.slice(openRe.lastIndex, end)]; openRe.lastIndex = end + close.length;
-    const tag = m[1].replace(/^\w+:/, ''), attrs = m[2], body = m[3].replace(/<((?:\w+:)?(?:object_parts|SubParcels|parts))\b[\s\S]*?<\/\1>/g, '');   // части участка (обременения) — не граница участка
+    const tag = m[1].replace(/^\w+:/, ''), attrs = m[2], body = typeof xmlCutBlocks === 'function' ? xmlCutBlocks(m[3], 'object_parts|SubParcels|parts') : m[3].replace(/<((?:\w+:)?(?:object_parts|SubParcels|parts))\b[\s\S]*?<\/\1>/g, '');   // части участка (обременения) — не граница участка
     const cn = xmlUnesc((/<cad_number>([^<]+)<\/cad_number>/.exec(body) || [])[1] || (/CadastralNumber="([^"]+)"/.exec(attrs) || [])[1] || '');
     const areaS = (/<area>\s*<value>([\d.,]+)<\/value>/.exec(body) || /<area>([\d.,]+)<\/area>/.exec(body) || /<(?:\w+:)?Area>\s*<(?:\w+:)?Area>([\d.,]+)</.exec(body) || /<(?:\w+:)?Area>([\d.,]+)<\/(?:\w+:)?Area>/.exec(body) || [])[1];   // у здания — <area>95.4</area> (старый формат — <Area>95.4</Area>)
     const use = xmlUnesc((/<by_document>([^<]+)<\/by_document>/.exec(body) || /<permitted_use_text>([^<]+)</.exec(body) || /ByDoc="([^"]+)"/.exec(body) || [])[1] || '');
     const addr = xmlUnesc((/<readable_address>([^<]+)<\/readable_address>/.exec(body) || /<(?:\w+:)?Note>([^<]+)<\/(?:\w+:)?Note>/.exec(body) || [])[1] || '');
     const sk = xmlUnesc((/<sk_id>([^<]+)<\/sk_id>/.exec(body) || /EntSys="([^"]+)"/.exec(body) || [])[1] || '');
     const rings = [];
-    const elRe = /<((?:\w+:)?(?:spatial_element|SpatialElement))\b[^>]*>([\s\S]*?)<\/\1>/g; let e;
+    const elRe = /<((?:\w+:)?(?:spatial_element|SpatialElement))\b[^<>]*>/g; let e;   // сборка 223: конец контура — простым поиском (обрезанная выписка с тысячами незакрытых контуров считалась минутами)
     while ((e = elRe.exec(body))) {
-      const ring = [], s = e[2]; let o;
-      const nRe = /<ordinate>([\s\S]*?)<\/ordinate>/g;
-      while ((o = nRe.exec(s))) { const x = parseFloat((/<x>([-\d.]+)<\/x>/.exec(o[1]) || [])[1]), y = parseFloat((/<y>([-\d.]+)<\/y>/.exec(o[1]) || [])[1]); if (isFinite(x) && isFinite(y)) ring.push({ x, y }); }
+      const elClose = '</' + e[1] + '>', elEnd = body.indexOf(elClose, elRe.lastIndex); if (elEnd < 0) break;
+      const ring = [], s = body.slice(elRe.lastIndex, elEnd); let o; elRe.lastIndex = elEnd + elClose.length;
+      for (const chunk of s.split('<ordinate>').slice(1)) { const cEnd = chunk.indexOf('</ordinate>'); if (cEnd < 0) continue; o = [null, chunk.slice(0, cEnd)]; const x = parseFloat((/<x>([-\d.]+)<\/x>/.exec(o[1]) || [])[1]), y = parseFloat((/<y>([-\d.]+)<\/y>/.exec(o[1]) || [])[1]); if (isFinite(x) && isFinite(y)) ring.push({ x, y }); }
       const oRe = /<(?:\w+:)?Ordinate\b([^>]*)\/?>/g;
       while ((o = oRe.exec(s))) { const x = parseFloat((/\bX="([-\d.]+)"/.exec(o[1]) || [])[1]), y = parseFloat((/\bY="([-\d.]+)"/.exec(o[1]) || [])[1]); if (isFinite(x) && isFinite(y)) ring.push({ x, y }); }
       if (ring.length >= 2) rings.push(ring);
