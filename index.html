@@ -2125,7 +2125,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 223;
+const APP_BUILD = 224;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -5203,6 +5203,13 @@ function soDescRow(line) {
 }
 // «№ X Y H код» — через «;», табуляцию, запятую или пробелы; заголовки и комментарии пропускаются.
 // Выгрузка КРЕДО (TOP/TXT) — ещё «Alpha 10.23, 30.2, 4» (запятая с пробелом после имени через пробел) и «Имя=Alpha, X=10.23, …»
+const FILE_H_ABS_MAX = 10000;                                           // отметка из файла по модулю больше 10 км — опечатка или мусор (99999, 1e308)
+function hFileOk(h) { return Math.abs(h) <= FILE_H_ABS_MAX; }
+function hWildCut(rows) {                                               // сборка 224: такие точки грузим без отметки и говорим сколько; rows — свежие строки файла, ещё не в плане
+  let n = 0;
+  for (const r of rows) if (r && r.h != null && !(Math.abs(r.h) <= FILE_H_ABS_MAX)) { r.h = null; n++; }
+  return n;
+}
 function parseSoText(txt) {
   const out = []; let skipped = 0;
   const num = t => { const v = Number(String(t).trim().replace(/\s/g, '').replace(',', '.')); return t !== undefined && String(t).trim() !== '' && isFinite(v) ? v : NaN; };
@@ -5911,6 +5918,7 @@ function surveyImport() {
     if (gsi === null) return;
     const { rows, skipped } = gsi || parseSoText(txt), placed = rows.map(r => { try { return soPlace(r); } catch (e) { return null; } }).filter(Boolean);
     if (placed.length > SURVEY_MAX_ROWS) { toast(`В файле ${placed.length} точек — больше ${SURVEY_MAX_ROWS}. Разбейте файл на части`); return; }
+    const hWild = typeof hWildCut === 'function' ? hWildCut(placed) : 0;
     if (!placed.length) { toast(gsi ? `Точки из файла GSI не легли в систему координат «${planeName()}» — проверьте систему в настройках` : `В файле не нашёл точек «№ X Y H код» (${planeName()})`); return; }
     const c = map.getCenter(), far = placed.filter(p => L.latLng(p.lat, p.lng).distanceTo(c) > SO_FAR_KM * 1000).length;
     if (far && !(await ask(`${far} из ${placed.length} точек дальше ${SO_FAR_KM} км отсюда. Похоже, файл в другой системе координат (сейчас ${esc(planeName())}). Загрузить всё равно?`, 'Загрузить'))) return;
@@ -5922,8 +5930,8 @@ function surveyImport() {
     data.points.push(...R.pts); data.lines.push(...R.lines); save(); redrawAll();
     map.fitBounds(L.latLngBounds(placed.map(p => [p.lat, p.lng])).pad(0.2));
     showSheet(`<div class="sh-head"><b>Съёмка загружена</b><button class="x" data-close>×</button></div><div class="form">
-      <div class="meas-verdict ${R.unknown.length || dupNo ? 'mid' : 'ok'}"><div>Строк: <b>${placed.length}</b> → точек-знаков: <b>${R.pts.length}</b>, вершин линий: <b>${R.inLines}</b> в <b>${R.lines.length}</b> ${plural(R.lines.length, 'линии', 'линиях', 'линиях')}${skipped ? `; строк не понял: ${skipped}` : ''}.${gsi && gsi.note ? gsi.note : ''}
-        ${R.gaps ? `<br>Разрывов по номерам: ${R.gaps} — там линия начата заново (номеров нет в файле).` : ''}${R.lone ? `<br>Линий из одной точки: ${R.lone} — поставлены простыми точками.` : ''}${dupNo ? `<br><b>Номера совпали с уже снятыми: ${dupNo}</b> — поиск и пересчёт по номеру возьмут первую; переименуйте при необходимости.` : ''}</div></div>
+      <div class="meas-verdict ${R.unknown.length || dupNo || hWild ? 'mid' : 'ok'}"><div>Строк: <b>${placed.length}</b> → точек-знаков: <b>${R.pts.length}</b>, вершин линий: <b>${R.inLines}</b> в <b>${R.lines.length}</b> ${plural(R.lines.length, 'линии', 'линиях', 'линиях')}${skipped ? `; строк не понял: ${skipped}` : ''}.${gsi && gsi.note ? gsi.note : ''}
+        ${R.gaps ? `<br>Разрывов по номерам: ${R.gaps} — там линия начата заново (номеров нет в файле).` : ''}${R.lone ? `<br>Линий из одной точки: ${R.lone} — поставлены простыми точками.` : ''}${dupNo ? `<br><b>Номера совпали с уже снятыми: ${dupNo}</b> — поиск и пересчёт по номеру возьмут первую; переименуйте при необходимости.` : ''}${hWild ? `<br><b>Отметка неправдоподобна (по модулю больше ${FILE_H_ABS_MAX} м): ${hWild}</b> — эти точки загружены без отметки, проверьте файл.` : ''}</div></div>
       ${R.unknown.length ? `<div class="hint" style="margin-top:8px;color:#c62828"><b>Неизвестные коды</b> — точки поставлены простыми и в горизонтали не идут (включить — «Точки рельефа»), код в названии:</div>
         <div class="list">${R.unknown.slice(0, 30).map(([k, n]) => `<div class="item"><span><b>${esc(k)}</b> — ${n} ${plural(n, 'точка', 'точки', 'точек')}</span></div>`).join('')}</div>
         <div class="hint">Назначьте их в Меню → «Выгрузки» → «Коды знаков» (свой код у нужного знака) и загрузите файл ещё раз — или смените знак в карточке точки.</div>` : '<div class="hint" style="margin-top:8px">Все коды узнаны.</div>'}
@@ -6019,14 +6027,15 @@ function soImport() {
     try { txt = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { txt = new TextDecoder('windows-1251').decode(buf); }   // КРЕДО и Excel пишут в 1251
     const { rows, skipped } = parseSoText(txt), placed = rows.map(r => { try { return soPlace(r); } catch (e) { return null; } }), ok = placed.filter(Boolean);
     if (!ok.length) { toast(`В файле не нашёл точек «№ X Y H» (${planeName()})`); return; }
-    if (ok.length > SURVEY_MAX_ROWS) { toast(`В файле ${ok.length} точек — больше ${SURVEY_MAX_ROWS}. Разбейте файл на части`); return; }   // сборка 223: миллион точек разбивки вешал карту при каждом запуске
+    if (ok.length > SURVEY_MAX_ROWS) { toast(`В файле ${ok.length} точек — больше ${SURVEY_MAX_ROWS}. Разбейте файл на части`); return; }
+    const hWild = typeof hWildCut === 'function' ? hWildCut(ok) : 0;   // сборка 223: миллион точек разбивки вешал карту при каждом запуске
     const c = map.getCenter(), far = ok.filter(p => L.latLng(p.lat, p.lng).distanceTo(c) > SO_FAR_KM * 1000).length;
     if (far && !(await ask(`${far} из ${ok.length} точек дальше ${SO_FAR_KM} км отсюда. Похоже, файл в другой системе координат (сейчас ${esc(planeName())}) или X и Y перепутаны. Всё равно загрузить?`, 'Загрузить'))) return;
     let replace = true;
     if (soList().length) { replace = await ask(`В задании уже ${soList().length} точек. Заменить новыми?`, 'Заменить');
       if (!replace && !(await ask(`Добавить ${ok.length} точек к заданию?`, 'Добавить'))) return; }
     data.so = (replace ? [] : soList()).concat(ok); save(); drawSo();
-    toast(`Загружено точек: ${ok.length}${skipped ? `, пропущено строк: ${skipped}` : ''}${placed.length - ok.length ? `, не пересчитались: ${placed.length - ok.length}` : ''}`);
+    toast(`Загружено точек: ${ok.length}${skipped ? `, пропущено строк: ${skipped}` : ''}${placed.length - ok.length ? `, не пересчитались: ${placed.length - ok.length}` : ''}${hWild ? `, без отметки (в файле неправдоподобная): ${hWild}` : ''}`);
     map.fitBounds(L.latLngBounds(ok.map(p => [p.lat, p.lng])).pad(0.2));
     soSheet();
   };
@@ -10297,6 +10306,7 @@ async function dxfParse(text, onProgress) {
     }
     dxfReadEnt(r);
   }
+  out.cut = r.end;                                                      // сборка 224: файл кончился без метки EOF — обрезан при копировании или передаче
   return out;
 }
 // тип линии сущности: свой, «по слою» или «по блоку»; pat — штрихи из таблицы LTYPE (сплошная — без pat)
@@ -10701,7 +10711,7 @@ function dxfAskCrs(file, P, sel, opt) {
   const where = F ? `Середина чертежа: X (на восток) ${fx(F.E0)}, Y (на север) ${fx(F.N0)}${F.k !== 1 ? ' (чертёж в миллиметрах — пересчитаю в метры)' : ''}.` : '';
   const warn = err || (F && !F.ok ? `Координаты не похожи на ${F.cr.name}${F.cr.zoned ? ' (северная координата России — 4,5…8,5 млн м)' : ''} — проверьте систему или поменяйте X↔Y.` : '');
   showSheet(`<div class="sh-head"><b>Чертёж «${esc(file.name)}»</b><button class="x" data-close>×</button></div>
-    <div class="hint">${P.lines.length} ${plural(P.lines.length, 'линия', 'линии', 'линий')}, ${nPts} ${plural(nPts, 'точка привязки', 'точки привязки', 'точек привязки')},${P.texts.length} ${plural(P.texts.length, 'подпись', 'подписи', 'подписей')}.<br>${where}</div>
+    <div class="hint">${P.lines.length} ${plural(P.lines.length, 'линия', 'линии', 'линий')}, ${nPts} ${plural(nPts, 'точка привязки', 'точки привязки', 'точек привязки')},${P.texts.length} ${plural(P.texts.length, 'подпись', 'подписи', 'подписей')}.<br>${P.cut ? '<b>Файл обрезан: в конце нет метки EOF.</b> Часть чертежа могла не загрузиться — возьмите файл заново.<br>' : ''}${where}</div>
     ${dxfSkipText(P.skip)}
     <div class="hint" style="margin-top:8px"><b>В какой системе координат чертёж?</b> Плоские координаты ГСК-2011 и СК-42 одной точки отличаются примерно на 150 м (в Орле) — чертёж в чужой системе ляжет со сдвигом; уточните у того, кто дал чертёж, или сверьте по известной точке.${msk ? '' : ' МСК — сначала задайте её в настройках системы координат.'}</div>
     <div class="row2">${ids.map(id => `<button class="btn${id === sel ? ' primary' : ''}" data-dcrs="${id}">${esc(crsById(id).name)}</button>`).join('')}</div>
@@ -15023,10 +15033,17 @@ function planCopyClean(plan, metaNow) {                                 // сб�
   if ('so' in out) { if (Array.isArray(out.so)) out.so = out.so.filter(o => obj(o) && ll(o.lat, o.lng)).map(o => ({ ...o, lat: +o.lat, lng: +o.lng })); else delete out.so; }
   return out;
 }
+const PLAN_COPY_MAX_PTS = 200000, PLAN_COPY_MAX_VERTS = 1500000;          // предел копии плана: больше — не загружаем
+function planCopyTooBig(plan) {                                         // слова отказа или '' — копия по размеру годится
+  const nV = plan.lines.reduce((t, l) => t + (l && Array.isArray(l.latlngs) ? l.latlngs.length : 0), 0);
+  return plan.points.length > PLAN_COPY_MAX_PTS || plan.lines.length > PLAN_COPY_MAX_PTS || nV > PLAN_COPY_MAX_VERTS
+    ? `копия слишком большая: знаков ${plan.points.length}, линий ${plan.lines.length}, вершин ${nV} (предел — ${PLAN_COPY_MAX_PTS} знаков и ${PLAN_COPY_MAX_VERTS} вершин). План не тронут` : '';
+}
 const PLAN_H_ABS_MAX = 1e5;                                              // отметка в копии по модулю больше 100 км — мусор
 async function restoreBackup(b, photos) {
   const plan0 = b && b.plan;
   if (!plan0 || typeof plan0 !== 'object' || !Array.isArray(plan0.points) || !Array.isArray(plan0.lines)) throw new Error('это не копия «Полевого плана»');
+  if (typeof planCopyTooBig === 'function') { const big = planCopyTooBig(plan0); if (big) throw new Error(big); }   // сборка 224: копия на миллионы точек — телефон такой план не нарисует
   try { JSON.stringify(plan0); } catch (e) { throw new Error('копия повреждена (слишком глубокая вложенность) — план не тронут'); }   // сборка 223: иначе план заменялся в памяти, а сохранить его было нельзя
   const plan = typeof planCopyClean === 'function' ? planCopyClean(plan0, data.meta) : plan0;
   const when = b.at ? new Date(b.at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : '?';
@@ -15897,7 +15914,7 @@ function parseKml(text) {
       const [lng, lat] = c0;
       const type = POINTS[ext.tk_type] || (/^u_[a-z0-9]{2,12}$/.test(String(ext.tk_type || '')) && /usym/.test(String(ext.tk_attr || ''))) ? ext.tk_type : 'mark';   // свой знак со снимком вида — не терять
       add.points.push({ id: objId(ext.tk_id), type, lat, lng, name: ext.tk_type ? (ext.tk_name || '') : name,
-        h: ext.tk_h != null && ext.tk_h !== '' && isFinite(Number(ext.tk_h)) ? Number(ext.tk_h) : null, note: ext.tk_note || '', ...readExtras(ext) });
+        h: ext.tk_h != null && ext.tk_h !== '' && isFinite(Number(ext.tk_h)) && (typeof hFileOk !== 'function' || hFileOk(Number(ext.tk_h))) ? Number(ext.tk_h) : null, note: ext.tk_note || '', ...readExtras(ext) });
     } else if (ls) {
       const type = LINES[ext.tk_type] ? ext.tk_type : 'plain';
       let latlngs = coords(ls).map(c => [c[1], c[0]]), attr;
@@ -16057,6 +16074,17 @@ function zipPhotos(files) {
   try { meta = files['photos.json'] ? JSON.parse(new TextDecoder().decode(files['photos.json'])) : null; } catch (e) { /* без подробностей о снимках */ }
   return { files: out, meta };
 }
+function fileText(u8) {                                                 // сборка 224: текст файла — UTF-16 по метке, Windows-1251 по заголовку XML или если это XML и не UTF-8
+  if (u8[0] === 0xFF && u8[1] === 0xFE) return new TextDecoder('utf-16le').decode(u8);
+  if (u8[0] === 0xFE && u8[1] === 0xFF) return new TextDecoder('utf-16be').decode(u8);
+  const head = new TextDecoder('latin1').decode(u8.subarray(0, 200)), xml = /^\s*</.test(head.replace(/^\u00ef\u00bb\u00bf/, ''));
+  if (xml && /encoding=["'](windows-|cp-?)?1251["']/i.test(head)) return new TextDecoder('windows-1251').decode(u8);
+  if (!xml) return new TextDecoder().decode(u8);
+  const t = new TextDecoder().decode(u8); let bad = 0;                  // 1251 — только если негодных для UTF-8 мест много: одна битая буква (обрезанный файл) кодировку не меняет
+  for (let i = t.indexOf('\uFFFD'); i >= 0 && bad <= FILE_BAD_UTF8_MAX; i = t.indexOf('\uFFFD', i + 1)) bad++;
+  return bad > FILE_BAD_UTF8_MAX ? new TextDecoder('windows-1251').decode(u8) : t;
+}
+const FILE_BAD_UTF8_MAX = 3;
 function copyJson(text) {                                               // сборка 223: обрезанная или испорченная копия — словами, а не «Unexpected end of JSON input»
   try { return JSON.parse(text); } catch (e) { throw new Error('копия плана повреждена или обрезана — файл не читается. Возьмите другую копию'); }
 }
@@ -16072,12 +16100,12 @@ $('fileIn').onchange = async e => {
       const kml = Object.keys(files).find(n => /\.kml$/i.test(n));
       if (!kml) { const x = await egrnFromZip(files); if (x) { await egrnImport(x); return; } }
       if (!kml) throw new Error('в архиве нет KML');
-      await importObjects(parseKml(dec.decode(files[kml])), zipPhotos(files), 'Загружено из KMZ');
+      await importObjects(parseKml((typeof fileText === 'function' ? fileText(files[kml]) : dec.decode(files[kml])).replace(/^\uFEFF/, '')), zipPhotos(files), 'Загружено из KMZ');
       return;
     }
     if (isEgrnXml(new TextDecoder().decode(u8.subarray(0, 200000)))) { await egrnImport(xmlText(u8)); return; }   // выписка Росреестра (КПТ, ЗУ, ОКС) — по началу файла, весь файл декодируется один раз
     if (!u8.length) throw new Error('файл пустой');
-    const text = (u8[0] === 0xFF && u8[1] === 0xFE ? new TextDecoder('utf-16le') : u8[0] === 0xFE && u8[1] === 0xFF ? new TextDecoder('utf-16be') : new TextDecoder()).decode(u8).replace(/^﻿/, '');
+    const text = (typeof fileText === 'function' ? fileText(u8) : new TextDecoder().decode(u8)).replace(/^﻿/, '');
     if (!text.trim()) throw new Error('файл пустой');
     if (text.trimStart().startsWith('{') || text.trimStart().startsWith('[')) { await restoreBackup(copyJson(text), null); return; }
     await importObjects(parseKml(text), null, 'Загружено из KML');
@@ -16139,9 +16167,18 @@ function parseEgrn(text) {
   return out;
 }
 // загрузить: каждый контур — граница «существующая» с номером; зона/система — текущая МСК плана; дальние — спросить
+function xmlCutShort(text) {                                            // сборка 224: XML обрезан — файл кончается не закрывающим тегом своего корня
+  let head = String(text).slice(0, 5000); for (let a = head.indexOf('<!--'); a >= 0; a = head.indexOf('<!--')) { const b = head.indexOf('-->', a + 4); head = head.slice(0, a) + (b < 0 ? '' : head.slice(b + 3)); }
+  const m = /<([A-Za-z_][\w:.-]*)/.exec(head); if (!m) return false;
+  let end = text.length; while (end > 0 && /[\s\0]/.test(text[end - 1])) end--;   // хвост из пробелов и нулей любой длины — не содержимое
+  const tail = String(text).slice(Math.max(0, end - 300), end);
+  return !(tail.endsWith('</' + m[1] + '>') || tail.endsWith('-->') || tail.endsWith('?>'));
+}
 async function egrnImport(text) {
   if (text.length > 2e6) { toast('Читаю выписку…'); await new Promise(r => setTimeout(r, 50)); }   // большая КПТ — несколько секунд на телефоне
-  const objs = parseEgrn(text); if (!objs.length) { toast('В выписке нет участков или зданий с координатами'); return; }
+  const objs = parseEgrn(text), cut = typeof xmlCutShort === 'function' && xmlCutShort(text);
+  if (!objs.length) { toast(cut ? 'Выписка обрезана — файл не дочитан до конца, участков с координатами в нём не нашлось. Скачайте выписку заново' : 'В выписке нет участков или зданий с координатами'); return; }
+  if (cut && !(await ask(`Выписка обрезана: файл кончается раньше времени. Прочиталось объектов: ${objs.length} — остальные потеряны. Загрузить то, что есть?`, 'Загрузить'))) return;
   const sk = [...new Set(objs.map(o => o.sk).filter(Boolean))].slice(0, 2).join(', ');
   if (crsId !== 'msk' && !(await ask(`Координаты выписки — в МСК${sk ? ` (${esc(sk)})` : ''}, а план сейчас в «${esc(planeName())}». Загрузить как есть? Правильно — сначала выбрать МСК региона (Меню → система координат).`, 'Загрузить'))) return;
   const lines = []; let bad = 0, l0 = nextNo(data.lines);
