@@ -985,9 +985,26 @@ function pushUndo(json) {
 }
 // записать план: сначала в базу (главное), затем в localStorage, если влезает
 // сборка 218: правка в первые мгновения после запуска, пока большой план ещё читается из базы, не затирает его — добавленное дописывается к плану из базы
+// сборка 228: дописываются и паспорт объекта (поля, пустые в базе), и разбивка. Номера добавленного не трогаем: по номеру точки связаны с разбивкой
+const planEmptyVal = v => v == null || v === '' || (Array.isArray(v) ? !v.length : typeof v === 'object' && !Object.keys(v).length);
+function planFillMeta(base, late) {
+  if (!late || typeof late !== 'object' || Array.isArray(late)) return base;
+  if (!base || typeof base !== 'object' || Array.isArray(base)) return late;
+  const out = { ...base };
+  for (const k of Object.keys(late)) {
+    const b = base[k], v = late[k];
+    if (planEmptyVal(b)) { if (!planEmptyVal(v)) out[k] = v; }
+    else if (b && v && typeof b === 'object' && typeof v === 'object' && !Array.isArray(b) && !Array.isArray(v)) { const o = { ...b }; for (const j of Object.keys(v)) if (planEmptyVal(b[j]) && !planEmptyVal(v[j])) o[j] = v[j]; out[k] = o; }
+  }
+  return out;
+}
 function planMergeLate(base, late) {
   const ids = a => new Set((a || []).map(o => o && o.id)), pi = ids(base.points), li = ids(base.lines);
-  return { ...base, points: base.points.concat(((late && late.points) || []).filter(p => p && !pi.has(p.id))), lines: base.lines.concat(((late && late.lines) || []).filter(l => l && !li.has(l.id))) };
+  const out = { ...base, points: base.points.concat(((late && late.points) || []).filter(p => p && !pi.has(p.id))), lines: base.lines.concat(((late && late.lines) || []).filter(l => l && !li.has(l.id))) };
+  if (late && late.meta !== undefined) { const m = planFillMeta(base.meta, late.meta); if (m !== undefined) out.meta = m; }
+  const lso = late && Array.isArray(late.so) ? late.so : [];
+  if (lso.length) { const bso = Array.isArray(base.so) ? base.so : [], seen = new Set(bso.map(p => JSON.stringify(p))); out.so = bso.concat(lso.filter(p => !seen.has(JSON.stringify(p)))); }
+  return out;
 }
 let planLoading = false, planReady = Promise.resolve();                 // чтение плана из базы при запуске; пока оно идёт, запись в базу ждёт и пишет уже итог
 // сборка 226: запись в базу — по одной; пока идёт запись, новые правки ждут, и пишется только последняя.
@@ -2136,7 +2153,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 227;
+const APP_BUILD = 228;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -16167,8 +16184,8 @@ async function egrnFromZip(files, depth = 0) {
 const xmlUnesc = s => String(s || '').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#x([0-9a-f]+);/gi, (m, d) => { try { return String.fromCodePoint(parseInt(d, 16)); } catch (e) { return ''; } }).replace(/&#(\d+);/g, (m, d) => { try { return String.fromCodePoint(+d); } catch (e) { return ''; } }).replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 // разбор без DOM (большие КПТ — десятки мегабайт): объекты с номером, видом, площадью, ВРИ, адресом и контурами [[{x, y}]]
 function xmlCutBlocks(body, names) {                                     // сборка 223: вырезать <имя …>…</имя> простым поиском; незакрытый блок остаётся как есть (и больше не ищется)
-  const re = new RegExp('<((?:\\w+:)?(?:' + names + '))\\b', 'g'), dead = new Set(); let out = '', at = 0, m;
-  while ((m = re.exec(body))) { const gt = body.indexOf('>', re.lastIndex); if (gt > 0 && body[gt - 1] === '/') { out += body.slice(at, m.index); at = gt + 1; re.lastIndex = at; continue; }   // сборка 226: <parts/> — пустой, режем только его
+  const re = new RegExp('<((?:\\w+:)?(?:' + names + '))\\b', 'g'), dead = new Set(); let out = '', at = 0, m, gtAt = -1;   // сборка 228: '>' ищем заново, только когда прошлый уже позади; дальше нет ни одного '>' — нет и закрывающих тегов
+  while ((m = re.exec(body))) { if (gtAt < re.lastIndex) gtAt = body.indexOf('>', re.lastIndex); const gt = gtAt; if (gt < 0) break; if (gt > 0 && body[gt - 1] === '/') { out += body.slice(at, m.index); at = gt + 1; re.lastIndex = at; continue; }   // сборка 226: <parts/> — пустой, режем только его
     if (dead.has(m[1])) continue; if (dead.size > 20) break; const cl = '</' + m[1] + '>', en = body.indexOf(cl, re.lastIndex); if (en < 0) { dead.add(m[1]); continue; }
     out += body.slice(at, m.index); at = en + cl.length; re.lastIndex = at; }
   return out + body.slice(at);
@@ -16193,7 +16210,7 @@ function parseEgrn(text) {
       const elClose = '</' + e[1] + '>', elEnd = body.indexOf(elClose, elRe.lastIndex); if (elEnd < 0) break;
       const ring = [], s = body.slice(elRe.lastIndex, elEnd); let o; elRe.lastIndex = elEnd + elClose.length;
       for (const chunk of s.split('<ordinate>').slice(1)) { const cEnd = chunk.indexOf('</ordinate>'); if (cEnd < 0) continue; o = [null, chunk.slice(0, cEnd)]; const x = parseFloat((/<x>([-\d.]+)<\/x>/.exec(o[1]) || [])[1]), y = parseFloat((/<y>([-\d.]+)<\/y>/.exec(o[1]) || [])[1]); if (isFinite(x) && isFinite(y)) ring.push({ x, y }); }
-      const oRe = /<(?:\w+:)?Ordinate\b([^>]*)\/?>/g;
+      const oRe = /<(?:\w+:)?Ordinate\b([^<>]*)\/?>/g;   // сборка 228: [^<>] — без '<' внутри тега, иначе квадратично на «<Ordinate <Ordinate …»
       while ((o = oRe.exec(s))) { const x = parseFloat((/\bX="([-\d.]+)"/.exec(o[1]) || [])[1]), y = parseFloat((/\bY="([-\d.]+)"/.exec(o[1]) || [])[1]); if (isFinite(x) && isFinite(y)) ring.push({ x, y }); }
       if (ring.length >= 2) rings.push(ring);
     }
