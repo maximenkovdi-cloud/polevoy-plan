@@ -2159,7 +2159,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 234;
+const APP_BUILD = 235;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -12566,6 +12566,10 @@ function legendItems(legP, legL) {
   const nm = t => String((POINTS[t] || LINES[t] || {}).name || t).replace(/\s*\(.*\)\s*$/, '') + ((POINTS[t] || {}).legNote ? ' (' + POINTS[t].legNote + ')' : '');
   return [...[...legP].map(([t, blk]) => ({ k: 'p', t, blk, name: nm(t) })), ...[...legL].filter(([t]) => !isNote({ type: t })).map(([t, v]) => ({ k: 'l', t, ...v, name: nm(t) }))].slice(0, DXF_LEG_MAX);
 }
+// образец воздушной связи в легенде — звеном, только если звеньями нарисованы все линии этого знака: prev — что накоплено (undefined — линий ещё не было)
+function legLinksNext(prev, sp, line) { return prev !== false && !!sp && sp.kind === 'air' && !!((line && line.attr) || {}).links; }
+// звено образца в мм от левого края строки: отрезок COMM_LINK_MM по середине образца в 10 мм и опора Ø 1 мм в его середине (линия идёт сквозь опору)
+function legLinkShape() { const L = typeof COMM_LINK_MM === 'number' ? COMM_LINK_MM : 9; return { x1: 5 - L / 2, x2: 5 + L / 2, cx: 5, r: 0.5 }; }
 function dxfLegend(ent, useLayer, box, legP, legL, blkCopy) {
   const items = legendItems(legP, legL); if (!items.length) return;
   if (typeof dxfOzUsed !== 'undefined' && dxfOzUsed.size && typeof OZ_DASH !== 'undefined') { if (items.length >= DXF_LEG_MAX) items.pop(); items.push({ k: 'l', t: '_oz', lt: dxfLtype({}, { dash: OZ_DASH }).name, closed: false, name: 'Граница охранной зоны' }); }   // легенда полна — зона вместо последнего знака («… и ещё» посчитает его)
@@ -12580,9 +12584,11 @@ function dxfLegend(ent, useLayer, box, legP, legL, blkCopy) {
     if (it.k === 'p') ent(0, 'INSERT', 8, lay, 2, blkCopy('L_', it.blk), 10, f3(x0 + 5 * km), 20, f3(y), 30, 0, 41, sc, 42, sc, 43, sc);
     else if (it.closed) { ent(0, 'POLYLINE', 8, lay, ...(it.lt ? [6, it.lt] : []), 66, 1, 10, 0, 20, 0, 30, 0, 70, 1);   // образцы — на слое ЛЕГЕНДА: на рабочих слоях лишние куски бордюра и трубы
       for (const [dx, dy] of [[0, -2], [10, -2], [10, 2], [0, 2]]) ent(0, 'VERTEX', 8, lay, 10, f3(x0 + dx * km), 20, f3(y + dy * km), 30, 0); ent(0, 'SEQEND', 8, lay); }
+    else if (it.links) { const k = legLinkShape();
+      ent(0, 'LINE', 8, lay, 10, f3(x0 + k.x1 * km), 20, f3(y), 30, 0, 11, f3(x0 + k.x2 * km), 21, f3(y), 31, 0); ent(0, 'CIRCLE', 8, lay, 10, f3(x0 + k.cx * km), 20, f3(y), 30, 0, 40, f3(k.r * km)); }
     else { ent(0, 'POLYLINE', 8, lay, ...(it.lt ? [6, it.lt] : []), 66, 1, 10, 0, 20, 0, 30, 0, 70, 0);
       for (const dx of [0, 10]) ent(0, 'VERTEX', 8, lay, 10, f3(x0 + dx * km), 20, f3(y), 30, 0); ent(0, 'SEQEND', 8, lay); }
-    if (it.k === 'l' && pref('dxfSyms', true)) { const sp = LINES[it.t] || {}; if (DXF_SYM_KINDS.has(sp.kind) && sp.kind !== 'route') try {   // знак образца — тем же рисованием, что на плане
+    if (it.k === 'l' && !it.links && pref('dxfSyms', true)) { const sp = LINES[it.t] || {}; if (DXF_SYM_KINDS.has(sp.kind) && sp.kind !== 'route') try {   // знак образца — тем же рисованием, что на плане
       const K = DXF_CAP_K, P = (it.closed ? [[0, 2], [10, 2], [10, -2], [0, -2], [0, 2]] : [[0, 0], [10, 0]]).map(([a, b]) => L.point(a * K, b * K));
       dxfFromSvg(dxfSymShapes(sp, { id: 'leg', type: it.t, latlngs: [], attr: { width: 1 }, count: 1 }, P, []), ent, lay, (a, b) => [x0 + a * km / K, y - b * km / K]);
     } catch (e) { console.warn('образец легенды', it.t, e); } }
@@ -13061,6 +13067,7 @@ function toDxf() {
     const zs = zsH, lt = dxfLtype(l, sp);
     if (lt) ltypes.set(lt.name, lt);
     if (!legL.has(l.type) && sp.kind !== 'contour') legL.set(l.type, { lay, lt: lt ? lt.name : '', closed: !!sp.closed });
+    if (legL.has(l.type) && typeof legLinksNext === 'function') legL.get(l.type).links = legLinksNext(legL.get(l.type).links, sp, l);   // связь «звеньями» — образец в легенде тоже звеном
     const V3 = l.latlngs.map((ll, i) => { const [x, y, zz] = xyz(ll, zs && zs[i]); return { x: +x, y: +y, z: zs ? +zz : 0 }; });
     const idxTxt = sp.kind === 'indexed' && pref('dxfNetIdx', false) ? (l.state === 'reserve' ? 'тр' : sp.numberedIndex ? String(l.count || 1) : (l.count > 1 ? l.count : '') + (sp.index || '')) : '';
     const NL = idxTxt ? netIdxPlaces(V3, idxTxt, DXF_M_PER_MM, !!sp.closed) : null;   // буквы сети (В, К, Г…) — текстом в разрывах линии: видны в любом CAD без наших типов линий
