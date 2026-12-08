@@ -2155,7 +2155,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 231;
+const APP_BUILD = 232;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -5197,6 +5197,7 @@ function stakeByCoords() {
 
 // Задание хранится в плане (data.so): переезжает с объектом и копиями. Отклонение = факт − проект (как в исполнительных схемах)
 const SO_TOL = { plan: 0.05, h: 0.03 };                                 // допуски по умолчанию, м; свои — в листе «Разбивка»
+const SO_TOL_NOTE = 'Допуск — по проекту. Для выноса знаков траншей, выемок, насыпей и планировки норма даёт 0,1 м в плане и 0,04 м по высоте (СП 126.13330.2017, п. 7.7 и табл. 7.1: 50 и 20 мм, умноженные на t = 2).';   // сборка 232 (База знаний 46, п. 1)
 const SO_FAR_KM = 50;                                                   // дальше — скорее всего не та система координат
 const soList = () => Array.isArray(data.so) ? data.so : [];             // из чужого файла может прийти не список
 const soById = id => soList().find(x => x.id === id) || null;
@@ -6123,7 +6124,8 @@ function soSheet() {
   const row = (p, i) => `<div class="meas-row" data-so="${i}" style="cursor:pointer"><span style="flex:1;min-width:0"><b>${esc(p.no)}</b>${p.code ? ' · ' + esc(p.code) : ''}${p.h != null ? ` · H ${mText(p.h, 2)}` : ''}
     <br><small style="color:${!p.done ? 'var(--muted)' : p.done.ok ? '#2e7d32' : '#c62828'}">${!p.done ? 'не вынесена' : `${p.done.ok ? 'в допуске' : 'вне допуска'}: ${cmText(p.done.dl)}${p.done.dh != null ? `, по высоте ${p.done.dh >= 0 ? '+' : '−'}${cmText(Math.abs(p.done.dh))}` : p.done.hSkip ? ', высота не проверена' : ''}`}</small></span><span style="flex:none;color:var(--muted)">◎</span></div>`;
   showSheet(`<div class="sh-head"><b>Разбивка: ${done.length} из ${L0.length}${bad.length ? ` · вне допуска ${bad.length}` : ''}</b><button class="x" data-close>×</button></div>
-    <div class="form" style="margin:4px 0 8px"><div class="row2"><div><label for="soTp">Допуск в плане, м</label><input id="soTp" inputmode="decimal" value="${t.plan}"></div><div><label for="soTh">Допуск по высоте, м</label><input id="soTh" inputmode="decimal" value="${t.h}"></div></div></div>
+    <div class="form" style="margin:4px 0 8px"><div class="row2"><div><label for="soTp">Допуск в плане, м</label><input id="soTp" inputmode="decimal" value="${t.plan}"></div><div><label for="soTh">Допуск по высоте, м</label><input id="soTh" inputmode="decimal" value="${t.h}"></div></div>
+      <div class="hint" style="color:var(--muted)">${typeof SO_TOL_NOTE === 'string' ? SO_TOL_NOTE : ''}</div></div>
     <div id="soRows" style="max-height:42vh;overflow:auto">${L0.map(row).join('') || '<div class="hint">Задание пустое.</div>'}</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px">
       <button class="btn primary" id="soNextBtn">${L0.some(p => !p.done) ? 'Вынести следующую' : 'Все вынесены'}</button><button class="btn" id="soCsv">Ведомость (CSV)</button>
@@ -13116,6 +13118,48 @@ const IS_DEV_OPTS = [['', 'не писать'], ['none', 'отклонений �
 const IS_SIGNERS = [['pDev', 'Застройщик (технический заказчик)'], ['pBuild', 'Лицо, осуществляющее строительство'], ['pDesign', 'Проектировщик (если привлечён)'], ['pExec', 'Исполнитель работ'], ['pOper', 'Эксплуатирующая организация']];   // 344/пр, п. 3; пустой лист — первые четыре строки
 const IS_T4_MAX = 74;                                                   // графа 4: две строки по 37 знаков 2,5 мм — длиннее обрежется
 const IS_STEP_M = 50;                                                   // точки на прямых участках сети — не реже чем через 50 м (ГОСТ Р 51872-2024, Г.1.1; СП 126, п. 10.4)
+// сборка 232 (База знаний 46, п. 8): бесколодезная прокладка — кабель в траншее, ГНБ — глубина на углах поворота и не реже чем через 10 м (СП 126.13330.2017, прил. В)
+const IS_DEPTH_STEP_M = 10, IS_DEPTH_NEAR_M = 0.5, IS_DEPTH_TURN_DEG = 3;   // шаг — по норме; «у угла» и порог угла приняты в программе
+const IS_NOWELL = new Set(['c_lv', 'c_hv', 'c_hvp', 'c_s', 's_br', 's_radio', 's_sig', 's_tlg']);
+const isBuilt = l => !!l && l.state !== 'project' && l.state !== 'off';   // проектируемую и недействующую сеть по нормам исполнительной съёмки не проверяем
+const isNoWell = l => isBuilt(l) && (IS_NOWELL.has(l.type) || !!(l.attr && l.attr.hdd));
+function depthGaps(v, dep) {                                            // v — вершины {x, y} в метрах, dep — глубины по вершинам → сколько глубин, наибольший промежуток вдоль линии (и от концов), углов без глубины
+  const P = (Array.isArray(v) ? v : []).filter(c => c && isFinite(c.x) && isFinite(c.y)), d = Array.isArray(dep) ? dep : [], s = [0];
+  if (P.length !== (Array.isArray(v) ? v.length : 0) || P.length < 2) return { n: 0, gap: 0, corners: 0, len: 0 };
+  for (let i = 1; i < P.length; i++) s.push(s[i - 1] + Math.hypot(P[i].x - P[i - 1].x, P[i].y - P[i - 1].y));
+  const len = s[s.length - 1], at = s.filter((x, i) => hasH(d[i]));
+  if (!at.length) return { n: 0, gap: len, corners: 0, len };
+  let gap = Math.max(at[0], len - at[at.length - 1]), corners = 0;
+  for (let i = 1; i < at.length; i++) gap = Math.max(gap, at[i] - at[i - 1]);
+  for (let i = 1; i < P.length - 1; i++) {
+    const ax = P[i].x - P[i - 1].x, ay = P[i].y - P[i - 1].y, bx = P[i + 1].x - P[i].x, by = P[i + 1].y - P[i].y;
+    if (!(ax || ay) || !(bx || by)) continue;                           // повторная вершина — не угол
+    const turn = Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by)) * 180 / Math.PI;
+    if (turn >= IS_DEPTH_TURN_DEG && !at.some(x => Math.abs(x - s[i]) <= IS_DEPTH_NEAR_M + 1e-9)) corners++;
+  }
+  return { n: at.length, gap: Math.round(gap * 1000) / 1000, corners, len };
+}
+// сборка 232 (База знаний 46, п. 9): контрольных измерений с расхождением больше предельного — не больше 10 % их числа (СП 47.13330.2016, п. 5.1.22)
+// сборка 232 (База знаний 46, п. 6): газопровод — до верха трубы не менее 0,8 м (СП 62.13330.2011, п. 5.2.1); это предупреждение: проект и оговорённые в пункте случаи могут разрешать меньше
+const GAS_DEPTH_MIN_M = 0.8;
+const isGasLine = l => !!l && l.state !== 'project' && l.state !== 'off' && /^(g_|p_g$)/.test(String(l.type));
+function gasTopMin(l) {                                                 // наименьшая глубина до верха трубы, м (до мм), или null — глубин нет. «Глубина заложения» из карточки — как есть; глубина по прибору — до оси, верх выше на половину диаметра
+  const a = (l && l.attr) || {}, r = profDiam(a) / 2000;
+  const v = [hasH(a.depth) ? Number(a.depth) : null, ...(Array.isArray(l && l.tdep) ? l.tdep : []).map(x => hasH(x) && Number(x) > 0 ? Number(x) - r : null)].filter((x, i) => x != null && (i > 0 || x > 0));   // глубина по прибору меньше половины диаметра — труба у самой поверхности, это не пропуск
+  return v.length ? Math.round(Math.min(...v) * 1000) / 1000 : null;
+}
+// сборка 232 (База знаний 46, п. 7): колодец (камера) площадью от 4 м² при 1:500 и от 9 м² при 1:1000 показывают в масштабе плана (СП 126.13330.2017, прил. В); для других масштабов норма чисел не даёт
+const WELL_SCALE_M2 = { 500: 4, 1000: 9 };
+function wellInScale(wdMm, scale) {                                     // true — в масштабе, false — знаком, null — нет диаметра или для масштаба нет нормы
+  const lim = WELL_SCALE_M2[scale], d = hasH(wdMm) ? Number(wdMm) / 1000 : 0;
+  return !lim || !(d > 0) ? null : Math.round(Math.PI * d * d / 4 * 1000) / 1000 >= lim;
+}
+const CTRL_BAD_MAX_PCT = 10;
+function ctrlShare(points) {                                            // по последнему контролю каждой точки: сколько всего, сколько сверх предельных, превышена ли доля
+  const last = (Array.isArray(points) ? points : []).map(p => p && Array.isArray(p.ctrl) && p.ctrl.length ? { p, c: p.ctrl[p.ctrl.length - 1] } : null).filter(x => x && x.c);
+  const pts = last.filter(x => x.c.ok === 'bad').map(x => x.p), n = last.length, bad = pts.length;
+  return { n, bad, pts, over: bad * 100 > n * CTRL_BAD_MAX_PCT, pct: n ? String(Math.round(bad / n * 1000) / 10).replace('.', ',') : '0' };
+}
 const isTitle = m => m && typeof m.isKind === 'string' && m.isKind.trim() ? (m.isKind.trim() + ' ' + String(m.isName || '').trim()).trim() : null;   // null — вид не выбран: лист как раньше; не строка (чужая копия плана) — тоже
 const isDot = t => /[.!?…]$/.test(t) ? t : t + '.';
 function isNoteLines(m, pf) {                                            // pf — сводка «проект ↔ факт»: при точках вне допуска надпись «отклонений нет / в допуске» не печатается
@@ -14889,6 +14933,9 @@ function checkPlan() {
     if (now != null && now !== v.sig) add('warn', `${kind === 'gro' ? 'Акт освидетельствования ГРО' : 'Акт разбивки осей'}${v.no ? ' № ' + v.no : ''}${v.date ? ' от ' + v.date : ''} сделан раньше последней правки: ${kind === 'gro' ? 'знаки ГРО' : 'вынесенные точки'} с тех пор изменились`, true, 'Комплект и архив собирают акт заново по новым данным, но со старой датой. Меню → «Акты по 344/пр» — сделайте акт заново (с новой датой) или верните данные'); }
   if (typeof isTitle === 'function' && isTitle(meta())) {             // исполнительная схема: створные точки, надпись об отклонениях, подписи
     add('warn', `Сети: между точками больше ${IS_STEP_M} м`, netPts.filter(({ l, v }) => (((LINES[l.type] || {}).closed && v.length > 2) ? v.concat([v[0]]) : v).some((c, i, w) => i && Math.hypot(c.x - w[i - 1].x, c.y - w[i - 1].y) > IS_STEP_M)).map(x => ln(x.l)), `ГОСТ Р 51872-2024, Г.1.1: на прямых — не реже чем через ${IS_STEP_M} м (на незастроенной территории допустимо 100 м). Доснимите точки на створе`);
+    if (typeof depthGaps === 'function') { const nw = netPts.filter(x => isNoWell(x.l)).map(x => ({ l: x.l, g: depthGaps(x.v, x.l.tdep) })), why = `СП 126.13330.2017, прил. В: глубину заложения бесколодезных прокладок определяют на углах поворота и не реже чем через ${IS_DEPTH_STEP_M} м. Впишите глубины: карточка линии → «Вершины» → «глубина по прибору». Углом считается поворот от ${IS_DEPTH_TURN_DEG}°, глубина ближе ${String(IS_DEPTH_NEAR_M).replace('.', ',')} м к углу засчитывается — эти два числа приняты в программе`;
+      add('warn', `Кабель, ГНБ: глубина записана реже чем через ${IS_DEPTH_STEP_M} м или не на каждом углу поворота`, nw.filter(x => x.g.n && (x.g.gap > IS_DEPTH_STEP_M || x.g.corners)).map(x => ln(x.l)), why);
+      add('info', 'Кабель, ГНБ: глубина по точкам не записана ни у одной вершины', nw.filter(x => !x.g.n && x.g.len > 0 && !(x.l.attr && x.l.attr.hdd && (x.l.hs || []).some(z => z && hasH(z.h)))).map(x => ln(x.l)), why + '. У ГНБ с отметками трубы в вершинах глубина считается в профиле — такая линия сюда не попадает'); }
     { const pf = isPfSummary();
       { const lost = pf.pairs.filter(r => !pfOnSheet(r)).length; if (lost) add('warn', `Проект ↔ факт: проектные точки в другой зоне координат не пересчитались на лист — ${lost}`, true, 'Отклонения посчитаны, но крестов и рамок этих точек на листе нет. Проверьте зону в координатах «Разбивки»'); }
       if (pf.out) add(meta().isDev === 'agreed' ? 'info' : 'bad', `Проект ↔ факт: вне допуска — ${pf.out} из ${pf.n}`, true, meta().isDev === 'agreed' ? 'Надпись о согласовании есть — проверьте, что она про эти точки' : 'Нужна надпись о согласовании с проектировщиком (ГОСТ Р 51872-2024, 5.5): Меню → «Исполнительная схема» → «Надпись об отклонениях»');
@@ -14907,6 +14954,11 @@ function checkPlan() {
   if (typeof tolCtrlOut === 'function') { const cb = P.filter(p => NET_KIND[p.type] && tolCtrlOut(p, NET_KIND[p.type] === 'sewer' && Array.isArray(p.ctrl) && p.ctrl.length > 0 && typeof sewerPressMark === 'function' && typeof pipeLine === 'function' && sewerPressMark(pipeLine(p, l => NET_KIND[l.type] === 'sewer')))), cw = P.filter(p => !cb.includes(p) && Array.isArray(p.ctrl) && p.ctrl.length && p.ctrl[p.ctrl.length - 1].ok === 'bad');   // сборка 220
     add('bad', `Контроль сетей не сошёлся со съёмкой: больше ${String(TOL_CTRL_PLAN_M).replace('.', ',')} м в плане или ${String(TOL_CTRL_H_M).replace('.', ',')} м по высоте (самотёк — ${String(TOL_CTRL_HGRAV_M).replace('.', ',')} м)`, cb.map(pt), 'СП 126.13330.2017, п. 10.9: при таком расхождении с контрольной съёмкой исполнительный чертёж возвращают. Переснимите точку и повторите «✓ Контроль». Для канализации допуск по высоте — как у самотёчной, 0,03 м. Напорную программа узнаёт по букве «Н» в своей подписи линии (К1Н, К4Н — ГОСТ 21.704-2011, п. 3.5): для неё 0,1 м');
     add('warn', 'Контрольное измерение не сошлось со съёмкой (больше предельной погрешности масштаба)', cw.map(pt), 'Карточка точки: посмотрите расхождение, переснимите точку и повторите «✓ Контроль»'); }
+  if (typeof gasTopMin === 'function') { const gs = data.lines.filter(l => isGasLine(l)).map(l => ({ l, m: gasTopMin(l) })).filter(x => x.m != null && x.m < GAS_DEPTH_MIN_M);
+    add('warn', `Газопровод: до верха трубы меньше ${String(GAS_DEPTH_MIN_M).replace('.', ',')} м`, gs.map(x => ln(x.l)), 'СП 62.13330.2011, п. 5.2.1: не менее 0,8 м до верха газопровода или футляра, кроме оговорённых в пункте случаев. Это предупреждение — сверьте с проектом. Глубина из карточки сети берётся как есть; глубина по прибору в вершинах — до оси, верх считается выше на половину диаметра из карточки'); }
+  if (typeof wellInScale === 'function' && WELL_SCALE_M2[planScale]) add('info', `Колодцы площадью от ${WELL_SCALE_M2[planScale]} м² на плане 1:${planScale} показывают в масштабе — контуром, а не знаком`, P.filter(p => p.attr && wellInScale(p.attr.wd, planScale) === true).map(pt), 'СП 126.13330.2017, прил. В. Обведите камеру линией по её габаритам; положение прокладок в такой камере определяют от проекции центра люка. Площадь посчитана по диаметру колодца из карточки');
+  if (typeof ctrlShare === 'function') { const cs = ctrlShare(P);
+    add('bad', `Контроль съёмки: сверх предельной погрешности — ${cs.bad} из ${cs.n} (${cs.pct} %), а допускается не больше ${CTRL_BAD_MAX_PCT} %`, cs.over ? cs.pts.map(pt) : [], 'СП 47.13330.2016, п. 5.1.22: расхождения больше предельных устраняют, и их число не должно превышать 10 % всех контрольных измерений. Считается последний контроль каждой точки. Переснимите эти точки и повторите «✓ Контроль»; при малом числе контролей и одна такая точка — уже много, добавьте контрольных измерений'); }
   add('info', 'Нет ни одного контрольного измерения', P.length >= 20 && !P.some(p => p.ctrl && p.ctrl.length), 'Карточка точки → «✓ Контроль» на 5–10 % точек');
   { const cl = closePairs(P, CLOSE_PT_M); add('warn', `Точки ближе ${cmText(CLOSE_PT_M)} друг к другу — сняты дважды?`, [...new Set(cl.flat())].map(pt), 'Одну из пары удалите или объедините; если это разные предметы — всё верно'); }
   add('info', `Подписи точек не помещаются на листе 1:${planScale} — лягут друг на друга`, lblClashes(P).map(pt), 'В DXF раздвиньте подписи вручную или уберите лишние; на экране — «Подписи: все»');
