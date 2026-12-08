@@ -990,9 +990,20 @@ function planMergeLate(base, late) {
   return { ...base, points: base.points.concat(((late && late.points) || []).filter(p => p && !pi.has(p.id))), lines: base.lines.concat(((late && late.lines) || []).filter(l => l && !li.has(l.id))) };
 }
 let planLoading = false, planReady = Promise.resolve();                 // чтение плана из базы при запуске; пока оно идёт, запись в базу ждёт и пишет уже итог
+// сборка 226: запись в базу — по одной; пока идёт запись, новые правки ждут, и пишется только последняя.
+// Раньше каждое сохранение ставило свою запись в очередь: частые правки большого плана копили сотни копий плана в памяти (на пробе — 300 записей по 0,9 МБ, 500 МБ памяти) и роняли приложение
+const PLAN_PUT = { busy: null, next: null };                            // busy — идущая запись (обещание), next — последнее, что ждёт своей очереди
+function planPut(json, at) {
+  if (PLAN_PUT.busy) { PLAN_PUT.next = { json, at }; return PLAN_PUT.busy; }
+  const go = typeof planLoading !== 'undefined' && planLoading ? planReady.then(() => planTx('readwrite', st => st.put({ id: 'current', at: Date.now(), json: lastSaved }))) : planTx('readwrite', st => st.put({ id: 'current', at, json }));
+  const done = PLAN_PUT.busy = go.catch(e => { toast('Не удалось сохранить план в телефоне — делаю копию в «Загрузки». Освободите память'); if (lsFull) autoCopy(false); })
+    .then(() => { PLAN_PUT.busy = null; const n = PLAN_PUT.next; PLAN_PUT.next = null; if (n) return planPut(n.json, n.at); });
+  return done;
+}
 function persist(json) {
   const at = Date.now(); touched = true;
-  (typeof planLoading !== 'undefined' && planLoading ? planReady.then(() => planTx('readwrite', st => st.put({ id: 'current', at: Date.now(), json: lastSaved }))) : planTx('readwrite', st => st.put({ id: 'current', at, json })))
+  if (typeof planPut === 'function') planPut(json, at);
+  else (typeof planLoading !== 'undefined' && planLoading ? planReady.then(() => planTx('readwrite', st => st.put({ id: 'current', at: Date.now(), json: lastSaved }))) : planTx('readwrite', st => st.put({ id: 'current', at, json })))
     .catch(e => { toast('Не удалось сохранить план в телефоне — делаю копию в «Загрузки». Освободите память'); if (lsFull) autoCopy(false); });
   try { localStorage.setItem(STORE_KEY, json); localStorage.setItem(STORE_AT, String(at)); lsFull = false; }
   catch (e) {
@@ -2125,7 +2136,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 225;
+const APP_BUILD = 226;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -16134,7 +16145,8 @@ const xmlUnesc = s => String(s || '').replace(/&quot;/g, '"').replace(/&apos;/g,
 // разбор без DOM (большие КПТ — десятки мегабайт): объекты с номером, видом, площадью, ВРИ, адресом и контурами [[{x, y}]]
 function xmlCutBlocks(body, names) {                                     // сборка 223: вырезать <имя …>…</имя> простым поиском; незакрытый блок остаётся как есть (и больше не ищется)
   const re = new RegExp('<((?:\\w+:)?(?:' + names + '))\\b', 'g'), dead = new Set(); let out = '', at = 0, m;
-  while ((m = re.exec(body))) { if (dead.has(m[1])) continue; if (dead.size > 20) break; const cl = '</' + m[1] + '>', en = body.indexOf(cl, re.lastIndex); if (en < 0) { dead.add(m[1]); continue; }
+  while ((m = re.exec(body))) { const gt = body.indexOf('>', re.lastIndex); if (gt > 0 && body[gt - 1] === '/') { out += body.slice(at, m.index); at = gt + 1; re.lastIndex = at; continue; }   // сборка 226: <parts/> — пустой, режем только его
+    if (dead.has(m[1])) continue; if (dead.size > 20) break; const cl = '</' + m[1] + '>', en = body.indexOf(cl, re.lastIndex); if (en < 0) { dead.add(m[1]); continue; }
     out += body.slice(at, m.index); at = en + cl.length; re.lastIndex = at; }
   return out + body.slice(at);
 }
@@ -16169,11 +16181,15 @@ function parseEgrn(text) {
 }
 // загрузить: каждый контур — граница «существующая» с номером; зона/система — текущая МСК плана; дальние — спросить
 function xmlCutShort(text) {                                            // сборка 224: XML обрезан — файл кончается не закрывающим тегом своего корня
-  let head = String(text).slice(0, 5000); for (let a = head.indexOf('<!--'); a >= 0; a = head.indexOf('<!--')) { const b = head.indexOf('-->', a + 4); head = head.slice(0, a) + (b < 0 ? '' : head.slice(b + 3)); }
-  const m = /<([A-Za-z_][\w:.-]*)/.exec(head); if (!m) return false;
-  let end = text.length; while (end > 0 && /[\s\0]/.test(text[end - 1])) end--;   // хвост из пробелов и нулей любой длины — не содержимое
-  const tail = String(text).slice(Math.max(0, end - 300), end);
-  return !(tail.endsWith('</' + m[1] + '>') || tail.endsWith('-->') || tail.endsWith('?>'));
+  const t = String(text); let i = 0;                                    // сборка 226: пролог (объявление, комментарии, DOCTYPE) любой длины — простым поиском
+  for (;;) { while (i < t.length && /\s/.test(t[i])) i++;
+    const close = t.startsWith('<?', i) ? '?>' : t.startsWith('<!--', i) ? '-->' : t.startsWith('<!', i) ? '>' : null; if (!close) break;
+    const e = t.indexOf(close, i + 2); if (e < 0) return true; i = e + close.length; }
+  const m = /^<([A-Za-z_][\w:.-]*)/.exec(t.slice(i, i + 300)); if (!m) return false;
+  const gt = t.indexOf('>', i); if (gt > 0 && t[gt - 1] === '/') return false;   // <KPT/> — пустой корень, обрезать нечего
+  let end = t.length; while (end > 0 && /[\s\0]/.test(t[end - 1])) end--;   // хвост из пробелов и нулей любой длины — не содержимое
+  const tail = t.slice(Math.max(0, end - 300), end);
+  return !((tail.endsWith('>') && tail.slice(0, -1).trimEnd().endsWith('</' + m[1])) || tail.endsWith('-->') || tail.endsWith('?>'));   // «</KPT >» — пробел перед «>» по стандарту допустим
 }
 async function egrnImport(text) {
   if (text.length > 2e6) { toast('Читаю выписку…'); await new Promise(r => setTimeout(r, 50)); }   // большая КПТ — несколько секунд на телефоне
