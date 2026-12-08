@@ -2136,7 +2136,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 226;
+const APP_BUILD = 227;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -5446,7 +5446,7 @@ $('fabSearch').onclick = openSearch;
 /* ───────────── Трек — пройденный путь (кнопка «следы» справа): чтобы в полях было видно, как доехать обратно ───────────── */
 
 // Треки хранятся отдельно от плана: не попадают в выгрузки съёмки и в «Вернуть». Пишется, пока приложение открыто
-const TRACK_KEY = 'tk.tracks', TRACK_MIN_M = 3, TRACK_MAX_ACC = 30, TRACK_KEEP = 30, TRACK_SAVE_MS = 10000, TRACK_SMOOTH = 2;
+const TRACK_KEY = 'tk.tracks', TRACK_MIN_M = 3, TRACK_MAX_ACC = 30, TRACK_KEEP = 30, TRACK_SAVE_MS = 2000, TRACK_SMOOTH = 2;
 let tracks = (() => { try { const v = JSON.parse(localStorage.getItem(TRACK_KEY)); return Array.isArray(v) ? v.filter(t => t && Array.isArray(t.pts)) : []; } catch (e) { return []; } })();
 let trackRec = null, trackSavedAt = 0, tracksShown = pref('tracksShown', true);
 const trackLayer = L.layerGroup().addTo(map);
@@ -5454,12 +5454,35 @@ for (const t of tracks) delete t.native;
 for (const t of tracks) if (!t.end) { const sec = t.pts.length ? Number(t.pts[t.pts.length - 1][2]) : NaN; t.end = isFinite(new Date(sec * 1000).getTime()) ? new Date(sec * 1000).toISOString() : t.start; }   // запись прервалась с закрытием приложения
 let trackFullWarned = false, trackBusy = false;                         // trackBusy — идёт запуск или остановка: повторное нажатие не учитываем
 const trackLiveLayer = L.layerGroup().addTo(map);                      // записываемый трек — отдельно: новая точка не перерисовывает все старые
+// сборка 227: пока идёт запись, законченные треки храним готовым текстом — каждые 2 с переводится в текст только записываемый.
+// Любое полное сохранение (правка, удаление, конец записи) сбрасывает этот запас
+const TRACK_TXT = new Map();
 function saveTracks() {
+  if (typeof TRACK_TXT !== 'undefined') TRACK_TXT.clear();
   try { localStorage.setItem(TRACK_KEY, JSON.stringify(tracks)); trackFullWarned = false; }
   catch (e) { if (!trackFullWarned) { trackFullWarned = true; toast('Память для треков переполнена — удалите старые треки'); } }
   trackSavedAt = Date.now();
 }
-const saveTracksSoon = () => { if (Date.now() - trackSavedAt > TRACK_SAVE_MS) saveTracks(); };
+function tracksText(live) {
+  return '[' + tracks.map(t => { if (t === live) return JSON.stringify(t); let x = TRACK_TXT.get(t); if (x === undefined) { x = JSON.stringify(t); TRACK_TXT.set(t, x); } return x; }).join(',') + ']';
+}
+// сколько длилось последнее сохранение при записи: треков много или телефон медленный — сохраняем реже (не больше 1/40 времени)
+const TRACK_SAVE = { ms: 0 }, TRACK_SAVE_SHARE = 40, TRACK_SAVE_NATIVE_MS = 10000;
+function saveTracksLive() {
+  if (!trackRec) { saveTracks(); return; }
+  const t0 = performance.now();
+  try { localStorage.setItem(TRACK_KEY, tracksText(trackRec)); trackFullWarned = false; }
+  catch (e) { if (!trackFullWarned) { trackFullWarned = true; toast('Память для треков переполнена — удалите старые треки'); } }
+  TRACK_SAVE.ms = performance.now() - t0;
+  trackSavedAt = Date.now();
+}
+// пишет служба телефона — точки и так лежат в её файле (после перезапуска добираются), а экран бывает выключен: реже, бережём батарею
+const trackSaveGap = () => trackRec && trackRec.native ? TRACK_SAVE_NATIVE_MS : Math.max(TRACK_SAVE_MS, TRACK_SAVE.ms * TRACK_SAVE_SHARE);
+const saveTracksSoon = () => { if (Date.now() - trackSavedAt > trackSaveGap()) saveTracksLive(); };
+// свернули, ушли в другое приложение, закрывают — записать трек сразу: телефон может выгрузить программу из фона
+const trackSaveNow = () => { if (trackRec) saveTracksLive(); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) trackSaveNow(); });
+window.addEventListener('pagehide', trackSaveNow);
 // пройдено — на местности: короткие шаги трека по радиусам кривизны эллипсоида (без пересчёта координат — трек бывает в 10 тыс. точек)
 function stepGround(a, b) { const r = Math.PI / 180, e2 = 0.00669438, s = Math.sin((a[0] + b[0]) / 2 * r), w = Math.sqrt(1 - e2 * s * s), M = 6378137 * (1 - e2) / (w * w * w), N = 6378137 / w;
   return Math.hypot((b[0] - a[0]) * r * M, (b[1] - a[1]) * r * N * Math.cos((a[0] + b[0]) / 2 * r)); }
