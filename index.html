@@ -1022,11 +1022,12 @@ function persist(json) {
   if (typeof planPut === 'function') planPut(json, at);
   else (typeof planLoading !== 'undefined' && planLoading ? planReady.then(() => planTx('readwrite', st => st.put({ id: 'current', at: Date.now(), json: lastSaved }))) : planTx('readwrite', st => st.put({ id: 'current', at, json })))
     .catch(e => { toast('Не удалось сохранить план в телефоне — делаю копию в «Загрузки». Освободите память'); if (lsFull) autoCopy(false); });
-  try { localStorage.setItem(STORE_KEY, json); localStorage.setItem(STORE_AT, String(at)); lsFull = false; }
+  try { localStorage.setItem(STORE_KEY, json); localStorage.setItem(STORE_AT, String(at)); lsFull = false; if (typeof planDbOnlyMark === 'function') planDbOnlyMark(false); }
   catch (e) {
     if (!lsFull) toast('План большой — дальше он хранится только в базе телефона, это нормально');
     lsFull = true;
     try { localStorage.removeItem(STORE_KEY); localStorage.removeItem(STORE_AT); } catch (e2) { /* не критично */ }
+    if (typeof planDbOnlyMark === 'function') planDbOnlyMark(true);
   }
   scheduleAutoCopy();
 }
@@ -1070,6 +1071,7 @@ function redo() {
 }
 // при запуске: если в базе план свежее (localStorage переполнился или очищен) — берём его; старый план переносим в базу
 const startEmpty = !data.points.length && !data.lines.length; planLoading = true;
+const startDbOnly = typeof pref === 'function' && pref('planDbOnly', false) === true;                 // сборка 231: запомнить до первой правки — она пометку снимет
 planReady = planTx('readonly', st => st.get('current')).then(rec => {
   planLoading = false;
   const d = rec && rec.json ? JSON.parse(rec.json) : null;
@@ -2153,7 +2155,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 230;
+const APP_BUILD = 231;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -11879,6 +11881,42 @@ async function photoTx(mode, fn) {
 }
 const photoGet = id => photoTx('readonly', st => st.get(id));
 const photoPut = rec => photoTx('readwrite', st => st.put(rec));
+// сборка 231: база приложения в телефоне (фото, большой план) может быть очищена системой — например, повреждена после внезапного выключения.
+// Раньше программа об этом молчала: план открывался пустым или без фото. Теперь при запуске говорит один раз и подсказывает, откуда вернуть
+function planDbOnlyMark(on) { if (pref('planDbOnly', false) !== on) setPref('planDbOnly', on); }   // план не поместился в быструю память и лежит только в базе
+function photoLossInfo(plan, keys) {                                    // сколько фото отмечено в плане и скольких из них нет в базе
+  const ref = new Set(), have = new Set(keys || []);
+  for (const o of [...((plan && Array.isArray(plan.points) && plan.points) || []), ...((plan && Array.isArray(plan.lines) && plan.lines) || [])]) for (const id of (o && Array.isArray(o.photos) ? o.photos : [])) ref.add(id);
+  let missing = 0; for (const id of ref) if (!have.has(id)) missing++;
+  return { ref: ref.size, missing };
+}
+function storeLossText(info, planLost, last) {                          // слова для пользователя или '' — говорить не о чем
+  const out = [], where = 'Меню → Копии плана → Восстановить из файла';
+  if (planLost) out.push('План не найден в памяти телефона. Он был большой и хранился только в базе приложения, а база очищена или повреждена — так бывает после внезапного выключения телефона. Загрузите последнюю автокопию: ' + where + '.'
+    + (last && last.path ? ' Последняя автокопия: ' + last.path + (last.at ? ' от ' + new Date(last.at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : '') + '.' : ''));
+  if (info && info.ref > 0 && info.missing === info.ref) out.push('В плане отмечено фото: ' + info.ref + ', но в памяти телефона их нет. Так бывает, если память приложения очищена или повреждена после внезапного выключения телефона, либо план загружен из копии без фото. Сам план цел. Вернуть фото можно из полной копии с фото (ZIP): ' + where + '.');
+  return out.join(String.fromCharCode(10, 10));
+}
+async function storeLossCheck() {
+  try {
+    const rec = await planTx('readonly', st => st.get('current')).catch(() => null);
+    const dbOnly = typeof startDbOnly === 'boolean' ? startDbOnly : pref('planDbOnly', false) === true;   // как было при запуске: правка в первые мгновения пометку уже сняла бы
+    const empty = typeof startEmpty === 'boolean' ? startEmpty : !data.points.length && !data.lines.length;
+    let recOk = false;                                                 // запись есть и читается; испорченная запись — та же пропажа
+    if (dbOnly && empty) try { const d = rec && rec.json ? JSON.parse(rec.json) : null; recOk = !!(d && Array.isArray(d.points) && Array.isArray(d.lines)); } catch (e) { recOk = false; }
+    const planLost = dbOnly && empty && !recOk;
+    const keys = await photoTx('readonly', st => st.getAllKeys()).catch(() => null);
+    const info = keys ? photoLossInfo(data, keys) : { ref: 0, missing: 0 }, told = Number(pref('photoLossTold', 0)) || 0;
+    const allGone = info.ref > 0 && info.missing === info.ref;
+    if (!allGone && told) setPref('photoLossTold', 0);                 // фото вернулись (или их убрали из плана) — в следующий раз скажем снова
+    const msg = storeLossText(allGone && info.missing > told ? info : null, planLost, pref('lastCopy', null));
+    if (!msg) return;
+    if (allGone) setPref('photoLossTold', info.missing);
+    if (planLost) planDbOnlyMark(false);
+    alert(msg);
+  } catch (e) { console.warn('проверка памяти при запуске', e); }
+}
+planReady.then(() => storeLossCheck());
 // направление съёмки — по компасу телефона, если он есть
 let heading = null;
 addEventListener('deviceorientationabsolute', e => { if (e.alpha != null) heading = Math.round(360 - e.alpha) % 360; });   // округлить, потом по кругу: 359,7° — это 0°, а не 360°
