@@ -2155,7 +2155,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 232;
+const APP_BUILD = 233;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -5196,8 +5196,8 @@ function stakeByCoords() {
 /* ───────────── Разбивка для стройки: проектные точки из файла → вынос по очереди → ведомость отклонений ───────────── */
 
 // Задание хранится в плане (data.so): переезжает с объектом и копиями. Отклонение = факт − проект (как в исполнительных схемах)
-const SO_TOL = { plan: 0.05, h: 0.03 };                                 // допуски по умолчанию, м; свои — в листе «Разбивка»
-const SO_TOL_NOTE = 'Допуск — по проекту. Для выноса знаков траншей, выемок, насыпей и планировки норма даёт 0,1 м в плане и 0,04 м по высоте (СП 126.13330.2017, п. 7.7 и табл. 7.1: 50 и 20 мм, умноженные на t = 2).';   // сборка 232 (База знаний 46, п. 1)
+const SO_TOL = { plan: 0.1, h: 0.04 };                                  // допуски по умолчанию, м — по норме (сборка 233; до неё 0,05 и 0,03); свои — в листе «Разбивка»
+const SO_TOL_NOTE = 'По умолчанию — норма для выноса знаков траншей, выемок, насыпей и планировки: 0,1 м в плане и 0,04 м по высоте (СП 126.13330.2017, п. 7.7 и табл. 7.1: 50 и 20 мм, умноженные на t = 2). Если проект задаёт другой допуск — впишите свой, он запомнится.';   // сборка 232 (База знаний 46, п. 1)
 const SO_FAR_KM = 50;                                                   // дальше — скорее всего не та система координат
 const soList = () => Array.isArray(data.so) ? data.so : [];             // из чужого файла может прийти не список
 const soById = id => soList().find(x => x.id === id) || null;
@@ -11882,7 +11882,67 @@ async function photoTx(mode, fn) {
   return new Promise((ok, bad) => { const tx = db.transaction('photos', mode), r = fn(tx.objectStore('photos')); tx.oncomplete = () => ok(r && r.result); tx.onerror = tx.onabort = () => bad(tx.error || new Error('запись прервана')); });
 }
 const photoGet = id => photoTx('readonly', st => st.get(id));
-const photoPut = rec => photoTx('readwrite', st => st.put(rec));
+const photoPut = rec => { const r = photoTx('readwrite', st => st.put(rec)); return r && typeof r.then === 'function' ? r.then(v => { if (typeof photoMirror === 'function') photoMirror(rec); return v; }) : r; };
+// сборка 233: запасные копии фото — обычными файлами в собственной папке приложения (новых разрешений не нужно).
+// База приложения может быть стёрта движком Android после внезапного выключения телефона (проверено на эмуляторе); файлы при этом остаются.
+// База остаётся главным местом, формат не меняется: файл — только копия. При запуске недостающее дописывается в обе стороны.
+const PHOTO_FILE_PAUSE_MS = 30;                                       // пауза между фото при первой раскладке по файлам — чтобы не тормозить запуск
+const photoIdFileOk = id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(id);   // номер идёт в имя файла
+const photoFilesOn = () => typeof FILES !== 'undefined' && !!(FILES && FILES.photoSave && FILES.photoList && FILES.photoRead);
+function photoMeta(rec) {                                              // всё о фото, кроме самого снимка, — строкой для файла рядом
+  const m = {};
+  for (const k of Object.keys(rec || {})) if (k !== 'blob' && k !== 'id') m[k] = rec[k];
+  if (rec && rec.blob && rec.blob.type) m.type = rec.blob.type;
+  try { return JSON.stringify(m); } catch (e) { return '{}'; }
+}
+function photoFileDiff(keys, ids) {                                    // чего нет в файлах и чего нет в базе
+  const inDb = new Set(keys || []), inFile = new Set((ids || []).filter(photoIdFileOk));
+  return { toFile: [...inDb].filter(id => photoIdFileOk(id) && !inFile.has(id)), toDb: [...inFile].filter(id => !inDb.has(id)) };
+}
+function photoFromFile(id, r) {                                        // запись для базы из файла-копии или null — файл пустой или испорчен
+  if (!photoIdFileOk(id) || !r || typeof r.data !== 'string' || !r.data) return null;
+  let m = {}, bytes;
+  try { const v = JSON.parse(r.meta || '{}'); if (v && typeof v === 'object' && !Array.isArray(v)) m = v; } catch (e) { m = {}; }
+  try { bytes = Uint8Array.from(atob(r.data), c => c.charCodeAt(0)); } catch (e) { return null; }
+  if (!bytes.length) return null;
+  const type = typeof m.type === 'string' && m.type.indexOf('image/') === 0 ? m.type : 'image/jpeg';
+  const rec = { at: new Date().toISOString(), lat: null, lng: null, heading: null, ...m, id, blob: new Blob([bytes], { type }) };
+  delete rec.type;
+  return rec;
+}
+const photoMirrorQ = { p: Promise.resolve() };                          // копии пишутся строго по одной: сотни фото из архива не забьют память, и два потока не пишут один файл
+function photoMirror(rec) { const run = () => photoMirrorNow(rec); photoMirrorQ.p = photoMirrorQ.p.then(run, run); return photoMirrorQ.p; }
+async function photoMirrorNow(rec) {                                   // записать копию фото файлом; не получилось — фото всё равно в базе
+  if (!photoFilesOn() || !rec || !rec.blob || !photoIdFileOk(rec.id)) return false;
+  try { await FILES.photoSave({ id: rec.id, data: await blobBase64(rec.blob), meta: photoMeta(rec) }); return true; }
+  catch (e) { console.warn('копия фото файлом', e); return false; }
+}
+async function photoFilesOut(ids) {                                    // разложить по файлам фото, у которых копии ещё нет (в первый запуск — все прежние)
+  let n = 0;
+  for (const id of ids || []) {
+    const rec = await photoGet(id).catch(() => null);
+    if (rec && await photoMirror(rec)) n++;
+    await new Promise(ok => setTimeout(ok, PHOTO_FILE_PAUSE_MS));
+  }
+  return n;
+}
+function photoBackText(n) { return n > 0 ? 'Память приложения была очищена — так бывает после внезапного выключения телефона. Фото возвращены из запасных копий: ' + n + '. Подложки, если были, загрузите заново.' : ''; }
+async function photoFilesSync() {                                      // при запуске: вернуть в базу пропавшие фото, потом дописать недостающие файлы
+  if (!photoFilesOn()) return 0;
+  const ids = await FILES.photoList().then(r => (r && Array.isArray(r.ids) && r.ids) || []).catch(() => null);
+  const keys = await photoTx('readonly', st => st.getAllKeys()).catch(() => null);
+  if (!ids || !keys) return 0;
+  const d = photoFileDiff(keys, ids);
+  let back = 0;
+  for (const id of d.toDb) {
+    try { const rec = photoFromFile(id, await FILES.photoRead({ id })); if (rec) { await photoTx('readwrite', st => st.put(rec)); back++; } }
+    catch (e) { console.warn('возврат фото из файла', e); }
+  }
+  photoFilesOut(d.toFile).catch(e => console.warn('раскладка фото по файлам', e));
+  const msg = photoBackText(back);
+  if (msg) alert(msg);
+  return back;
+}
 // сборка 231: база приложения в телефоне (фото, большой план) может быть очищена системой — например, повреждена после внезапного выключения.
 // Раньше программа об этом молчала: план открывался пустым или без фото. Теперь при запуске говорит один раз и подсказывает, откуда вернуть
 function planDbOnlyMark(on) { if (pref('planDbOnly', false) !== on) setPref('planDbOnly', on); }   // план не поместился в быструю память и лежит только в базе
@@ -11918,7 +11978,7 @@ async function storeLossCheck() {
     alert(msg);
   } catch (e) { console.warn('проверка памяти при запуске', e); }
 }
-planReady.then(() => storeLossCheck());
+planReady.then(() => typeof photoFilesSync === 'function' ? photoFilesSync() : 0).catch(e => console.warn('копии фото при запуске', e)).then(() => storeLossCheck());
 // направление съёмки — по компасу телефона, если он есть
 let heading = null;
 addEventListener('deviceorientationabsolute', e => { if (e.alpha != null) heading = Math.round(360 - e.alpha) % 360; });   // округлить, потом по кругу: 359,7° — это 0°, а не 360°
@@ -13296,7 +13356,7 @@ function isPfTol(m) {
   if (row[5]) { const d = m && m.isPileD != null && m.isPileD !== '' ? +m.isPileD : NaN, ok = isFinite(d) && d > 0;   // допуск в долях размера сваи: нет размера — в плане не проверяется, «Проверка» попросит вписать
     return { plan: ok ? Math.round(row[5] * d) : null, h: row[3], ref: row[4], k: row[5], needD: !ok }; }
   if (row[0] !== 'so') return { plan: row[2], h: row[3], ref: row[4] };
-  const t = typeof soTol === 'function' ? soTol() : { plan: 0.05, h: 0.03 };
+  const t = typeof soTol === 'function' ? soTol() : { plan: 0.1, h: 0.04 };
   return { plan: isFinite(+t.plan) ? Math.round(t.plan * 1000) : null, h: isFinite(+t.h) ? Math.round(t.h * 1000) : null, ref: '' };
 }
 function isPfPairs(so, points, xyOf, crs) {                            // пары проект ↔ факт в метрах плана (x — север, y — восток)
