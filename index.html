@@ -2125,7 +2125,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 224;
+const APP_BUILD = 225;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -10216,7 +10216,7 @@ function dxfReader(text) {
   let i = 0;
   const n = text.length, line = () => { if (i >= n) return null; let j = text.indexOf('\n', i); if (j < 0) j = n; const s = text.slice(i, j); i = j + 1; return s.endsWith('\r') ? s.slice(0, -1) : s; };
   const r = { code: 0, val: '', end: false, pos: () => i / n,
-    next() { const c = line(), v = c == null ? null : line(); if (v == null) { r.end = true; r.code = 0; r.val = 'EOF'; return false; }
+    next() { const c = line(), v = c == null ? null : line(); if (v == null) { if (c != null && c.trim() !== '') r.half = true; r.end = true; r.code = 0; r.val = 'EOF'; return false; }
       r.code = parseInt(c, 10); r.val = r.code === 0 ? v.trim() : v; return true; } };
   return r;
 }
@@ -10306,7 +10306,7 @@ async function dxfParse(text, onProgress) {
     }
     dxfReadEnt(r);
   }
-  out.cut = r.end;                                                      // сборка 224: файл кончился без метки EOF — обрезан при копировании или передаче
+  out.cut = r.end && (section !== null || !!r.half);                    // сборка 225: обрезан — кончился посреди раздела или посреди пары «код — значение»; без метки EOF, но с закрытыми разделами — целый
   return out;
 }
 // тип линии сущности: свой, «по слою» или «по блоку»; pat — штрихи из таблицы LTYPE (сплошная — без pat)
@@ -10711,7 +10711,7 @@ function dxfAskCrs(file, P, sel, opt) {
   const where = F ? `Середина чертежа: X (на восток) ${fx(F.E0)}, Y (на север) ${fx(F.N0)}${F.k !== 1 ? ' (чертёж в миллиметрах — пересчитаю в метры)' : ''}.` : '';
   const warn = err || (F && !F.ok ? `Координаты не похожи на ${F.cr.name}${F.cr.zoned ? ' (северная координата России — 4,5…8,5 млн м)' : ''} — проверьте систему или поменяйте X↔Y.` : '');
   showSheet(`<div class="sh-head"><b>Чертёж «${esc(file.name)}»</b><button class="x" data-close>×</button></div>
-    <div class="hint">${P.lines.length} ${plural(P.lines.length, 'линия', 'линии', 'линий')}, ${nPts} ${plural(nPts, 'точка привязки', 'точки привязки', 'точек привязки')},${P.texts.length} ${plural(P.texts.length, 'подпись', 'подписи', 'подписей')}.<br>${P.cut ? '<b>Файл обрезан: в конце нет метки EOF.</b> Часть чертежа могла не загрузиться — возьмите файл заново.<br>' : ''}${where}</div>
+    <div class="hint">${P.lines.length} ${plural(P.lines.length, 'линия', 'линии', 'линий')}, ${nPts} ${plural(nPts, 'точка привязки', 'точки привязки', 'точек привязки')},${P.texts.length} ${plural(P.texts.length, 'подпись', 'подписи', 'подписей')}.<br>${P.cut ? '<b>Файл обрезан: он кончается посреди раздела.</b> Часть чертежа могла не загрузиться — возьмите файл заново.<br>' : ''}${where}</div>
     ${dxfSkipText(P.skip)}
     <div class="hint" style="margin-top:8px"><b>В какой системе координат чертёж?</b> Плоские координаты ГСК-2011 и СК-42 одной точки отличаются примерно на 150 м (в Орле) — чертёж в чужой системе ляжет со сдвигом; уточните у того, кто дал чертёж, или сверьте по известной точке.${msk ? '' : ' МСК — сначала задайте её в настройках системы координат.'}</div>
     <div class="row2">${ids.map(id => `<button class="btn${id === sel ? ' primary' : ''}" data-dcrs="${id}">${esc(crsById(id).name)}</button>`).join('')}</div>
@@ -15033,11 +15033,11 @@ function planCopyClean(plan, metaNow) {                                 // сб�
   if ('so' in out) { if (Array.isArray(out.so)) out.so = out.so.filter(o => obj(o) && ll(o.lat, o.lng)).map(o => ({ ...o, lat: +o.lat, lng: +o.lng })); else delete out.so; }
   return out;
 }
-const PLAN_COPY_MAX_PTS = 200000, PLAN_COPY_MAX_VERTS = 1500000;          // предел копии плана: больше — не загружаем
+const PLAN_COPY_MAX_PTS = 1000000, PLAN_COPY_MAX_VERTS = 5000000;         // предел копии плана (объектов-точек, линий; вершин линий) — с запасом в десятки раз против самого большого объекта; больше — не загружаем
 function planCopyTooBig(plan) {                                         // слова отказа или '' — копия по размеру годится
   const nV = plan.lines.reduce((t, l) => t + (l && Array.isArray(l.latlngs) ? l.latlngs.length : 0), 0);
   return plan.points.length > PLAN_COPY_MAX_PTS || plan.lines.length > PLAN_COPY_MAX_PTS || nV > PLAN_COPY_MAX_VERTS
-    ? `копия слишком большая: знаков ${plan.points.length}, линий ${plan.lines.length}, вершин ${nV} (предел — ${PLAN_COPY_MAX_PTS} знаков и ${PLAN_COPY_MAX_VERTS} вершин). План не тронут` : '';
+    ? `копия слишком большая: точек (знаков на плане) ${plan.points.length}, линий ${plan.lines.length}, вершин линий ${nV}. Программа принимает до ${PLAN_COPY_MAX_PTS / 1e6} млн точек и ${PLAN_COPY_MAX_VERTS / 1e6} млн вершин. План не тронут` : '';
 }
 const PLAN_H_ABS_MAX = 1e5;                                              // отметка в копии по модулю больше 100 км — мусор
 async function restoreBackup(b, photos) {
@@ -15901,7 +15901,7 @@ const objId = s => typeof s === 'string' && /^[\w-]{4,40}$/.test(s) ? s : uid();
 function parseKml(text) {
   const doc = new DOMParser().parseFromString(text, 'application/xml');
   if (doc.querySelector('parsererror')) throw new Error('это не KML');
-  const add = { points: [], lines: [], bad: 0 };
+  const add = { points: [], lines: [], bad: 0, hWild: 0 };
   for (const pm of doc.getElementsByTagName('Placemark')) try {
     const ext = {};
     for (const d of pm.getElementsByTagName('Data')) ext[d.getAttribute('name')] = (d.getElementsByTagName('value')[0] || {}).textContent;
@@ -15912,6 +15912,7 @@ function parseKml(text) {
       const c0 = coords(pt)[0];
       if (!c0) throw new Error('нет координат');
       const [lng, lat] = c0;
+      if (ext.tk_h != null && ext.tk_h !== '' && isFinite(Number(ext.tk_h)) && typeof hFileOk === 'function' && !hFileOk(Number(ext.tk_h))) add.hWild++;   // сборка 225: отметку больше 10 км не берём и говорим об этом
       const type = POINTS[ext.tk_type] || (/^u_[a-z0-9]{2,12}$/.test(String(ext.tk_type || '')) && /usym/.test(String(ext.tk_attr || ''))) ? ext.tk_type : 'mark';   // свой знак со снимком вида — не терять
       add.points.push({ id: objId(ext.tk_id), type, lat, lng, name: ext.tk_type ? (ext.tk_name || '') : name,
         h: ext.tk_h != null && ext.tk_h !== '' && isFinite(Number(ext.tk_h)) && (typeof hFileOk !== 'function' || hFileOk(Number(ext.tk_h))) ? Number(ext.tk_h) : null, note: ext.tk_note || '', ...readExtras(ext) });
@@ -16044,7 +16045,7 @@ async function importObjects(add, photos, what) {
   const done = async mode => {
     const nRe = typeof renumberAsk === 'function' ? await renumberAsk(add, mode) : 0, nPh = await putPhotos(add, photos);
     mergeObjects(add, mode); save(); redrawAll(); MENU.fit();
-    toast(`${what}: знаков ${add.points.length}, линий ${add.lines.length}` + (nPh ? `, фото ${nPh}` : '') + (add.bad ? `, пропущено повреждённых: ${add.bad}` : '') + (nDup && mode === 'new' ? `, уже были на плане: ${nDup}` : '') + (nRe ? `, перенумеровано: ${nRe}` : ''));
+    toast(`${what}: знаков ${add.points.length}, линий ${add.lines.length}` + (nPh ? `, фото ${nPh}` : '') + (add.bad ? `, пропущено повреждённых: ${add.bad}` : '') + (add.hWild ? `, без отметки (в файле неправдоподобная): ${add.hWild}` : '') + (nDup && mode === 'new' ? `, уже были на плане: ${nDup}` : '') + (nRe ? `, перенумеровано: ${nRe}` : ''));
   };
   if (!nDup) { await done('new'); return; }
   showSheet(`<div class="sh-head"><b>${esc(what)}</b><button class="x" data-close>×</button></div>
