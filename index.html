@@ -2159,7 +2159,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 236;
+const APP_BUILD = 237;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -14000,7 +14000,7 @@ function profModel(inp) {                                               // inp: 
   const all = [...pts.flatMap(p => [p.hF, p.hP, p.gF, p.gP, p.hT, p.hB]), ...cross.map(c => c.h), ...(inp.hdd ? [] : inp.wells || []).flatMap(w => [w.top, w.bot])].filter(num).map(Number);
   const lo = all.length ? Math.min(...all) : 0, hi = all.length ? Math.max(...all) : 1;
   const warn = !inp.hdd ? '' : [D > 0 ? '' : 'Диаметр трубы не задан — верх, ось и низ совпадают.', inp.hKind ? '' : 'Вид отметок вершин не указан — приняты за ось трубы.'].filter(Boolean).join(' ');
-  return { len, pts, segs, cross, stepBad, warn, hdd: !!inp.hdd, D, plan: inp.plan || null, par: inp.par || [], count: +inp.count || 1, wells: inp.hdd ? [] : (inp.wells || []).filter(w => num(w.s)), lo, hi, UG: Math.floor(lo - 1), n: { fact: fact.length, pd: pdH.length + pdG.length, ground: pts.filter(p => p.gF != null).length }, cut };
+  return { len, pts, segs, cross, stepBad, warn, hdd: !!inp.hdd, D, mat: String(inp.mat || ''), plan: inp.plan || null, par: inp.par || [], count: +inp.count || 1, wells: inp.hdd ? [] : (inp.wells || []).filter(w => num(w.s)), lo, hi, UG: Math.floor(lo - 1), n: { fact: fact.length, pd: pdH.length + pdG.length, ground: pts.filter(p => p.gF != null).length }, cut };
 }
 function profRowName(row, hKind) {
   const k = PROF_KIND_TXT[hKind] || ['сети', 'до сети'];
@@ -14170,6 +14170,42 @@ function hddCircR(a, b, c) {                                            // ра�
   const A = Math.hypot(b.x - a.x, b.y - a.y), B = Math.hypot(c.x - b.x, c.y - b.y), C = Math.hypot(c.x - a.x, c.y - a.y), S2 = Math.abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y));
   return S2 < 1e-9 ? Infinity : A * B * C / (2 * S2);
 }
+// Наименьший радиус изгиба ГНБ (сборка 237): СП 341.1325800.2017, п. 7.3.2.2 — сталь «не менее 1200·dн, а для труб диаметром 820 мм и более - не менее 1400·dн»;
+// п. 7.3.2.3 — полиэтилен «не менее 35dн, м, при температуре окружающей среды от 10 °C до 20 °C и не менее 50dн, м, от 0 °C до 10 °C». Норма — про проектный радиус; здесь — подсказка по съёмке.
+const HDD_RAD_NOISE_M = 0.1;                                            // ошибка локации и съёмки, м: хорду расширяем, пока такая ошибка в одной точке не даст радиус меньше нормы
+function hddRadLimit(mat, dM) {                                         // материал из карточки сети, наружный диаметр в метрах → {k, lim, cold} или null — нормы нет
+  if (!(dM > 0)) return null;
+  if (mat === 'ст.') { const k = dM >= 0.82 ? 1400 : 1200; return { k, lim: k * dM, cold: null }; }
+  if (mat === 'ПЭ') return { k: 35, lim: 35 * dM, cold: 50 * dM };
+  return null;
+}
+function hddRad3(a, b, c, useZ) {                                       // радиус окружности через три точки {x, y, z}; useZ — в пространстве, иначе в плане; прямая — Infinity
+  const z = q => useZ ? q.z : 0, u = [b.x - a.x, b.y - a.y, z(b) - z(a)], v = [c.x - a.x, c.y - a.y, z(c) - z(a)], w = [c.x - b.x, c.y - b.y, z(c) - z(b)];
+  const cr = Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]);
+  return !(cr >= 1e-9) ? Infinity : Math.hypot(...u) * Math.hypot(...v) * Math.hypot(...w) / (2 * cr);   // нечисловые координаты — как прямая
+}
+function hddRadList(Q, lim) {                                           // Q: [{s, x, y, z|null, no}] по возрастанию s → [{s, no, R}] для внутренних точек; R — наибольший из радиусов по хордам до «безопасной» длины
+  const P = Q.filter((q, i) => !i || q.s - Q[i - 1].s >= 0.05), cap = Math.sqrt(8 * lim * HDD_RAD_NOISE_M), out = [];
+  for (let i = 1; i + 1 < P.length; i++) { let R = 0, wide = false;                 // wide — хорда дошла до безопасной длины; у концов перехода не доходит — там одна ошибка съёмки дала бы ложный радиус, точку не судим
+    for (let k = 1; i - k >= 0 && i + k < P.length; k++) { const a = P[i - k], b = P[i], c = P[i + k];
+      R = Math.max(R, hddRad3(a, b, c, a.z != null && b.z != null && c.z != null)); if (c.s - a.s >= cap) { wide = true; break; } }
+    if (wide) out.push({ s: P[i].s, no: P[i].no || '', R }); }
+  return out;
+}
+function hddRadCheck(M) {                                               // модель профиля ГНБ → null (проверять нечем) или {k, lim, cold, min: {s, no, R}, bad, coldBad}
+  if (!M || !M.hdd || !M.plan || !Array.isArray(M.plan.P) || M.plan.P.length < 3) return null;
+  const L0 = hddRadLimit(M.mat, M.D); if (!L0) return null;
+  const Q = M.plan.P.map((q, i) => { const s0 = M.plan.s[i], p = M.pts.find(t => Math.abs(t.s - s0) < 0.05); return { s: s0, x: q.x, y: q.y, z: p && p.hA != null ? p.hA : null, no: (M.plan.no && M.plan.no[i]) || '' }; });
+  const R = hddRadList(Q, L0.lim); if (!R.length) return null;
+  const min = R.reduce((a, b) => b.R < a.R ? b : a);
+  return { ...L0, min, bad: R.filter(r => r.R < L0.lim).length, coldBad: L0.cold == null ? 0 : R.filter(r => r.R < L0.cold).length };
+}
+function hddRadText(c) {                                                // итог проверки одной фразой; пусто — замечаний нет
+  if (!c || (!c.bad && !c.coldBad)) return '';
+  const at = (c.min.no ? 'у вершины ' + c.min.no + ', ' : '') + 'в ' + planNum(c.min.s, 1) + ' м от начала', r = v => planNum(v, v < 100 ? 1 : 0);
+  if (c.bad) return 'Радиус изгиба меньше наименьшего по СП 341 в ' + c.bad + ' точк.: ' + r(c.min.R) + ' м ' + at + ' при норме ' + r(c.lim) + ' м (' + c.k + '·dн, п. ' + (c.cold == null ? '7.3.2.2' : '7.3.2.3') + ') — проверьте.';
+  return 'Радиус изгиба ' + r(c.min.R) + ' м ' + at + ': при 10–20 °C хватает (35·dн = ' + r(c.lim) + ' м), при 0–10 °C нужно не менее ' + r(c.cold) + ' м (50·dн, СП 341, п. 7.3.2.3).';
+}
 function hddPlan(M, o, g) {                                             // g: {L, T, X, kh, y0, y1, x0, sx0, s0, s1}
   const B = hddPlanBox(M.plan, g.kh), S = M.plan.s, ym = (g.y0 + g.y1) / 2, vm = (B.vmin + B.vmax) / 2;
   const uAt = s => { for (let i = 1; i < S.length; i++) if (s <= S[i] + 1e-9) { const t = (s - S[i - 1]) / Math.max(1e-9, S[i] - S[i - 1]); return B.U[i - 1].u + (B.U[i].u - B.U[i - 1].u) * t; } return B.U[B.U.length - 1].u; };
@@ -14291,7 +14327,7 @@ function profInputs(line, noGround) {                                           
   for (const o of at.hdd ? data.lines : []) { if (o === line || (line.id && o.id === line.id) || !(o.attr || {}).hdd || !Array.isArray(o.latlngs) || o.latlngs.length < 2) continue;
     const Q = o.latlngs.map(a => planeXY(L.latLng(a), C.zone)), dEnd = q => { let b = Infinity; for (let j = 1; j < Q.length; j++) { const a = Q[j - 1], c = Q[j], dx = c.x - a.x, dy = c.y - a.y, L2 = dx * dx + dy * dy, t = L2 ? Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / L2)) : 0; b = Math.min(b, Math.hypot(q.x - a.x - t * dx, q.y - a.y - t * dy)); } return b; };
     const d0 = dEnd(C.P[0]), d1 = dEnd(C.P[C.P.length - 1]); if (d0 <= HDD_PAR_M || d1 <= HDD_PAR_M) par.push({ name: 'L' + (o.no || ''), d: [d0 <= HDD_PAR_M ? d0 : null, d1 <= HDD_PAR_M ? d1 : null] }); }
-  return { len, verts, wells, cross, plan, par, D: profDiam(at) / 1000, count: Math.max(1, Math.min(50, +line.count || 1)), pd: Array.isArray(line.pd) ? line.pd : [], ground: noGround ? () => null : profGround(C), hdd: !!at.hdd, hKind: at.hKind || '', d: profDiam(at), pk0s: (Number(C.pk0) || 0) * PICKET_STEP_M, dir: C.dir };
+  return { len, verts, wells, cross, plan, par, mat: String(at.mat || ''), D: profDiam(at) / 1000, count: Math.max(1, Math.min(50, +line.count || 1)), pd: Array.isArray(line.pd) ? line.pd : [], ground: noGround ? () => null : profGround(C), hdd: !!at.hdd, hKind: at.hKind || '', d: profDiam(at), pk0s: (Number(C.pk0) || 0) * PICKET_STEP_M, dir: C.dir };
 }
 function profOpts(line, I) {
   const sp = LINES[line.type] || {}, cap = typeof netCaption === 'function' ? netCaption(line) : '';
@@ -14335,6 +14371,7 @@ async function profExport(line, what) {
   try { S = profLayout(M, o); } catch (e) { toast('Профиль не нарисовался: ' + ((e && e.message) || e)); return; }
   const base = `${I.hdd ? 'gnb' : 'profil'}_L${line.no || ''}_1-${o.hs}_1-${o.vs}_${today()}`;
   if (M.hdd && M.stepBad.length) toast(`ГНБ: шаг точек больше нормы на ${M.stepBad.length} уч. (6 м на кривых, 20 м на прямых) — отмечено на листе`);
+  { const rt = M.hdd ? hddRadText(hddRadCheck(M)) : ''; if (rt) toast('ГНБ: ' + rt); }
   if (what === 'dxf') { download(base + '.dxf', new Blob([cp1251(profDxfText(S), true)], { type: 'application/dxf' }), 'application/dxf'); toast(`Профиль: ${S.length} ${S.length === 1 ? 'лист' : 'листа'} ${S.map(s => s.fmt).join(', ')}, единица DXF — мм листа`); return; }
   try {
     const pages = []; for (const sh of S) pages.push(await profSvgJpeg(profSvg(sh), sh.W, sh.H));
@@ -14419,7 +14456,7 @@ function profForm(line) {                                               // ка�
   const vsOpt = PROF_V_SCALES.map(v => `<option value="${v}"${+pref('profV', 100) === v ? ' selected' : ''}>1:${v}</option>`).join('');
   const kind = (line.attr || {}).hKind, ok = M.n.fact || M.n.pd, hdd = !!(line.attr || {}).hdd;
   showSheet(`<div class="sh-head"><b>Продольный профиль · L${esc(String(line.no || ''))}</b><button class="x" data-close>×</button></div><div class="form">
-    <div class="meas-verdict ${ok ? 'ok' : 'mid'}"><div>${hdd ? `<b>Схема ГНБ</b> (СП 341, п. 11.4): план, профиль верха, оси и низа трубы, сечения на концах. ${M.stepBad.length ? `Шаг точек больше нормы на <b>${M.stepBad.length}</b> уч. ` : ''}${M.warn ? '<b>' + esc(M.warn) + '</b> ' : ''}` : ''}Длина ${esc(mText(M.len, 2))} м. Фактических отметок сети: <b>${M.n.fact}</b>${kind ? ' (' + esc(kind) + ')' : ' — <b>не указано, что это</b> (Изменить → «Отметки вершин — это»)'}; проектных: <b>${M.n.pd}</b>; земля найдена в <b>${M.n.ground}</b> из ${M.pts.length} точек; колодцев на трассе: ${M.wells.length}; пересечений с сетями: ${M.cross.length}.</div></div>
+    <div class="meas-verdict ${ok ? 'ok' : 'mid'}"><div>${hdd ? `<b>Схема ГНБ</b> (СП 341, п. 11.4): план, профиль верха, оси и низа трубы, сечения на концах. ${M.stepBad.length ? `Шаг точек больше нормы на <b>${M.stepBad.length}</b> уч. ` : ''}${M.warn ? '<b>' + esc(M.warn) + '</b> ' : ''}<b>${esc(hddRadText(hddRadCheck(M)))}</b> ` : ''}Длина ${esc(mText(M.len, 2))} м. Фактических отметок сети: <b>${M.n.fact}</b>${kind ? ' (' + esc(kind) + ')' : ' — <b>не указано, что это</b> (Изменить → «Отметки вершин — это»)'}; проектных: <b>${M.n.pd}</b>; земля найдена в <b>${M.n.ground}</b> из ${M.pts.length} точек; колодцев на трассе: ${M.wells.length}; пересечений с сетями: ${M.cross.length}.</div></div>
     <div class="row2" style="display:flex;gap:8px;margin-top:8px"><label style="flex:1">Масштаб по горизонтали<select id="profH">${hsOpt}</select></label><label style="flex:1">По вертикали<select id="profV">${vsOpt}</select></label></div>
     <div class="hint">ГОСТ 21.704: гор. 1:200–1:5000, верт. 1:100–1:500; теплосеть — верт. 1:50 или 1:100. Для исполнительной — как в проекте. Земля — по точкам рельефа рядом с трассой.</div>
     <div class="acts"><button class="btn" id="profHdd">${hdd ? 'Обычный профиль' : 'Это переход ГНБ'}</button><button class="btn" id="profPd">Проектные отметки</button><button class="btn" id="profVed"${ok ? '' : ' disabled'}>Ведомость</button>${hdd ? `<button class="btn" id="profAct"${ok ? '' : ' disabled'}>Акт пилотной скважины</button>` : ''}<button class="btn" id="profDxf"${ok ? '' : ' disabled'}>DXF</button><button class="btn primary" id="profPdf"${ok ? '' : ' disabled'}>PDF</button></div></div>`);
@@ -14726,7 +14763,7 @@ async function sheetPdfData(quiet) {                                    // PDF �
 async function profPdfData(line) {                                      // PDF профиля (или схемы ГНБ) байтами; null — отметок нет
   const I = profInputs(line), M = profModel(I); if (!M.n.fact && !M.n.pd) return null;
   const S = profLayout(M, profOpts(line, I)), pages = []; for (const sh of S) pages.push(await profSvgJpeg(profSvg(sh), sh.W, sh.H));
-  return { data: pdfFromJpegs(pages), pages: pages.length, hdd: !!I.hdd, cut: M.cut || 0, stepBad: M.hdd ? M.stepBad.length : 0 };
+  return { data: pdfFromJpegs(pages), pages: pages.length, hdd: !!I.hdd, cut: M.cut || 0, stepBad: M.hdd ? M.stepBad.length : 0, rad: M.hdd ? hddRadText(hddRadCheck(M)) : '' };
 }
 // XML: объявление, один корневой элемент, все теги закрыты по порядку, атрибуты в кавычках, нет «голых» & и <. → '' или что не так
 function xmlProblem(text) {
@@ -14853,7 +14890,7 @@ async function kitExport() {
     for (const l of profLines.slice(0, KIT_PROF_MAX)) try { toast(`Профиль L${l.no || ''}…`); const p = await profPdfData(l);
       if (p) add(`04_${p.hdd ? 'gnb' : 'profil'}_L${String(l.no || '').replace(/[^\wА-Яа-яЁё-]+/g, '_')}_${day}.pdf`, p.data, `${p.hdd ? 'исполнительная схема перехода ГНБ' : 'продольный профиль'} L${l.no || ''}, PDF (${p.pages} стр.)`); else missing.push(`профиль L${l.no || ''}: нет отметок`);
       if (p) { const v = toDepthSheet(l); if (v) add(`04_vedomost_zalozheniya_L${String(l.no || '').replace(/[^\wА-Яа-яЁё-]+/g, '_')}_${day}.csv`, enc.encode(v), `ведомость отметок заложения L${l.no || ''} (CSV для Excel)`); }
-      if (p && p.cut) missing.push(`профиль L${l.no || ''}: вошли не все точки, ещё ${p.cut} — нет (разделите трассу)`); if (p && p.stepBad) missing.push(`схема ГНБ L${l.no || ''}: шаг точек больше нормы на ${p.stepBad} уч.`); } catch (e) { missing.push(`профиль L${l.no || ''}: ` + ((e && e.message) || e)); }
+      if (p && p.cut) missing.push(`профиль L${l.no || ''}: вошли не все точки, ещё ${p.cut} — нет (разделите трассу)`); if (p && p.stepBad) missing.push(`схема ГНБ L${l.no || ''}: шаг точек больше нормы на ${p.stepBad} уч.`); if (p && p.rad) missing.push(`схема ГНБ L${l.no || ''}: ${p.rad}`); } catch (e) { missing.push(`профиль L${l.no || ''}: ` + ((e && e.message) || e)); }
     if (profLines.length > KIT_PROF_MAX) missing.push(`профили: вошли первые ${KIT_PROF_MAX} из ${profLines.length}`);
     if (!profLines.length) missing.push('продольные профили: ни у одной сети нет проектных отметок и отметки «переход ГНБ»');
     if (typeof routeUnits === 'function') try { let nR = Math.min(profLines.length, KIT_PROF_MAX);                // трассы из нескольких участков (предел числа профилей — общий с участками) — профиль и ведомость по всей трассе, со сквозным пикетажем
