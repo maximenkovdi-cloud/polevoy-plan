@@ -2159,7 +2159,7 @@ setTimeout(syncVolKeys, 0);                                          // посл
 /* ───────────── Обновление Android-приложения: плашка «Доступна новая версия» ───────────── */
 
 // APP_BUILD меняет скрипт выпуска (release.ps1); на сайте лежит version.json с номером последней сборки и ссылкой на APK
-const APP_BUILD = 235;
+const APP_BUILD = 236;
 const UPDATE_URL = 'https://maximenkovdi-cloud.github.io/polevoy-plan/version.json';
 const APK_BASE = 'https://maximenkovdi-cloud.github.io/polevoy-plan/';
 const NET_PROBE_MS = 4000, NET_PROBE_KEEP_MS = 15000, NET_PROBE_URL2 = 'https://tile.openstreetmap.org/0/0/0.png';   // второй адрес — сервер карт: сайт программы может быть недоступен, а интернет есть
@@ -10602,7 +10602,7 @@ async function dxfPlace(P, id, opt) {
 const DXF_ACI = { 1: '#e53935', 2: '#c9a800', 3: '#2e9e3a', 4: '#00a5b5', 5: '#1e5bd8', 6: '#c2185b', 8: '#757575', 9: '#9e9e9e', 250: '#424242', 251: '#616161', 252: '#757575', 253: '#9e9e9e', 254: '#bdbdbd', 255: '#e0e0e0' };
 function dxfCss(c) {
   const th = document.body.classList.contains('night') ? 'night' : document.body.classList.contains('sun') ? 'sun' : 'day';
-  if (c[0] === '#') return c;
+  if (c[0] === '#') return /^#[0-9a-fA-F]{3,8}$/.test(c) ? c : '#888';             // цвет из файла идёт в стиль подписи — только настоящий #rrggbb
   const n = Number(c);
   if (n === 7 || !n) return th === 'night' ? '#eceff1' : th === 'sun' ? '#000' : '#263238';
   if (th === 'night' && n === 5) return '#64b5f6';
@@ -11958,10 +11958,16 @@ function storeUnpackJson(str) {
     return new Float64Array(b.buffer);
   });
 }
+const STORE_COPY_MAX = 40 << 20;                                       // больше 40 МБ копией не делаем: строка такого размера не пройдёт в файл, программа может закрыться
+const STORE_BIG = { told: false };
+function storeTooBig(what) {                                           // null — копии не будет; сказать об этом один раз за запуск
+  if (what && !STORE_BIG.told && typeof toast === 'function') { STORE_BIG.told = true; toast('План, растр или чертёж больше 40 МБ — запасная копия в файлах для него не делается'); }
+  return null;
+}
 async function storePack(kind, rec) {                                  // запись базы → то, что уходит в файл; null — писать нечего
-  if (kind === 'plans') return typeof rec.json === 'string' && rec.json ? { text: rec.json, meta: JSON.stringify({ at: rec.at }) } : null;
-  if (kind === 'dxf') return { text: storePackJson(rec), meta: '{}' };
-  if (kind === 'rasters') { const meta = JSON.stringify({ name: rec.name, tl: rec.tl, tr: rec.tr, bl: rec.bl, opacity: rec.opacity, type: rec.blob ? rec.blob.type : rec.type }); return rec.blob ? { data: await blobBase64(rec.blob), meta } : rec.type !== undefined ? { meta } : null; }
+  if (kind === 'plans') return typeof rec.json === 'string' && rec.json && rec.json.length <= STORE_COPY_MAX ? { text: rec.json, meta: JSON.stringify({ at: rec.at, ...(rec.pid ? { pid: rec.pid } : {}) }) } : storeTooBig(rec.json);
+  if (kind === 'dxf') { const text = storePackJson(rec); return text.length <= STORE_COPY_MAX ? { text, meta: '{}' } : storeTooBig(text); }
+  if (kind === 'rasters') { const meta = JSON.stringify({ name: rec.name, tl: rec.tl, tr: rec.tr, bl: rec.bl, opacity: rec.opacity, type: rec.blob ? rec.blob.type : rec.type }); return rec.blob ? (rec.blob.size <= STORE_COPY_MAX ? { data: await blobBase64(rec.blob), meta } : storeTooBig(rec.blob)) : rec.type !== undefined ? { meta } : null; }
   return null;
 }
 function storeUnpack(kind, key, r) {                                   // файл → запись для базы; null — файл пустой или испорчен
@@ -11971,7 +11977,7 @@ function storeUnpack(kind, key, r) {                                   // фай
     try { const v = JSON.parse(r.meta || '{}'); if (v && typeof v === 'object' && !Array.isArray(v)) m = v; } catch (e) { m = {}; }
     if (kind === 'plans') {
       const d = typeof r.text === 'string' && r.text ? JSON.parse(r.text) : null;
-      return d && Array.isArray(d.points) && Array.isArray(d.lines) ? { id: key, at: Number(m.at) || Date.now(), json: r.text } : null;
+      return d && Array.isArray(d.points) && Array.isArray(d.lines) ? { id: key, at: Number(m.at) || Date.now(), json: r.text, ...(typeof m.pid === 'string' && m.pid ? { pid: m.pid } : {}) } : null;
     }
     if (kind === 'dxf') {
       const d = typeof r.text === 'string' && r.text ? storeUnpackJson(r.text) : null;
@@ -11985,7 +11991,8 @@ function storeUnpack(kind, key, r) {                                   // фай
   } catch (e) { console.warn('запасной файл не читается', kind, key, e); }
   return null;
 }
-function storeMirror(kind, rec, metaOnly) { const run = () => storeMirrorNow(kind, rec, metaOnly); photoMirrorQ.p = photoMirrorQ.p.then(run, run); return photoMirrorQ.p; }   // та же очередь, что у фото: в файлы пишет один поток
+const planMirrorQ = { p: Promise.resolve() };                          // открытый план пишется своей очередью — не ждёт фото, растры и чертежи
+function storeMirror(kind, rec, metaOnly) { const run = () => storeMirrorNow(kind, rec, metaOnly), q = kind === 'plans' && rec && rec.id === 'current' ? planMirrorQ : photoMirrorQ; q.p = q.p.then(run, run); return q.p; }   // та же очередь, что у фото: в файлы пишет один поток
 async function storeMirrorNow(kind, rec, metaOnly) {                 // metaOnly — у растра сменилась только прозрачность: картинку заново не пересылаем
   if (!storeFilesOn() || !rec || !photoIdFileOk(storeFileId(rec.id))) return false;
   try { const p = await storePack(kind, metaOnly ? { ...rec, blob: null, type: rec.blob && rec.blob.type } : rec); if (!p) return false; await FILES.storeSave({ kind, id: storeFileId(rec.id), ...p }); return true; }
@@ -12007,6 +12014,7 @@ async function storeFilesOut(kind, keys) {                             // доп
   }
   return n;
 }
+const storeBackSelf = (kind, key, openId) => kind === 'plans' && !!openId && key === 'p:' + openId;   // старая запись открытого объекта: возвращаем, но в «другие объекты» не считаем
 async function storeFilesSync(kind, want) {                            // при запуске: вернуть в базу пропавшее, потом дописать недостающие файлы; want — какие ключи возвращать (чертёж без строки в списке показать нечем)
   if (!storeFilesOn()) return 0;
   const tx = storeTxOf(kind);
@@ -12019,7 +12027,7 @@ async function storeFilesSync(kind, want) {                            // при
     const key = storeFileKey(id);
     if (kind === 'plans' && key === 'current') continue;               // открытый план возвращается по своему правилу — planFileBack
     if (typeof want === 'function' && !want(key)) continue;
-    try { const rec = storeUnpack(kind, key, await FILES.storeRead({ kind, id, text: kind !== 'rasters' })); if (rec) { await tx('readwrite', st => st.put(rec)); back++; } }
+    try { const rec = storeUnpack(kind, key, await FILES.storeRead({ kind, id, text: kind !== 'rasters' })); if (rec) { await tx('readwrite', st => st.put(rec)); if (!storeBackSelf(kind, key, typeof projectId === 'string' ? projectId : '')) back++; } }
     catch (e) { console.warn('возврат из файла', kind, e); }
   }
   storeFilesOut(kind, d.toFile.map(storeFileKey)).catch(e => console.warn('раскладка по файлам', kind, e));
@@ -12028,7 +12036,7 @@ async function storeFilesSync(kind, want) {                            // при
 }
 function planFileLater(json, at) {                                     // запомнить последнее состояние плана; запись — по таймеру
   if (!storeFilesOn()) return;
-  PLAN_FILE.next = { id: 'current', at, json };
+  PLAN_FILE.next = { id: 'current', at, json, ...(typeof projectId === 'string' && projectId ? { pid: projectId } : {}) };
   if (!PLAN_FILE.t && STORE_BACK.ready) PLAN_FILE.t = setTimeout(planFileNow, planFileWait(json));
 }
 const planFileWait = json => Math.max(PLAN_FILE_MS, Math.round(String(json || '').length / 200));   // большой план — реже: 5 МБ раз в 25 с
@@ -12038,8 +12046,9 @@ function planFileNow() {                                               // пок
   const rec = PLAN_FILE.next; PLAN_FILE.next = null;
   return rec ? storeMirror('plans', rec) : Promise.resolve(false);
 }
-function planBackOk(hadPlan, wasEmpty, rec, lsAt) {                    // вернуть открытый план из файла? Только если в базе его не оказалось, быстрая память пуста, а в файле — непустой план не старее её
+function planBackOk(hadPlan, wasEmpty, rec, lsAt, openId) {                    // вернуть открытый план из файла? Только если в базе его не оказалось, быстрая память пуста, а в файле — непустой план не старее её
   if (hadPlan !== false || !wasEmpty || !rec || typeof rec.json !== 'string') return false;
+  if (rec.pid && openId && rec.pid !== openId) return false;            // в файле план другого объекта: объект сменили, а файл записать не успели
   let d = null; try { d = JSON.parse(rec.json); } catch (e) { return false; }
   return !!(d && Array.isArray(d.points) && Array.isArray(d.lines) && (d.points.length || d.lines.length) && !(rec.at < (Number(lsAt) || 0)));
 }
@@ -12047,7 +12056,7 @@ async function planFileBack() {
   if (!storeFilesOn() || STORE_BACK.hadPlan !== false || !startEmpty) return false;
   const r = await FILES.storeRead({ kind: 'plans', id: 'current', text: true }).catch(() => null);
   const rec = storeUnpack('plans', 'current', r);
-  if (!planBackOk(STORE_BACK.hadPlan, startEmpty, rec, dataAt)) return false;
+  if (!planBackOk(STORE_BACK.hadPlan, startEmpty, rec, dataAt, typeof projectId === 'string' ? projectId : '')) return false;
   const d = JSON.parse(rec.json);
   data = touched ? planMergeLate(d, data) : d;                         // успели что-то добавить — дописываем к возвращённому, как при обычной загрузке из базы
   lastSaved = rec.json; undoStack.length = 0; undoChars = 0; redoStack.length = 0;
@@ -12056,8 +12065,9 @@ async function planFileBack() {
   if (typeof redrawAll === 'function') redrawAll();
   return true;
 }
+const storePlanWanted = list => key => (Array.isArray(list) ? list : []).some(p => p && 'p:' + p.id === key);   // объект, удалённый из списка, из файла не возвращается
 async function plansStartup() {
-  try { await storeFilesSync('plans'); await planFileBack(); }
+  try { await storeFilesSync('plans', storePlanWanted(pref('projects', []))); await planFileBack(); }
   catch (e) { console.warn('копии плана при запуске', e); }
   finally { STORE_BACK.ready = true; if (PLAN_FILE.next && !PLAN_FILE.t) { if (document.hidden) planFileNow(); else PLAN_FILE.t = setTimeout(planFileNow, planFileWait(PLAN_FILE.next.json)); } }
 }
@@ -14998,6 +15008,7 @@ async function switchProject(id, fresh) {
   lastSaved = JSON.stringify(data);
   undoStack.length = 0; undoChars = 0; redoStack.length = 0; if (lineChoose) chooseEnd();                                 // «Вернуть» не должен вернуть чужой объект
   persist(lastSaved); showUndo(); hideCard();
+  if (typeof planFileNow === 'function') planFileNow();                 // файл открытого плана — сразу: иначе 15 с в нём лежал бы прежний объект
   setPref('projects', list.some(p => p.id === id) ? list : [...list, { id, name: objectName() || 'Новый объект' }]);
   syncProject(); MENU.fit();
 }
@@ -16780,8 +16791,8 @@ function rasterMenu() {
     }
     if (act === 'del' && confirm('Удалить растр «' + layer.r.name + '»?')) {
       map.removeLayer(layer); layersControl.removeLayer(layer); delete rasterLayers[id];
+      if (typeof storeUnmirror === 'function') await storeUnmirror('rasters', id);   // копию — первой: оборвётся после неё — растр останется в базе и допишется в файлы, а не «воскреснет»
       try { await rasterStore('readwrite', s => s.delete(id)); } catch (e) { /* уже убран с карты */ }
-      if (typeof storeUnmirror === 'function') storeUnmirror('rasters', id);
     }
   });
 }
